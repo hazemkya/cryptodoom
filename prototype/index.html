@@ -11,35 +11,33 @@
 </head>
 <body data-backdrop="hero" data-page="landing">
   <div class="backdrop-stage" aria-hidden="true">
-    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="880" height="880" fetchpriority="high" decoding="async">
+    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" fetchpriority="high" decoding="async">
     <canvas class="backdrop-canvas"></canvas>
     <div class="backdrop-scrim"></div>
   </div>
 
-  <header class="site-chrome">
+  <header class="corner-chrome">
     <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
-    <div class="shell topbar">
-      <search class="topbar-scan">
+
+    <div class="corner-left">
+      <search class="corner-scan">
         <form class="scan-form" action="/checker/" method="get">
-          <label for="topbar-host" class="visually-hidden">Scan a website</label>
-          <input id="topbar-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a website..." required>
+          <label for="scan-host" class="visually-hidden">Scan a website</label>
+          <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a website..." required>
           <button type="submit" class="scan-submit">Scan</button>
         </form>
       </search>
+    </div>
 
-      <div class="topbar-actions">
-        <nav aria-label="Primary">
-          <a href="/guide/go-tls-mlkem/" class="topbar-nav-link">Guide</a>
-        </nav>
-        <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
-          <span>Fix it</span>
-          <span class="fix-marks" aria-hidden="true">
-            <img src="/assets/brands/claude.svg" alt="" width="15" height="15">
-            <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="" width="24" height="24">
-            <img src="/assets/brands/cursor-light.svg" alt="" width="15" height="15">
-          </span>
-        </button>
-      </div>
+    <div class="corner-right">
+      <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
+        <span>Fix it</span>
+        <span class="fix-marks" aria-hidden="true">
+          <img src="/assets/brands/claude.svg" alt="" width="15" height="15">
+          <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="" width="24" height="24">
+          <img src="/assets/brands/cursor-light.svg" alt="" width="15" height="15">
+        </span>
+      </button>
     </div>
   </header>
 
