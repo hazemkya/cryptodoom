@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Live Post-Quantum Checker | cryptodoom</title>
-  <meta name="description" content="Test any public domain for TLS 1.3 hybrid post-quantum key exchange (X25519MLKEM768), classical fallback, certificate chain health, HTTP/3, Email MX, OIDC/JWKS, DNSSEC, and opt-in SSH.">
+  <title>Post-Quantum Checker | cryptodoom</title>
+  <meta name="description" content="Score any public domain for TLS 1.3 hybrid post-quantum key exchange (X25519MLKEM768), classical fallback, certificate chain health, HTTP/3, Email MX, OIDC/JWKS, DNSSEC, and opt-in SSH.">
   <meta name="theme-color" content="#020203">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
   <link rel="stylesheet" href="/css/site.css">
 </head>
-<body data-backdrop="receded" data-page="checker" data-checked-host="">
+<body data-backdrop="hero" data-page="checker" data-checker-state="idle" data-checked-host="">
   <div class="backdrop-stage" aria-hidden="true">
-    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async" fetchpriority="low">
+    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" fetchpriority="high" decoding="async">
     <canvas class="backdrop-canvas"></canvas>
     <div class="backdrop-scrim"></div>
   </div>
@@ -25,13 +25,6 @@
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
         <span class="home-pill-label">cryptodoom</span>
       </a>
-      <search class="corner-scan">
-        <form class="scan-form" action="/checker/" method="get">
-          <label for="scan-host" class="visually-hidden">Scan a website</label>
-          <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a domain (e.g. cloudflare.com)" required>
-          <button type="submit" class="scan-submit">Scan</button>
-        </form>
-      </search>
     </div>
 
     <div class="corner-right">
@@ -49,222 +42,191 @@
   </header>
 
   <main>
-    <div class="shell">
-      <section class="page-head">
-        <h1 id="main-content" tabindex="-1">Live Post-Quantum Checker</h1>
-        <p class="page-lead">
-          Real Go 1.27 multi-protocol probe—<strong>60 pts</strong> for hybrid
-          <code>X25519MLKEM768</code>, protocol hygiene, and classical fallback,
-          plus <strong>40 pts</strong> for certificate chain health, alongside
-          HTTP/3, Email MX, OIDC/JWKS, DNSSEC, and opt-in SSH.
+    <!-- Centered on-theme stage over the collapsing 3D skull backdrop -->
+    <section class="checker-stage">
+      <div class="shell checker-stage-inner">
+        <div id="checker-status-slot" class="score-status-slot" hidden>
+          <span data-res-status class="state state-pass"></span>
+        </div>
+
+        <h1 id="main-content" tabindex="-1" class="checker-title">Check a domain</h1>
+
+        <p id="checker-idle-sub" class="checker-sub">
+          Score live TLS, certificates, and post-quantum readiness.
         </p>
 
-        <details class="qualifier-details">
-          <summary>
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-              <circle cx="8" cy="8" r="6.2"/>
-              <polyline points="5.2,8.2 7.2,10.2 10.9,6"/>
-            </svg>
-            <span>Live probe · Public domains only</span>
-          </summary>
-          <div class="qualifier-note">
-            <p>
-              Hosted checks run from a Cloudflare Container (Go 1.27) with
-              dial-time SSRF protection, 5-minute edge caching, and per-IP/per-domain
-              rate limits. API: <code>GET /api/v1/check?host=&lt;domain&gt;</code>
-              (supports <code>Accept: text/markdown</code>) and Remote MCP at
-              <code>/mcp</code>. For private origins or internal services, run
-              <code>cmd/cryptodoom</code> locally with <code>--allow-private</code>.
-            </p>
-          </div>
-        </details>
-
-        <div class="preset-row" aria-label="Live scan examples and options">
-          <span>Try live:</span>
-          <button type="button" class="preset-btn" data-preset="cloudflare.com">cloudflare.com</button>
-          <button type="button" class="preset-btn" data-preset="google.com">google.com</button>
-          <button type="button" class="preset-btn" data-preset="github.com">github.com</button>
-          <label class="ssh-optin" for="include-ssh">
-            <input type="checkbox" id="include-ssh" name="ssh">
-            <span>Include SSH (port 22)</span>
-          </label>
+        <div id="check-in-progress" class="probe-inline" hidden>
+          <progress aria-label="Probe running" class="probe-spinner"></progress>
+          <span id="probe-host-name">Probing…</span>
         </div>
-      </section>
 
-      <div class="checker-stack">
-        <!-- Initial Ready State (honest: no fake results before a real scan runs) -->
-        <section id="checker-empty" class="checker-empty" aria-labelledby="empty-heading">
-          <h2 id="empty-heading" style="margin-block-end: 0.45rem;">Enter a public domain to scan</h2>
-          <p>
-            Type any domain in the scan box above or pick one of the live examples.
-            Each check runs full Go 1.27 TLS 1.3 ML-KEM handshakes, classical fallback,
-            legacy protocol hygiene, certificate chain audit, HTTP/3 QUIC, Email MX,
-            OIDC/JWKS, and passive DNSSEC.
-          </p>
-        </section>
-
-        <!-- Error Recovery State -->
-        <section id="checker-error" class="checker-error" role="alert" hidden>
-          <div class="checker-error-head">
+        <div id="checker-error" class="checker-error-inline" role="alert" hidden>
+          <div class="checker-error-row">
             <span class="state state-fail">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
               <span id="checker-error-title">Check failed</span>
             </span>
-            <button type="button" id="retry-probe" class="preset-btn">Retry</button>
+            <button type="button" id="retry-probe" class="quiet-action-btn">Retry</button>
           </div>
           <p id="checker-error-detail"></p>
-        </section>
+        </div>
 
-        <!-- State 1: Check in Progress -->
-        <section id="check-in-progress" class="probe-panel" aria-labelledby="probe-heading" hidden>
-          <div class="probe-header">
-            <h2 id="probe-heading" style="margin: 0;">Live probe</h2>
-            <button type="button" id="replay-probe" class="preset-btn">Fresh re-scan</button>
+        <div id="score-readout" class="score-readout" data-tone="pass" hidden>
+          <div class="score-figure">
+            <span data-res-grade class="score-grade" aria-label="Grade"></span>
+            <span class="score-divider" aria-hidden="true"></span>
+            <div class="score-numeric">
+              <span data-res-total class="score-points tabular"></span>
+              <span id="result-cache-badge" class="score-meta mono"></span>
+            </div>
           </div>
-
-          <div class="probe-active-line">
-            <progress aria-label="Probe running" class="probe-spinner"></progress>
-            <span id="probe-host-name">Ready</span>
+          <p data-res-verdict class="score-verdict"></p>
+          <div class="score-actions">
+            <button type="button" id="replay-probe" class="quiet-action-btn">Re-scan</button>
+            <a id="result-json-link" href="/checker/sample-result.json" class="quiet-action-link mono">JSON</a>
+            <a id="result-md-link" href="/llms.txt" class="quiet-action-link mono">Markdown</a>
           </div>
+        </div>
 
-          <ol class="probe-steps">
-            <li class="probe-step" data-probe-step="dns">
-              <span class="probe-step-state state state-muted">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/></svg>
-                <span>Queued</span>
-              </span>
-              <span class="probe-step-label">DNS resolution, SSRF guard &amp; TLS 1.3 ML-KEM handshakes</span>
-              <span class="probe-step-meta tabular">Waiting</span>
-            </li>
-            <li class="probe-step" data-probe-step="kex">
-              <span class="probe-step-state state state-muted">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/></svg>
-                <span>Queued</span>
-              </span>
-              <span class="probe-step-label">Classical fallback, TLS 1.0/1.1, static RSA &amp; HTTP/3 / MX / DNSSEC</span>
-              <span class="probe-step-meta">Waiting</span>
-            </li>
-            <li class="probe-step" data-probe-step="cert">
-              <span class="probe-step-state state state-muted">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/></svg>
-                <span>Queued</span>
-              </span>
-              <span class="probe-step-label">X.509 certificate chain, P-256 CA cutoff &amp; scoring</span>
-              <span class="probe-step-meta">Waiting</span>
-            </li>
-          </ol>
-        </section>
+        <search class="checker-search">
+          <form class="scan-form checker-scan-form" action="/checker/" method="get">
+            <label for="scan-host" class="visually-hidden">Scan a domain</label>
+            <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Enter a domain..." required>
+            <button type="submit" class="scan-submit checker-scan-submit">Scan</button>
+          </form>
+
+          <div class="checker-quick-row" aria-label="Live examples and options">
+            <span class="checker-quick-label">Try</span>
+            <button type="button" class="preset-btn" data-preset="cloudflare.com">cloudflare.com</button>
+            <button type="button" class="preset-btn" data-preset="google.com">google.com</button>
+            <button type="button" class="preset-btn" data-preset="github.com">github.com</button>
+            <label class="ssh-optin" for="include-ssh">
+              <input type="checkbox" id="include-ssh" name="ssh">
+              <span>SSH :22</span>
+            </label>
+          </div>
+        </search>
 
         <div id="checker-announce" class="visually-hidden" role="status" aria-live="polite"></div>
+      </div>
+    </section>
 
-        <!-- State 2: Completed Result -->
-        <section id="check-result" class="result-panel" aria-labelledby="result-heading" hidden>
-          <div class="probe-header">
-            <h2 id="result-heading" style="margin: 0;">Result</h2>
-            <div class="checker-meta-badges">
-              <span id="result-cache-badge" class="mono"></span>
-              <a id="result-json-link" href="/checker/sample-result.json" class="mono" style="color: var(--ink-secondary);">Raw JSON</a>
-              <a id="result-md-link" href="/llms.txt" class="mono" style="color: var(--ink-secondary);">Markdown</a>
+    <!-- Obsidian ground below the score stage: score breakdown, findings, and collapsed technical drawers -->
+    <div id="check-result" class="below-fold checker-below" hidden>
+      <div class="shell checker-report">
+        <section class="score-pillars" aria-label="Score breakdown">
+          <div class="score-pillar">
+            <div class="score-pillar-head">
+              <span class="score-pillar-name">Traffic encryption</span>
+              <span data-res-traffic class="score-pillar-val tabular"></span>
             </div>
+            <progress id="traffic-meter" class="score-meter" max="60" value="0" aria-label="Traffic encryption score"></progress>
+            <p data-res-traffic-detail class="score-pillar-detail"></p>
           </div>
 
-          <div class="result-summary-bar" data-tone="pass">
-            <div>
-              <span data-res-status class="state state-pass"></span>
-              <div data-res-host class="result-host"></div>
-              <p data-res-verdict class="result-verdict-line"></p>
+          <div class="score-pillar">
+            <div class="score-pillar-head">
+              <span class="score-pillar-name">Certificate chain</span>
+              <span data-res-cert class="score-pillar-val tabular"></span>
             </div>
-            <div class="result-score-box">
-              <span data-res-grade class="result-grade" aria-label="Grade"></span>
-              <span data-res-total class="result-points tabular"></span>
-            </div>
+            <progress id="cert-meter" class="score-meter" max="40" value="0" aria-label="Certificate chain score"></progress>
+            <p data-res-cert-detail class="score-pillar-detail"></p>
           </div>
+        </section>
 
-          <div class="score-split">
-            <div class="score-part">
-              <div class="score-part-top">
-                <span class="score-part-name">Traffic encryption</span>
-                <span data-res-traffic class="score-part-val tabular"></span>
+        <section class="checker-findings-section" aria-labelledby="remediation">
+          <h2 id="remediation" class="checker-section-heading">What to fix</h2>
+          <ul class="findings-ledger"></ul>
+        </section>
+
+        <section class="checker-details-group" aria-label="Technical details and local verification">
+          <details class="disclosure" id="details-technical">
+            <summary>
+              <span>Technical details</span>
+              <span id="tech-summary-hint" class="disclosure-hint mono"></span>
+            </summary>
+            <div class="disclosure-body checker-disclosure-body">
+              <div class="flat-table-wrap">
+                <table>
+                  <caption>Observed TLS handshake</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Parameter</th>
+                      <th scope="col">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <th scope="row">Protocol</th>
+                      <td><code data-res-protocol></code></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Cipher suite</th>
+                      <td><code data-res-cipher></code></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Offered PQ group</th>
+                      <td><code data-res-offered></code></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Negotiated group</th>
+                      <td data-res-negotiated></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Classical TLS 1.3 fallback</th>
+                      <td data-res-fallback></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Legacy hygiene</th>
+                      <td data-res-hygiene></td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-              <p data-res-traffic-detail></p>
-            </div>
-            <div class="score-part">
-              <div class="score-part-top">
-                <span class="score-part-name">Certificate chain</span>
-                <span data-res-cert class="score-part-val tabular"></span>
+
+              <div id="protocol-summary-wrap" class="flat-table-wrap" hidden>
+                <table>
+                  <caption>Multi-protocol surface</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Surface</th>
+                      <th scope="col">Observed posture</th>
+                    </tr>
+                  </thead>
+                  <tbody id="protocol-summary-body"></tbody>
+                </table>
               </div>
-              <p data-res-cert-detail></p>
             </div>
-          </div>
+          </details>
 
-          <div class="table-wrap">
-            <table>
-              <caption>Observed TLS handshake</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Parameter</th>
-                  <th scope="col">Value</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">Protocol</th>
-                  <td><code data-res-protocol></code></td>
-                </tr>
-                <tr>
-                  <th scope="row">Cipher suite</th>
-                  <td><code data-res-cipher></code></td>
-                </tr>
-                <tr>
-                  <th scope="row">Offered PQ group</th>
-                  <td><code data-res-offered></code></td>
-                </tr>
-                <tr>
-                  <th scope="row">Negotiated group</th>
-                  <td data-res-negotiated></td>
-                </tr>
-                <tr>
-                  <th scope="row">Classical TLS 1.3 fallback</th>
-                  <td data-res-fallback></td>
-                </tr>
-                <tr>
-                  <th scope="row">Legacy hygiene</th>
-                  <td data-res-hygiene></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div id="protocol-summary-wrap" class="table-wrap" hidden>
-            <table>
-              <caption>Multi-protocol surface</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Surface</th>
-                  <th scope="col">Observed posture</th>
-                </tr>
-              </thead>
-              <tbody id="protocol-summary-body"></tbody>
-            </table>
-          </div>
-
-          <h2 id="remediation" style="margin-block-start: 1.75rem;">What to fix</h2>
-          <ul class="findings-list"></ul>
-
-          <div class="code-block">
-            <div class="code-block-head">
-              <span class="mono" style="color: var(--ink-secondary);">Independent local check (OpenSSL 3.5+)</span>
-              <span class="code-copy-wrap">
-                <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy OpenSSL check command" hidden>
-                  <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
-                  <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-                  <span>Copy</span>
-                </button>
-                <span class="code-copy-status" role="status"></span>
-              </span>
+          <details class="disclosure" id="details-verify">
+            <summary>
+              <span>Verify locally</span>
+              <span class="disclosure-hint mono">OpenSSL 3.5+ &amp; CLI</span>
+            </summary>
+            <div class="disclosure-body checker-disclosure-body">
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span class="mono" style="color: var(--ink-secondary);">Independent local check (OpenSSL 3.5+)</span>
+                  <span class="code-copy-wrap">
+                    <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy OpenSSL check command" hidden>
+                      <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+                      <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+                      <span>Copy</span>
+                    </button>
+                    <span class="code-copy-status" role="status"></span>
+                  </span>
+                </div>
+                <pre tabindex="0"><code id="checker-verify-cmd"></code></pre>
+              </div>
+              <p class="verify-scope-note">
+                Hosted probes check public domains from Go 1.27 on Cloudflare Containers
+                (API: <code>GET /api/v1/check?host=&lt;domain&gt;</code> · MCP: <code>/mcp</code>).
+                For private origins or internal services, run <code>cmd/cryptodoom</code>
+                locally with <code>--allow-private</code>.
+              </p>
             </div>
-            <pre tabindex="0"><code id="checker-verify-cmd"></code></pre>
-          </div>
+          </details>
         </section>
       </div>
     </div>
