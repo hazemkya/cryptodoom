@@ -52,16 +52,14 @@ someone else's product.
 ## Commands
 
 - Install JS dependencies: `pnpm install`
-- Run all tests and typechecks: `pnpm test` (`go test -race ./...`, `pnpm test:worker`, `pnpm test:ui`, `pnpm typecheck`)
+- Run all tests and typechecks: `pnpm test` (`go test -race ./...`, `pnpm test:worker`, `pnpm test:ui`, `pnpm test:guides`, `pnpm typecheck`)
 - Run local Go CLI against a host: `go run ./cmd/cryptodoom check <host> [--allow-private] [--ssh] [--json]`
 - Run local Cloudflare dev server: `pnpm dev`
 - Deploy Worker + Go 1.27 Container to Cloudflare (`cryptodoom.hazem.sa`): `pnpm run deploy`
 
 ## Verification
 
-There is nothing to verify yet. Once the first real feature exists, create a
-`verify-cryptodoom` skill with `/pstack:create-verification-skill` and point
-this section at it.
+Follow `.agents/skills/verify-cryptodoom/SKILL.md` to run the full local suite (`pnpm test`, `go vet ./...`, local CLI smoke checks) and live `https://cryptodoom.hazem.sa` HTTP/API/SSRF/MCP verification.
 
 ## Working preferences
 

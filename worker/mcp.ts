@@ -73,7 +73,7 @@ export function buildMcpHandler(env: Env, origin: string, runCheck: CheckRunner)
       server.registerTool(
         "list_guides",
         {
-          description: "List available and planned post-quantum cryptography migration guides on cryptodoom.",
+          description: "List available post-quantum cryptography migration guides on cryptodoom.",
           inputSchema: z.object({}),
         },
         async () => {

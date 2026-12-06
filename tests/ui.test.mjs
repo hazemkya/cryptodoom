@@ -56,3 +56,27 @@ test("sample-result.json is valid JSON and llms.txt references cryptodoom.hazem.
   assert.match(llms, /https:\/\/cryptodoom\.hazem\.sa\/mcp/);
   assert.equal(llms.includes("STATUS: PROTOTYPE DRAFT"), false);
 });
+
+test("every guide listed in /guides/index.txt and /llms.txt exists in public/", () => {
+  const indexTxt = fs.readFileSync("public/guides/index.txt", "utf8");
+  const lines = indexTxt
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#") && !l.startsWith("Format:"));
+  assert.equal(lines.length, 9, `expected 9 published guides in index.txt, got ${lines.length}`);
+
+  for (const line of lines) {
+    const parts = line.split("|").map((p) => p.trim());
+    assert.equal(parts[1], "available", `expected guide ${parts[0]} to be available`);
+    const machinePath = parts[2];
+    assert.ok(machinePath.startsWith("/guides/"), `unexpected machine path ${machinePath}`);
+    assert.ok(fs.existsSync(`public${machinePath}`), `missing guide file public${machinePath}`);
+  }
+
+  const llms = fs.readFileSync("public/llms.txt", "utf8");
+  const guideLinks = [...llms.matchAll(/\(\/guides\/([a-z0-9-]+\.(?:md|txt))\)/g)].map((m) => m[1]);
+  assert.ok(guideLinks.length >= 10, `expected >=10 guide links in llms.txt, got ${guideLinks.length}`);
+  for (const name of guideLinks) {
+    assert.ok(fs.existsSync(`public/guides/${name}`), `missing linked guide public/guides/${name}`);
+  }
+});

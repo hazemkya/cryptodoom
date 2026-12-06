@@ -1,4 +1,4 @@
-# Cryptographic Inventory Procedure (Prototype Draft)
+# Cryptographic Inventory Procedure
 
 Run this before changing any code. Final **NIST IR 8547 (27 October 2026)**
 deprecates all covered quantum-vulnerable classical public-key algorithms
