@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+dist/
+bin/
+cryptodoom
+*.tmp
+.DS_Store
