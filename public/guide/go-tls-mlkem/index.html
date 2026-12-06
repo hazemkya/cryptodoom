@@ -3,15 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Go TLS 1.3 &amp; ML-KEM-768 Guide | cryptodoom</title>
+  <title>Go TLS 1.3 and ML-KEM-768 | cryptodoom</title>
   <meta name="description" content="Post-quantum migration guide for Go crypto/tls (X25519MLKEM768, RFC 10024) and crypto/mlkem (NIST FIPS 203).">
   <meta name="theme-color" content="#020203">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
   <link rel="alternate" type="text/markdown" href="/guides/go-tls-mlkem.md">
   <link rel="stylesheet" href="/css/site.css">
+  <script type="speculationrules">
+  {"prefetch":[{"urls":["/","/checker/","/guide/","/guide/go-tls-mlkem/"],"eagerness":"moderate"}]}
+  </script>
 </head>
 <body data-backdrop="receded" data-page="guide">
+  <div class="read-progress" aria-hidden="true"></div>
+
   <div class="backdrop-stage" aria-hidden="true">
     <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async" fetchpriority="low">
     <canvas class="backdrop-canvas"></canvas>
@@ -21,19 +26,14 @@
   <header class="corner-chrome">
     <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
 
-    <div class="corner-left">
-      <a href="/" class="home-pill" aria-label="cryptodoom home">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
-        <span class="home-pill-label">cryptodoom</span>
-      </a>
-      <search class="corner-scan">
-        <form class="scan-form" action="/checker/" method="get">
-          <label for="scan-host" class="visually-hidden">Scan a website</label>
-          <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a website..." required>
-          <button type="submit" class="scan-submit">Scan</button>
-        </form>
-      </search>
-    </div>
+    <nav class="corner-left" aria-label="Primary">
+      <div class="nav-pill">
+        <a href="/" class="nav-brand">cryptodoom</a>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <a href="/checker/" class="nav-link">Checker</a>
+        <a href="/guide/" class="nav-link" aria-current="page">Guides</a>
+      </div>
+    </nav>
 
     <div class="corner-right">
       <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
@@ -50,17 +50,17 @@
   </header>
 
   <main>
-    <div class="shell">
+    <div class="shell shell-wide">
       <section class="page-head">
-        <h1 id="main-content" tabindex="-1">Go TLS 1.3 &amp; ML-KEM-768</h1>
+        <h1 id="main-content" tabindex="-1">Go TLS 1.3 and ML-KEM-768</h1>
         <p class="page-lead">
           Unblock RFC 10024 hybrid key exchange in <code>crypto/tls</code> and
-          switch application key wrapping to <code>crypto/mlkem</code>.
+          move application key wrapping to <code>crypto/mlkem</code>.
         </p>
         <div class="page-meta-row">
-          <span><code>Go 1.24–1.27+</code> (<code>1.27+</code> adds <code>crypto/mldsa</code>)</span>
-          <span><code>FIPS 203/204</code> · <code>RFC 10024</code></span>
-          <span><a href="/guides/go-tls-mlkem.md">Markdown text</a></span>
+          <span><code>Go 1.24 to 1.27+</code> with <code>crypto/mldsa</code> in 1.27</span>
+          <span><code>FIPS 203</code> · <code>FIPS 204</code> · <code>RFC 10024</code></span>
+          <span><a href="/guides/go-tls-mlkem.md">Markdown spec</a></span>
         </div>
       </section>
 
@@ -70,24 +70,25 @@
             <h2>1. Inventory public-key calls</h2>
             <p>
               Migrate asymmetric public-key schemes first. Under final NIST IR
-              8547, AES-128/256 and SHA-256/384/512 remain approved (only CNSA
-              2.0 requires upgrading AES-128/SHA-256 to AES-256/SHA-384+).
+              8547, AES-128, AES-256, and SHA-256 through SHA-512 stay approved.
+              Only CNSA 2.0 requires moving from AES-128 and SHA-256 to AES-256
+              and SHA-384+.
             </p>
-            <div class="table-wrap">
-              <table>
+            <div class="flat-table-wrap">
+              <table class="responsive-table">
                 <caption>What to migrate versus keep in a Go codebase</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Surface</th>
-                    <th scope="col">Go packages / patterns</th>
+                    <th scope="col">Area</th>
+                    <th scope="col">Go packages and patterns</th>
                     <th scope="col">Priority</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <th scope="row">TLS key exchange</th>
-                    <td><code>crypto/tls</code> (servers &amp; outbound clients), pinned <code>CurvePreferences</code>, cert/SPKI pins, <code>GODEBUG=tlsmlkem=0</code> / <code>tlssecpmlkem=0</code></td>
-                    <td>
+                    <td data-label="Packages"><code>crypto/tls</code> servers and clients, pinned <code>CurvePreferences</code>, cert or SPKI pins, <code>GODEBUG=tlsmlkem=0</code></td>
+                    <td data-label="Priority">
                       <span class="state state-fail">
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
                         <span>First</span>
@@ -96,8 +97,8 @@
                   </tr>
                   <tr>
                     <th scope="row">Key wrapping</th>
-                    <td><code>rsa.EncryptOAEP</code>, classical <code>crypto/ecdh</code></td>
-                    <td>
+                    <td data-label="Packages"><code>rsa.EncryptOAEP</code>, classical <code>crypto/ecdh</code></td>
+                    <td data-label="Priority">
                       <span class="state state-fail">
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
                         <span>First</span>
@@ -106,8 +107,8 @@
                   </tr>
                   <tr>
                     <th scope="row">Signatures</th>
-                    <td><code>crypto/ecdsa</code>, <code>crypto/ed25519</code>, <code>rsa.SignPSS</code></td>
-                    <td>
+                    <td data-label="Packages"><code>crypto/ecdsa</code>, <code>crypto/ed25519</code>, <code>rsa.SignPSS</code></td>
+                    <td data-label="Priority">
                       <span class="state state-warn">
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8Z"/><line x1="8" y1="6.3" x2="8" y2="9.4"/><circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"/></svg>
                         <span>Phase 2</span>
@@ -115,9 +116,9 @@
                     </td>
                   </tr>
                   <tr>
-                    <th scope="row">Symmetric &amp; hashes</th>
-                    <td><code>crypto/aes</code> (128/256-bit GCM), <code>crypto/sha256</code>, <code>crypto/sha384</code>, <code>crypto/sha512</code> (CNSA 2.0 requires AES-256 &amp; SHA-384+)</td>
-                    <td>
+                    <th scope="row">Symmetric and hashes</th>
+                    <td data-label="Packages"><code>crypto/aes</code> GCM, <code>crypto/sha256</code>, <code>crypto/sha384</code>, <code>crypto/sha512</code></td>
+                    <td data-label="Priority">
                       <span class="state state-pass">
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg>
                         <span>Keep</span>
@@ -132,21 +133,20 @@
           <section id="tls-config">
             <h2>2. Unblock <code>tls.X25519MLKEM768</code></h2>
             <p>
-              Leave <code>CurvePreferences</code> unset (<code>nil</code>) so Go
-              1.24–1.27+ automatically prefers <code>tls.X25519MLKEM768</code>
-              (<code>0x11EC</code>), retains Go 1.26+ SecP ML-KEM hybrids and
-              classical fallbacks, and keeps <code>MinVersion: tls.VersionTLS12</code>
-              so existing TLS 1.2 peers do not break. (Note: in Go 1.27+, an
-              explicit <code>CurvePreferences</code> slice overrides
-              <code>GODEBUG=tlsmlkem=0</code> / <code>tlssecpmlkem=0</code>;
-              <code>nil</code> respects them.)
+              Leave <code>CurvePreferences</code> set to <code>nil</code> so Go
+              1.24 to 1.27+ automatically prefers <code>tls.X25519MLKEM768</code>
+              at code point <code>0x11EC</code>, keeps Go 1.26+ SecP ML-KEM
+              hybrids and classical fallbacks, and preserves TLS 1.2
+              compatibility. In Go 1.27+, an explicit slice overrides
+              <code>GODEBUG=tlsmlkem=0</code>, while <code>nil</code> respects
+              it.
             </p>
 
             <div class="code-block code-block-fail">
               <div class="code-block-head">
                 <span class="state state-fail">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
-                  <span>Before — Classical only</span>
+                  <span>Before, classical curves pinned</span>
                 </span>
               </div>
               <pre tabindex="0"><code>tlsConfig := &amp;tls.Config{
@@ -162,21 +162,22 @@
               <div class="code-block-head">
                 <span class="state state-pass">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg>
-                  <span>After — Unpinned defaults (preserves TLS 1.2 &amp; SecP hybrids)</span>
+                  <span>After, unpinned defaults with classical fallback</span>
                 </span>
                 <span class="code-copy-wrap">
                   <button type="button" class="code-copy-btn" command="--copy" commandfor="code-tls-after" aria-label="Copy Go TLS config snippet" hidden>
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-                    <span>Copy</span>
+                    <span data-copy-label>Copy</span>
                   </button>
                   <span class="code-copy-status" role="status"></span>
                 </span>
               </div>
               <pre tabindex="0"><code id="code-tls-after">tlsConfig := &amp;tls.Config{
-    MinVersion: tls.VersionTLS12, // Keep TLS 1.2 for compatibility; TLS 1.3 + X25519MLKEM768 negotiated by default
-    // CurvePreferences left nil: Go 1.24+ automatically enables X25519MLKEM768,
-    // Go 1.26+ adds SecP256r1MLKEM768 &amp; SecP384r1MLKEM1024, plus classical fallbacks.
+    // Keeps TLS 1.2 compatibility and prefers TLS 1.3 X25519MLKEM768.
+    MinVersion: tls.VersionTLS12,
+    // Leave CurvePreferences nil so Go 1.24+ enables X25519MLKEM768,
+    // Go 1.26+ adds SecP hybrids, and classical fallback stays intact.
 }</code></pre>
             </div>
           </section>
@@ -185,25 +186,26 @@
             <h2>3. Wrap keys with <code>crypto/mlkem</code></h2>
             <p>
               Replace classical ECDH or RSA-OAEP key wrapping with standard
-              library FIPS 203 <strong>ML-KEM-768</strong>. Always authenticate
-              wrapped payloads with an AEAD cipher (<code>Decapsulate</code> uses
-              FIPS 203 implicit rejection and returns <code>err == nil</code> on
-              tampered 1,088-byte ciphertexts), and never invent a custom hybrid
-              combiner—use NIST SP 800-227 (stdlib <code>crypto/hpke</code>
-              <code>hpke.MLKEM768X25519()</code> in Go 1.26+, X-Wing
-              <code>draft-connolly-cfrg-xwing-kem</code>, or HPKE
-              <code>draft-ietf-hpke-pq</code>) if you need hybrid application
-              key wrapping.
+              library FIPS 203 ML-KEM-768. Always authenticate wrapped payloads
+              with an AEAD cipher, because <code>Decapsulate</code> uses FIPS
+              203 implicit rejection and returns <code>err == nil</code> on
+              tampered 1,088-byte ciphertexts.
+            </p>
+            <p>
+              Do not invent a custom hybrid combiner. For hybrid application key
+              wrapping, use stdlib <code>crypto/hpke</code> with
+              <code>hpke.MLKEM768X25519()</code> in Go 1.26+, X-Wing, or NIST SP
+              800-227.
             </p>
 
             <div class="code-block">
               <div class="code-block-head">
-                <span class="mono" style="color: var(--ink-secondary);">pqc/wrap.go</span>
+                <span class="code-head-label">pqc/wrap.go</span>
                 <span class="code-copy-wrap">
                   <button type="button" class="code-copy-btn" command="--copy" commandfor="code-mlkem" aria-label="Copy Go crypto/mlkem snippet" hidden>
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-                    <span>Copy</span>
+                    <span data-copy-label>Copy</span>
                   </button>
                   <span class="code-copy-status" role="status"></span>
                 </span>
@@ -218,14 +220,14 @@ import (
 func WrapKey(recipientPubKey []byte) (sharedKey, ciphertext []byte, err error) {
     ek, err := mlkem.NewEncapsulationKey768(recipientPubKey)
     if err != nil {
-        return nil, nil, fmt.Errorf("invalid ML-KEM-768 encapsulation key: %w", err)
+        return nil, nil, fmt.Errorf("invalid ML-KEM-768 key: %w", err)
     }
     sharedKey, ciphertext = ek.Encapsulate()
     return sharedKey, ciphertext, nil
 }
 
-func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error) {
-    sharedKey, err := dk.Decapsulate(ciphertext)
+func UnwrapKey(dk *mlkem.DecapsulationKey768, ct []byte) ([]byte, error) {
+    sharedKey, err := dk.Decapsulate(ct)
     if err != nil {
         return nil, fmt.Errorf("ML-KEM-768 decapsulation failed: %w", err)
     }
@@ -233,8 +235,8 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error)
 }</code></pre>
             </div>
 
-            <div class="table-wrap">
-              <table>
+            <div class="flat-table-wrap">
+              <table class="responsive-table">
                 <caption>NIST FIPS 203 ML-KEM-768 exact sizes</caption>
                 <thead>
                   <tr>
@@ -245,24 +247,24 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error)
                 </thead>
                 <tbody>
                   <tr>
-                    <th scope="row">Encapsulation key (public)</th>
-                    <td class="mono tabular">1,184</td>
-                    <td><code>mlkem.EncapsulationKeySize768</code></td>
+                    <th scope="row">Encapsulation key</th>
+                    <td data-label="Bytes" class="mono tabular">1,184</td>
+                    <td data-label="Constant"><code>mlkem.EncapsulationKeySize768</code></td>
                   </tr>
                   <tr>
                     <th scope="row">Ciphertext</th>
-                    <td class="mono tabular">1,088</td>
-                    <td><code>mlkem.CiphertextSize768</code></td>
+                    <td data-label="Bytes" class="mono tabular">1,088</td>
+                    <td data-label="Constant"><code>mlkem.CiphertextSize768</code></td>
                   </tr>
                   <tr>
                     <th scope="row">Shared secret</th>
-                    <td class="mono tabular">32</td>
-                    <td><code>mlkem.SharedKeySize</code></td>
+                    <td data-label="Bytes" class="mono tabular">32</td>
+                    <td data-label="Constant"><code>mlkem.SharedKeySize</code></td>
                   </tr>
                   <tr>
-                    <th scope="row">Decapsulation seed (secret)</th>
-                    <td class="mono tabular">64</td>
-                    <td><code>mlkem.SeedSize</code></td>
+                    <th scope="row">Decapsulation seed</th>
+                    <td data-label="Bytes" class="mono tabular">64</td>
+                    <td data-label="Constant"><code>mlkem.SeedSize</code></td>
                   </tr>
                 </tbody>
               </table>
@@ -272,22 +274,22 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error)
           <section id="verify">
             <h2>4. Prove the change works</h2>
             <p>
-              Commit permanent tests asserting default <code>tls.X25519MLKEM768</code>
-              negotiation (Go 1.25+), classical TLS 1.3 &amp; TLS 1.2 fallback,
-              KAT/cross-implementation checks (<code>crypto/mlkem/mlkemtest</code>
-              in Go 1.26+, or OpenSSL 3.5+/4.x), negative/malformed-input rejection,
-              serialization/CLI paths, and clean <code>GODEBUG</code> settings,
-              then verify the live socket with both OpenSSL probes below.
+              Commit permanent tests that check default
+              <code>tls.X25519MLKEM768</code> negotiation on Go 1.25+, classical
+              TLS 1.3 and TLS 1.2 fallback, cross-implementation checks with
+              <code>crypto/mlkem/mlkemtest</code> or OpenSSL 3.5+, malformed
+              input rejection, and serialization paths. Then verify the live
+              socket with both OpenSSL commands below.
             </p>
 
             <div class="code-block">
               <div class="code-block-head">
-                <span class="mono" style="color: var(--ink-secondary);">tls_test.go (Go 1.25+)</span>
+                <span class="code-head-label">tls_test.go · Go 1.25+</span>
                 <span class="code-copy-wrap">
                   <button type="button" class="code-copy-btn" command="--copy" commandfor="code-test" aria-label="Copy Go verification test" hidden>
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-                    <span>Copy</span>
+                    <span data-copy-label>Copy</span>
                   </button>
                   <span class="code-copy-status" role="status"></span>
                 </span>
@@ -303,12 +305,12 @@ if state.CurveID != tls.X25519MLKEM768 {
 
             <div class="code-block">
               <div class="code-block-head">
-                <span class="mono" style="color: var(--ink-secondary);">OpenSSL 3.5+ live probe</span>
+                <span class="code-head-label">OpenSSL 3.5+ live probe</span>
                 <span class="code-copy-wrap">
                   <button type="button" class="code-copy-btn" command="--copy" commandfor="code-openssl" aria-label="Copy OpenSSL verification command" hidden>
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-                    <span>Copy</span>
+                    <span data-copy-label>Copy</span>
                   </button>
                   <span class="code-copy-status" role="status"></span>
                 </span>
@@ -322,29 +324,35 @@ openssl s_client -connect example.com:443 -servername example.com \
             </div>
 
             <details class="disclosure">
-              <summary>Packet size &amp; middlebox note (1,216 B key share / ~1.5 KB ClientHello)</summary>
+              <summary>
+                <span>Packet size and middlebox note</span>
+                <span class="disclosure-hint mono">1,216 B share · ~1.5 KB ClientHello</span>
+              </summary>
               <div class="disclosure-body">
                 <p>
-                  RFC 10024 sends a 1,216-byte client share (1,184 B ML-KEM-768
-                  + 32 B X25519) and a 1,120-byte server share. Test behind your
-                  actual firewall or ingress to confirm multi-packet ClientHello
-                  records pass cleanly.
+                  RFC 10024 sends a 1,216-byte client share made of 1,184 bytes
+                  for ML-KEM-768 and 32 bytes for X25519, plus a 1,120-byte
+                  server share. Test behind your real firewall or ingress to
+                  confirm multi-packet ClientHello records pass cleanly.
                 </p>
               </div>
             </details>
 
             <details class="disclosure">
-              <summary>What remains after key exchange</summary>
+              <summary>
+                <span>What remains after key exchange</span>
+                <span class="disclosure-hint mono">Merkle Tree Certs · ML-DSA</span>
+              </summary>
               <div class="disclosure-body">
                 <p>
-                  Public WebPKI is moving to <strong>Merkle Tree Certificates</strong>
-                  (~2027), and Chrome and Edge stop trusting ECDSA P-256 CAs on
-                  <strong>15 March 2027</strong> (use P-384 or RSA-3072+ interim
-                  chains). For private PKI and application signatures (JWTs,
-                  webhooks, release signing), Go 1.27+ provides stdlib
-                  <code>crypto/mldsa</code> (FIPS 204 <strong>ML-DSA-65</strong>:
-                  1,952 B public key, 3,309 B signature) and
-                  <code>tls.MLDSA44/65/87</code>.
+                  Public WebPKI moves to Merkle Tree Certificates in late 2027,
+                  and Chrome and Edge stop trusting ECDSA P-256 CAs on 15 March
+                  2027. Use P-384 or RSA-3072+ interim chains until then. For
+                  private PKI and application signatures, Go 1.27+ provides
+                  stdlib <code>crypto/mldsa</code> with ML-DSA-65 at 1,952 bytes
+                  per public key and 3,309 bytes per signature, plus
+                  <code>tls.MLDSA44</code>, <code>tls.MLDSA65</code>, and
+                  <code>tls.MLDSA87</code>.
                 </p>
               </div>
             </details>
@@ -365,12 +373,13 @@ openssl s_client -connect example.com:443 -servername example.com \
   </main>
 
   <footer class="site-footer">
-    <div class="shell footer-inner">
-      <span>cryptodoom · Scan a live domain from the top-left corner.</span>
+    <div class="shell shell-wide footer-inner">
+      <span>cryptodoom · Cryptography, never cryptocurrency.</span>
       <div class="footer-links">
         <a href="/">Home</a>
-        <a href="/guide/">Guides</a>
         <a href="/checker/">Checker</a>
+        <a href="/guide/" aria-current="page">Guides</a>
+        <a href="/llms.txt">llms.txt</a>
         <button type="button" id="motion-toggle" class="footer-motion-toggle" hidden>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><line x1="5.5" y1="3" x2="5.5" y2="13"/><line x1="10.5" y1="3" x2="10.5" y2="13"/></svg>
           <span>Pause motion</span>
@@ -380,7 +389,6 @@ openssl s_client -connect example.com:443 -servername example.com \
     </div>
   </footer>
 
-  <!-- Shared Fix it modal dialog -->
   <dialog id="fix-dialog" class="fix-dialog" closedby="any" aria-labelledby="fix-dialog-title">
     <div class="dialog-inner">
       <div class="dialog-head">
@@ -390,17 +398,17 @@ openssl s_client -connect example.com:443 -servername example.com \
         </button>
       </div>
 
-      <p class="dialog-context" data-dialog-context>Prompt for the Go TLS 1.3 &amp; ML-KEM-768 migration.</p>
+      <p class="dialog-context" data-dialog-context>Prompt for the Go TLS 1.3 and ML-KEM-768 migration.</p>
 
       <div class="dialog-prompt-box">
-        <code id="fix-prompt-text" class="dialog-prompt">Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/go-tls-mlkem.md, then migrate this Go codebase to unpinned TLS 1.3 X25519MLKEM768 (preserving classical fallback) and FIPS 203 ML-KEM-768.</code>
+        <code id="fix-prompt-text" class="dialog-prompt">Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/go-tls-mlkem.md, then migrate this Go codebase to unpinned TLS 1.3 X25519MLKEM768 with classical fallback and FIPS 203 ML-KEM-768.</code>
       </div>
 
       <div class="dialog-copy-row">
         <button type="button" class="copy-btn" command="--copy" commandfor="fix-prompt-text" autofocus hidden>
           <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
           <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-          <span>Copy prompt</span>
+          <span data-copy-label>Copy prompt</span>
         </button>
         <span class="copy-status" role="status"></span>
         <noscript><span class="motion-static-note">Select the prompt above to copy.</span></noscript>
@@ -409,7 +417,7 @@ openssl s_client -connect example.com:443 -servername example.com \
       <p class="dialog-section-label">Or open in an installed app</p>
       <ul class="app-links">
         <li>
-          <a class="app-link" data-app-link="claude" href="claude-cli://open?q=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20(preserving%20classical%20fallback)%20and%20FIPS%20203%20ML-KEM-768.">
+          <a class="app-link" data-app-link="claude" href="claude-cli://open?q=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20with%20classical%20fallback%20and%20FIPS%20203%20ML-KEM-768.">
             <span class="app-link-id">
               <img class="app-mark" src="/assets/brands/claude.svg" alt="" width="18" height="18">
               <span>Claude Code</span>
@@ -418,7 +426,7 @@ openssl s_client -connect example.com:443 -servername example.com \
           </a>
         </li>
         <li>
-          <a class="app-link" data-app-link="chatgpt" href="codex://new?prompt=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20(preserving%20classical%20fallback)%20and%20FIPS%20203%20ML-KEM-768.">
+          <a class="app-link" data-app-link="chatgpt" href="codex://new?prompt=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20with%20classical%20fallback%20and%20FIPS%20203%20ML-KEM-768.">
             <span class="app-link-id">
               <img class="app-mark mark-openai" src="/assets/brands/openai-white.svg" alt="" width="28" height="28">
               <span>ChatGPT</span>
@@ -427,7 +435,7 @@ openssl s_client -connect example.com:443 -servername example.com \
           </a>
         </li>
         <li>
-          <a class="app-link" data-app-link="grok-build" href="cursor://anysphere.cursor-deeplink/prompt?text=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20(preserving%20classical%20fallback)%20and%20FIPS%20203%20ML-KEM-768.">
+          <a class="app-link" data-app-link="grok-build" href="cursor://anysphere.cursor-deeplink/prompt?text=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20with%20classical%20fallback%20and%20FIPS%20203%20ML-KEM-768.">
             <span class="app-link-id">
               <img class="app-mark" src="/assets/brands/cursor-dark.svg" alt="" width="18" height="18">
               <span data-grok-build-label>Grok Build</span>
@@ -438,9 +446,9 @@ openssl s_client -connect example.com:443 -servername example.com \
       </ul>
 
       <p class="dialog-note">
-        App links fill the input box without sending—check your project folder
-        before pressing Enter (Claude Code starts in your home folder). If an
-        app is not installed, the link does nothing; use <strong>Copy prompt</strong>.
+        App links fill the prompt box without sending. Check your project folder
+        before pressing Enter; Claude Code opens in your home folder. If an app
+        is not installed, use Copy prompt.
       </p>
     </div>
   </dialog>

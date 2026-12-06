@@ -504,6 +504,8 @@ uniform float uTime;
 uniform vec2 uResolution;
 uniform vec2 uCamShift;
 uniform float uIntensity;
+uniform float uPulse;
+uniform vec3 uPulseColor;
 out vec4 fragColor;
 
 void main() {
@@ -531,6 +533,13 @@ void main() {
   // Core vault depth haze separating skull & flanking monoliths from deep black
   float coreHaze = exp(-((ux * ux) * 0.52 + pow(v - 0.12, 2.0) * 1.35)) * 0.068;
   col += vec3(0.96, 0.91, 0.89) * coreHaze * uIntensity;
+
+  // Single decaying semantic pulse wave when a live verdict arrives
+  if (uPulse > 0.002) {
+    float waveR = length(vec2(ux * 0.72, v - 0.08));
+    float ring = exp(-pow((waveR - (1.0 - uPulse) * 1.65) * 3.8, 2.0));
+    col += uPulseColor * (ring * 0.14 + coreHaze * 1.4) * uPulse * uIntensity;
+  }
 
   fragColor = vec4(col, 1.0);
 }
@@ -1019,6 +1028,8 @@ export async function mountOssuary(canvas, options = {}) {
     uResolution: gl.getUniformLocation(atmosProg, 'uResolution'),
     uCamShift: gl.getUniformLocation(atmosProg, 'uCamShift'),
     uIntensity: gl.getUniformLocation(atmosProg, 'uIntensity'),
+    uPulse: gl.getUniformLocation(atmosProg, 'uPulse'),
+    uPulseColor: gl.getUniformLocation(atmosProg, 'uPulseColor'),
   };
   const lLoc = {
     uTime: gl.getUniformLocation(linesProg, 'uTime'),
@@ -1078,6 +1089,10 @@ export async function mountOssuary(canvas, options = {}) {
   let visibleInViewport = true;
   let tabHidden = document.hidden;
   let contextLost = false;
+  let scanBoost = 0.0;
+  let targetScanBoost = 0.0;
+  let pulseEnergy = 0.0;
+  let pulseColor = [0.96, 0.93, 0.89];
 
   function onPointerMove(e) {
     const rect = canvas.getBoundingClientRect();
@@ -1115,7 +1130,11 @@ export async function mountOssuary(canvas, options = {}) {
 
   function renderFrame(dt) {
     if (contextLost) return;
-    simTime += dt * (mode === 'receded' ? 0.50 : 1.0);
+    scanBoost += (targetScanBoost - scanBoost) * (1 - Math.exp(-dt * 4.0));
+    pulseEnergy *= Math.exp(-dt * 3.8);
+    if (pulseEnergy < 0.002) pulseEnergy = 0.0;
+    const baseRate = mode === 'receded' ? 0.50 : 1.0;
+    simTime += dt * baseRate * (1.0 + scanBoost * 0.55 + pulseEnergy * 0.35);
 
     const smooth = 1 - Math.exp(-dt * 8.5);
     ptrX += (targetPtrX - ptrX) * smooth;
@@ -1188,6 +1207,8 @@ export async function mountOssuary(canvas, options = {}) {
     gl.uniform2f(aLoc.uResolution, width, height);
     gl.uniform2f(aLoc.uCamShift, camShiftX, camShiftY);
     gl.uniform1f(aLoc.uIntensity, intensity);
+    gl.uniform1f(aLoc.uPulse, pulseEnergy);
+    gl.uniform3f(aLoc.uPulseColor, pulseColor[0], pulseColor[1], pulseColor[2]);
     gl.bindVertexArray(atmosVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1271,6 +1292,16 @@ export async function mountOssuary(canvas, options = {}) {
     },
     isPaused() {
       return userPaused;
+    },
+    setScanning(active) {
+      targetScanBoost = active ? 1.0 : 0.0;
+    },
+    pulse(tone) {
+      if (tone === 'pass') pulseColor = [0.29, 0.87, 0.50];
+      else if (tone === 'warn') pulseColor = [0.97, 0.72, 0.33];
+      else if (tone === 'fail') pulseColor = [1.0, 0.42, 0.38];
+      else pulseColor = [0.96, 0.93, 0.89];
+      pulseEnergy = 1.0;
     },
     destroy() {
       stopLoop();
