@@ -34,10 +34,13 @@ code, which is the hard part: the agents tested in
 [PQCMigrate-Bench](https://arxiv.org/abs/2612.06106) (December 2026) completed
 about half of 22 real post-quantum migrations. An existing open-source tool,
 [ismywebsitepostquantum](https://github.com/rauchg/ismywebsitepostquantum)
-(MIT), already grades a public website's TLS key exchange and certificate chain
-and exposes that check to agents; it does not look at code. The website check
-reuses that tool instead of rebuilding it, and the guide and every check live
-in this one site.
+(MIT), pioneered public TLS post-quantum grading for agents; it does not look
+at code. cryptodoom owns its own Go 1.27 probe engine in this repository
+(reusing that tool's scoring and agent-interface conventions while covering
+HTTPS, HTTP/3, Email MX STARTTLS, opt-in SSH, OIDC/JWKS, passive DNSSEC, and a
+local CLI for private services). The site, guides, API, MCP server, rate
+limits, and probe container deploy together on Cloudflare Workers and
+Containers.
 
 It is free to use and meant to stay light, so prefer whatever is smaller to
 build, cheaper to run, and simpler to use.
@@ -48,8 +51,8 @@ someone else's product.
 
 ## Commands
 
-No stack is chosen yet, so there are no install, start, or check commands. Add
-them here once the project is scaffolded, listing only commands that have been
+The project is not scaffolded yet, so there are no install, start, or check
+commands. Add them here once scaffolded, listing only commands that have been
 run and work.
 
 ## Verification
