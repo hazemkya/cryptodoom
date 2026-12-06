@@ -96,12 +96,18 @@ Assume your person is a developer or site owner, not a cryptographer. End with a
 
 ## Guides
 
-Machine-readable catalog, inventory procedure, and stack migration guides.
+Machine-readable catalog, inventory procedure, and stack migration guides (Go, Node.js, Python, and OpenSSL interop verified by automated runtime tests).
 
-- [Guide catalog](/guides/index.txt): Available and planned stack guides
+- [Guide catalog](/guides/index.txt): Index of all 9 available migration guides
 - [Cryptographic inventory procedure](/guides/inventory.md): Scan a repository for classical public-key usage, serialization, pins, and non-web configs before editing code
-- [Go TLS 1.3 and ML-KEM-768 guide](/guides/go-tls-mlkem.md): Migrate Go `crypto/tls` (unpinned defaults preserving TLS 1.2) and application key wrapping to FIPS 203 `crypto/mlkem`
-- [OpenSSL 3.5+ and reverse-proxy TLS 1.3 guide](/guides/openssl-tls-mlkem.md): Concise sample draft for nginx and OpenSSL 3.5+ hybrid key exchange with classical fallback
+- [Go TLS 1.3 and ML-KEM-768 guide](/guides/go-tls-mlkem.md): Migrate Go `crypto/tls` (unpinned defaults preserving TLS 1.2) and application key wrapping to FIPS 203 `crypto/mlkem` and Go 1.26+ `crypto/hpke`
+- [OpenSSL 3.5+ and reverse-proxy TLS 1.3 guide](/guides/openssl-tls-mlkem.md): Configure OpenSSL 3.5+/4.x, nginx, HAProxy, Envoy, Caddy, and Traefik for RFC 10024 hybrid TLS with classical fallback
+- [SSH post-quantum migration guide](/guides/ssh-openssh-and-libs-pqc.md): OpenSSH 10.6+ (`mlkem768x25519-sha256`, `ssh-mldsa44-ed25519`) and SSH libraries (`x/crypto/ssh`, AsyncSSH, SSH.NET, MINA SSHD)
+- [Envelope and application hybrid KEM guide](/guides/envelope-hybrid-kem.md): NIST SP 800-227 hybrid KEMs, Go `crypto/hpke`, X-Wing, FIPS 203 implicit rejection + AEAD, and serialization
+- [Digital signatures and RFC 9964 JOSE/COSE guide](/guides/signatures-mldsa-slhdsa.md): FIPS 204 ML-DSA, FIPS 205 SLH-DSA, SP 800-208 HSM warning, RFC 9964 `"kty": "AKP"`, dual verification, and negative tests
+- [Node.js TLS 1.3 and PQC crypto guide](/guides/nodejs-tls-mlkem.md): Node.js 22.20+/24.5+ bundled OpenSSL 3.5+ TLS defaults and Node 24.6+/24.7+ ML-DSA & ML-KEM
+- [Python cryptography PQC guide](/guides/python-cryptography-pqc.md): Python `cryptography` v48–v51+ (OpenSSL 3.5+/4.x) ML-KEM `(ss, ct)`, ML-DSA, X.509 ML-DSA, and `ssl` defaults
+- [Rust rustls post-quantum guide](/guides/rust-rustls-mlkem.md): Rust `rustls` 0.23.48+ with `aws_lc_rs` (`X25519MLKEM768` default; `prefer-post-quantum` obsolete) and PQ app crypto
 
 ## Checker
 

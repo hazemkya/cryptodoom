@@ -1,4 +1,4 @@
-# Guide: Migrate Go TLS 1.3 & Key Encapsulation to ML-KEM-768 (Prototype Draft)
+# Guide: Migrate Go TLS 1.3 & Key Encapsulation to ML-KEM-768
 
 Standards referenced:
 - **NIST FIPS 203** — Module-Lattice-Based Key-Encapsulation Mechanism Standard (ML-KEM-768)
