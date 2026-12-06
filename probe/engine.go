@@ -69,7 +69,7 @@ func Check(ctx context.Context, req Request) (*Report, error) {
 			Error:          resolveErr.Error(),
 		}
 		report.DurationMs = time.Since(start).Milliseconds()
-		scoreReport(report, now)
+		scoreReport(report)
 		return report, nil
 	}
 
@@ -146,7 +146,7 @@ func Check(ctx context.Context, req Request) (*Report, error) {
 	report.DNSSEC = dnssecRes
 	report.DurationMs = time.Since(start).Milliseconds()
 
-	scoreReport(report, now)
+	scoreReport(report)
 	return report, nil
 }
 
