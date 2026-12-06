@@ -1,14 +1,8 @@
 package probe
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
 func TestScoreReportMatrix(t *testing.T) {
-	beforeCutoff := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	onCutoff := time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
-
 	t.Run("Grade A interim ceiling (96/100)", func(t *testing.T) {
 		r := &Report{
 			Host: "pqc.example.test",
@@ -31,7 +25,7 @@ func TestScoreReportMatrix(t *testing.T) {
 				MeetsMar2027SC081: true,
 			},
 		}
-		scoreReport(r, beforeCutoff)
+		scoreReport(r)
 		if r.Score != 96 || r.Grade != "A" {
 			t.Fatalf("got score=%d grade=%s, want 96 A", r.Score, r.Grade)
 		}
@@ -59,7 +53,7 @@ func TestScoreReportMatrix(t *testing.T) {
 				MeetsMar2027SC081: true,
 			},
 		}
-		scoreReport(r, beforeCutoff)
+		scoreReport(r)
 		if r.Score != 100 || r.Grade != "A+" {
 			t.Fatalf("got score=%d grade=%s, want 100 A+", r.Score, r.Grade)
 		}
@@ -84,45 +78,77 @@ func TestScoreReportMatrix(t *testing.T) {
 				MeetsMar2027SC081: true,
 			},
 		}
-		scoreReport(r, beforeCutoff)
+		scoreReport(r)
 		if r.Score != 45 || r.Grade != "D" || r.Breakdown.TrafficEncryption.Score != 15 || r.Breakdown.CertificateChain.Score != 30 {
 			t.Fatalf("got score=%d grade=%s breakdown=%+v, want 45 D (15+30)", r.Score, r.Grade, r.Breakdown)
 		}
 	})
 
-	t.Run("P-256 CA scores Grade C (60/100) before cutoff and Grade F on cutoff", func(t *testing.T) {
-		makeRep := func() *Report {
-			return &Report{
-				Host: "edge.example.test",
-				Port: 443,
-				TLS: TLSResult{
-					Reachable:                true,
-					Protocol:                 "TLSv1.3",
-					NegotiatedGroup:          "X25519MLKEM768",
-					NegotiatedGroupID:        "0x11EC",
-					IsPQHybrid:               true,
-					IsBrowserDefaultPQ:       true,
-					PQCLevel:                 "hybrid_mlkem768",
-					ClassicalTLS13FallbackOK: true,
-				},
-				Certificates: CertificateResult{
-					Verified:       true,
-					HasP256CA:      true,
-					P256CASubjects: []string{"Example P-256 Intermediate CA"},
-				},
+	t.Run("P-256 CA always caps at Grade F under post-March 2027 rules", func(t *testing.T) {
+		r := &Report{
+			Host: "edge.example.test",
+			Port: 443,
+			TLS: TLSResult{
+				Reachable:                true,
+				Protocol:                 "TLSv1.3",
+				NegotiatedGroup:          "X25519MLKEM768",
+				NegotiatedGroupID:        "0x11EC",
+				IsPQHybrid:               true,
+				IsBrowserDefaultPQ:       true,
+				PQCLevel:                 "hybrid_mlkem768",
+				ClassicalTLS13FallbackOK: true,
+			},
+			Certificates: CertificateResult{
+				Verified:       true,
+				HasP256CA:      true,
+				P256CASubjects: []string{"Example P-256 Intermediate CA"},
+			},
+		}
+
+		scoreReport(r)
+		if r.Score != 60 || r.Grade != "F" || r.Tone != "fail" || r.Status != "vulnerable" || r.Breakdown.CertificateChain.Score != 0 {
+			t.Fatalf("got score=%d grade=%s tone=%s status=%s cert=%d, want 60 F fail vulnerable 0", r.Score, r.Grade, r.Tone, r.Status, r.Breakdown.CertificateChain.Score)
+		}
+	})
+
+	t.Run("Leaf lifetime over 100 days deducts 4 pts under post-March 2027 SC-081 cap", func(t *testing.T) {
+		r := &Report{
+			Host: "longleaf.example.test",
+			Port: 443,
+			TLS: TLSResult{
+				Reachable:                true,
+				Protocol:                 "TLSv1.3",
+				NegotiatedGroup:          "X25519MLKEM768",
+				NegotiatedGroupID:        "0x11EC",
+				IsPQHybrid:               true,
+				IsBrowserDefaultPQ:       true,
+				PQCLevel:                 "hybrid_mlkem768",
+				ClassicalTLS13FallbackOK: true,
+			},
+			Certificates: CertificateResult{
+				Verified:          true,
+				InterimStrengthOK: true,
+				LeafLifetimeDays:  150,
+				MeetsCurrentSC081: true,
+				MeetsMar2027SC081: false,
+			},
+		}
+
+		scoreReport(r)
+		if r.Breakdown.CertificateChain.Score != 32 || r.Score != 92 {
+			t.Fatalf("got cert=%d total=%d, want 32 92", r.Breakdown.CertificateChain.Score, r.Score)
+		}
+		if r.ComplianceProfiles["commercial_nist"].Status != "action_required" {
+			t.Fatalf("expected action_required for >100d leaf, got %+v", r.ComplianceProfiles["commercial_nist"])
+		}
+		foundWarn := false
+		for _, f := range r.Findings {
+			if f.ID == "cert-sc081-lifetime" && f.Severity == "warn" && f.Impact == "-4 pts" {
+				foundWarn = true
 			}
 		}
-
-		r1 := makeRep()
-		scoreReport(r1, beforeCutoff)
-		if r1.Score != 60 || r1.Grade != "C" || r1.Breakdown.CertificateChain.Score != 0 {
-			t.Fatalf("before cutoff got score=%d grade=%s cert=%d, want 60 C 0", r1.Score, r1.Grade, r1.Breakdown.CertificateChain.Score)
-		}
-
-		r2 := makeRep()
-		scoreReport(r2, onCutoff)
-		if r2.Grade != "F" || r2.Tone != "fail" || r2.Status != "vulnerable" {
-			t.Fatalf("on cutoff expected Grade F + fail tone, got grade=%s tone=%s status=%s", r2.Grade, r2.Tone, r2.Status)
+		if !foundWarn {
+			t.Fatalf("expected warn -4 pts cert-sc081-lifetime finding, got %+v", r.Findings)
 		}
 	})
 
@@ -145,7 +171,7 @@ func TestScoreReportMatrix(t *testing.T) {
 				VerifyError: "x509: certificate signed by unknown authority",
 			},
 		}
-		scoreReport(r, beforeCutoff)
+		scoreReport(r)
 		if r.Grade != "F" || r.StatusLabel != "Untrusted certificate" {
 			t.Fatalf("got grade=%s status_label=%q verdict=%q", r.Grade, r.StatusLabel, r.Verdict)
 		}
@@ -175,7 +201,7 @@ func TestScoreReportMatrix(t *testing.T) {
 				MeetsMar2027SC081: true,
 			},
 		}
-		scoreReport(r, beforeCutoff)
+		scoreReport(r)
 		if r.Breakdown.TrafficEncryption.Score != 15 {
 			t.Fatalf("expected 15/60 traffic when server prefers classical, got %d", r.Breakdown.TrafficEncryption.Score)
 		}
@@ -213,7 +239,7 @@ func TestScoreReportMatrix(t *testing.T) {
 				MeetsMar2027SC081: true,
 			},
 		}
-		scoreReport(r, beforeCutoff)
+		scoreReport(r)
 		// Hygiene starts at 15, loses 8 (static RSA) and 10 (broken fallback) -> floored at 0; total = 45 + 0 + 36 = 81 (Grade B).
 		if r.Breakdown.TrafficEncryption.Score != 45 || r.Score != 81 || r.Grade != "B" {
 			t.Fatalf("got traffic=%d total=%d grade=%s, want 45 81 B", r.Breakdown.TrafficEncryption.Score, r.Score, r.Grade)
@@ -245,7 +271,7 @@ func TestScoreReportMatrix(t *testing.T) {
 				MeetsMar2027SC081: true,
 			},
 		}
-		scoreReport(r, beforeCutoff)
+		scoreReport(r)
 		if r.Breakdown.TrafficEncryption.Score != 50 || r.Score != 86 || r.Grade != "B" {
 			t.Fatalf("got traffic=%d total=%d grade=%s, want 50 86 B", r.Breakdown.TrafficEncryption.Score, r.Score, r.Grade)
 		}
