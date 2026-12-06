@@ -1,37 +1,131 @@
 /**
- * cryptodoom — Core Client Controller (Lightweight, Zero Dependencies)
- * - Keeps /llm.txt path in one constant (LLM_PATH)
- * - Populates origin-based agent instruction line & accessible copy control
- * - Manages WCAG 2.2.2 Pause/Play control & lazy-loads WebGL 2 backdrop ONLY
- *   after first paint and NEVER when prefers-reduced-motion: reduce is active
- * - Powers interactive prototype checker presets and simulated probe flow
+ * cryptodoom — Core Client Controller (Zero External Dependencies)
+ * - Single-source constants for /llm.txt path and Cursor display label
+ * - Context-aware Fix it <dialog> (prompt, Copy, and Claude Code / ChatGPT / Cursor deep links)
+ * - Top-bar website scan flow across every page
+ * - Quiet footer WCAG 2.2.2 Pause/Play control; lazy WebGL 2 load never runs under reduced motion
  */
 
 export const LLM_PATH = '/llm.txt';
+export const CURSOR_LABEL = 'Cursor';
 
 const PAUSE_STORAGE_KEY = 'cryptodoom:motion-paused';
 
-// --- 1. Populate origin-aware agent instruction line immediately ---
-function hydrateAgentInstruction() {
-  const origin =
-    window.location.origin && window.location.origin !== 'null'
-      ? window.location.origin
-      : 'https://cryptodoom.org';
-  const fullUrl = `${origin}${LLM_PATH}`;
+function getOrigin() {
+  return window.location.origin && window.location.origin !== 'null'
+    ? window.location.origin
+    : 'https://cryptodoom.org';
+}
 
-  document.querySelectorAll('[data-agent-url]').forEach((el) => {
-    el.textContent = fullUrl;
+function cleanHostname(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+    .toLowerCase();
+}
+
+// --- 1. Fix it Prompt & Deep Links ---
+export function buildFixPrompt({ page, host } = {}) {
+  const origin = getOrigin();
+  const instructionsUrl = `${origin}${LLM_PATH}`;
+  if (page === 'checker' && host) {
+    return `Read ${instructionsUrl} and fix the post-quantum TLS issues found on ${host} (enable TLS 1.3 X25519MLKEM768 and review its certificate chain).`;
+  }
+  if (page === 'guide') {
+    return `Read ${instructionsUrl} and ${origin}/guides/go-tls-mlkem.md, then migrate this Go codebase to TLS 1.3 X25519MLKEM768 and FIPS 203 ML-KEM-768.`;
+  }
+  return `Read ${instructionsUrl} and follow its post-quantum cryptography migration instructions.`;
+}
+
+export function buildDeepLinks(prompt) {
+  const encoded = encodeURIComponent(prompt);
+  return {
+    claude: `claude-cli://open?q=${encoded}`,
+    chatgpt: `codex://new?prompt=${encoded}`,
+    cursor: `cursor://anysphere.cursor-deeplink/prompt?text=${encoded}`,
+  };
+}
+
+function syncFixDialog(opts = {}) {
+  const page = opts.page || document.body.dataset.page || 'landing';
+  const host = opts.host || document.body.dataset.checkedHost || '';
+  const prompt = buildFixPrompt({ page, host });
+  const links = buildDeepLinks(prompt);
+
+  const promptEl = document.getElementById('fix-prompt-text');
+  if (promptEl) promptEl.textContent = prompt;
+
+  const ctxEl = document.querySelector('[data-dialog-context]');
+  if (ctxEl) {
+    if (page === 'checker' && host) {
+      ctxEl.textContent = `Prompt for ${host}.`;
+    } else if (page === 'guide') {
+      ctxEl.textContent = 'Prompt for the Go TLS 1.3 & ML-KEM-768 migration.';
+    } else {
+      ctxEl.textContent = 'Hand this prompt to your coding agent.';
+    }
+  }
+
+  document.querySelectorAll('[data-cursor-label]').forEach((el) => {
+    el.textContent = CURSOR_LABEL;
   });
-  document.querySelectorAll('[data-agent-link]').forEach((el) => {
-    el.setAttribute('href', LLM_PATH);
-  });
-  // Reveal JS-powered copy buttons (hidden by default when JS is off)
-  document.querySelectorAll('.copy-btn[hidden], .code-copy-btn[hidden]').forEach((btn) => {
-    btn.hidden = false;
+
+  const map = {
+    claude: links.claude,
+    chatgpt: links.chatgpt,
+    cursor: links.cursor,
+  };
+  Object.entries(map).forEach(([key, href]) => {
+    document.querySelectorAll(`[data-app-link="${key}"]`).forEach((a) => {
+      a.setAttribute('href', href);
+    });
   });
 }
 
-// --- 2. Copy Control (MWG copy-button: Invoker Commands + fallback + VoiceOver dedup) ---
+// --- 2. Native <dialog> Progressive Enhancement (Invoker Commands & closedby fallback) ---
+function initDialogs() {
+  // Fallback for browsers without Invoker Commands (command="show-modal" / command="close")
+  if (!('commandForElement' in HTMLButtonElement.prototype)) {
+    document.addEventListener('click', (event) => {
+      if (event.defaultPrevented) return;
+      const btn = event.target.closest('button[command][commandfor]');
+      if (!btn) return;
+      const cmd = btn.getAttribute('command');
+      const target = document.getElementById(btn.getAttribute('commandfor'));
+      if (!(target instanceof HTMLDialogElement)) return;
+      if (cmd === 'show-modal' && !target.open) target.showModal();
+      if (cmd === 'close' && target.open) target.close();
+    });
+  }
+
+  // Fallback for browsers without <dialog closedby="any"> (e.g. Safari — MWG dialog guide)
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const isOutside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    document.querySelectorAll('dialog[closedby="any"]').forEach((dialog) => {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = isOutside(e, dialog);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && isOutside(e, dialog)) dialog.close();
+      });
+    });
+  }
+
+  // Clear stale returnValue on close (MWG dialog guide)
+  document.querySelectorAll('dialog').forEach((dialog) => {
+    dialog.addEventListener('close', () => {
+      dialog.returnValue = '';
+    });
+  });
+}
+
+// --- 3. Accessible Copy Control (MWG copy-button guide) ---
 const copyTimers = new WeakMap();
 let lastAnnouncement = '';
 
@@ -61,10 +155,8 @@ function reportCopy(button, ok) {
   button.removeAttribute('data-copied');
   button.removeAttribute('data-failed');
 
-  let message = ok ? 'Copied to clipboard' : 'Copy unavailable — select text';
-  if (message === lastAnnouncement) {
-    message += '\u00A0'; // ensures VoiceOver announces repeated copy events
-  }
+  let message = ok ? 'Copied' : 'Copy unavailable — select text';
+  if (message === lastAnnouncement) message += '\u00A0';
   lastAnnouncement = message;
 
   if (status) status.textContent = '';
@@ -102,6 +194,10 @@ async function performCopy(button, target) {
 }
 
 function wireCopyControls() {
+  document.querySelectorAll('.copy-btn[hidden], .code-copy-btn[hidden]').forEach((btn) => {
+    btn.hidden = false;
+  });
+
   if ('CommandEvent' in window) {
     document.addEventListener(
       'command',
@@ -124,7 +220,7 @@ function wireCopyControls() {
   }
 }
 
-// --- 3. Backdrop Motion & WCAG 2.2.2 Pause/Play Control ---
+// --- 4. Quiet Footer Motion Pause/Play & Lazy WebGL 2 Engine ---
 const PAUSE_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><line x1="5.5" y1="3" x2="5.5" y2="13"/><line x1="10.5" y1="3" x2="10.5" y2="13"/></svg>';
 const PLAY_ICON =
@@ -160,7 +256,6 @@ function initBackdropMotion() {
       return;
     }
 
-    // Label swaps cleanly between Pause motion / Play motion without aria-pressed (MWG motion guide)
     if (isPaused) {
       toggleBtn.innerHTML = `${PLAY_ICON}<span>Play motion</span>`;
     } else {
@@ -222,7 +317,6 @@ function initBackdropMotion() {
     syncToggleUI();
   });
 
-  // React if OS reduced-motion preference changes live
   reducedQuery.addEventListener('change', (e) => {
     if (e.matches) {
       isPaused = true;
@@ -233,11 +327,9 @@ function initBackdropMotion() {
 
   syncToggleUI();
 
-  // STRICT CONSTRAINT:
-  // If prefers-reduced-motion: reduce is active (or user paused), DO NOT download ossuary-gl.js!
+  // Never download ossuary-gl.js when reduced-motion or paused is active
   if (isPaused) return;
 
-  // Defer WebGL2 animation download until after first text paint
   const startAfterPaint = () => {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -253,7 +345,7 @@ function initBackdropMotion() {
   }
 }
 
-// --- 4. Prototype Checker Interactivity (/checker/ only) ---
+// --- 5. Top-Bar Scan Form & Checker Page Sample Probe ---
 const SAMPLE_HOSTS = {
   'payments.northstar-example.test': {
     host: 'payments.northstar-example.test',
@@ -263,24 +355,24 @@ const SAMPLE_HOSTS = {
     total: 34,
     traffic: 0,
     cert: 34,
-    verdict: 'Negotiates TLS 1.3 with classical X25519 only. Recorded traffic is vulnerable to harvest-now, decrypt-later attacks.',
+    verdict: 'TLS 1.3 negotiates classical X25519 only. Recorded traffic can be decrypted later.',
     protocol: 'TLSv1.3',
     cipher: 'TLS_AES_256_GCM_SHA384',
     offered: 'X25519MLKEM768 (0x11EC)',
     negotiated: 'X25519 (0x001D)',
     negotiatedTone: 'fail',
     negotiatedWord: 'Classical only',
-    trafficDetail: 'Declined X25519MLKEM768 (0x11EC) and fell back to classical X25519.',
-    certDetail: 'Valid ECDSA P-256 leaf (89 days), RSA-2048 intermediate CA.',
+    trafficDetail: 'Declined X25519MLKEM768 (0x11EC); fell back to X25519.',
+    certDetail: 'ECDSA P-256 leaf (89 days), RSA-2048 intermediate CA.',
     findings: [
       {
         severity: 'fail',
         stateWord: 'Fail',
         impact: '-60 pts',
-        title: 'No post-quantum hybrid key exchange negotiated',
-        detail: 'The TLS terminator declined X25519MLKEM768 (RFC 10024, 0x11EC) and negotiated classical X25519. Any encrypted session recorded today can be decrypted once a cryptanalytically relevant quantum computer exists.',
+        title: 'No post-quantum hybrid key exchange',
+        detail: 'Server declined X25519MLKEM768 (RFC 10024, 0x11EC) and negotiated classical X25519.',
         fixHref: '/guide/go-tls-mlkem/',
-        fixLabel: 'Follow the Go TLS & ML-KEM guide',
+        fixLabel: 'Go TLS & ML-KEM guide',
         rawHref: '/guides/openssl-tls-mlkem.md',
         rawLabel: 'OpenSSL 3.5 / nginx config',
       },
@@ -288,12 +380,12 @@ const SAMPLE_HOSTS = {
         severity: 'warn',
         stateWord: 'Warning',
         impact: '-6 pts',
-        title: 'RSA-2048 intermediate CA and 89-day leaf window',
-        detail: 'NIST IR 8547 deprecates 112-bit classical public-key algorithms after 31 December 2030. Confirm automated ACME certificate renewal is ready for shorter lifetimes and CA transitions.',
+        title: 'RSA-2048 intermediate and 89-day leaf window',
+        detail: 'NIST IR 8547 deprecates 112-bit public-key algorithms after 31 December 2030. Confirm automated ACME renewal.',
         fixHref: '/guides/inventory.md',
-        fixLabel: 'Run the crypto inventory procedure',
+        fixLabel: 'Inventory procedure',
         rawHref: '/checker/sample-result.json',
-        rawLabel: 'Inspect JSON fixture',
+        rawLabel: 'Raw JSON fixture',
       },
     ],
   },
@@ -305,37 +397,37 @@ const SAMPLE_HOSTS = {
     total: 78,
     traffic: 60,
     cert: 18,
-    verdict: 'Traffic key exchange is protected by X25519MLKEM768, but certificate chain rotation and long-lived RSA-2048 keys need cleanup.',
+    verdict: 'Key exchange uses X25519MLKEM768, but the certificate chain still needs automated shorter rotation.',
     protocol: 'TLSv1.3',
     cipher: 'TLS_AES_256_GCM_SHA384',
     offered: 'X25519MLKEM768 (0x11EC)',
     negotiated: 'X25519MLKEM768 (0x11EC)',
     negotiatedTone: 'pass',
     negotiatedWord: 'Hybrid PQ',
-    trafficDetail: 'Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC) on first flight.',
-    certDetail: 'RSA-2048 leaf issued for 364 days; manual renewal detected.',
+    trafficDetail: 'Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC).',
+    certDetail: '364-day RSA-2048 leaf; manual renewal detected.',
     findings: [
       {
         severity: 'warn',
         stateWord: 'Warning',
         impact: '-22 pts',
-        title: '364-day RSA-2048 leaf certificate with manual renewal',
-        detail: 'Long-lived RSA-2048 leaves slow emergency algorithm transitions and fall under NIST IR 8547 112-bit deprecation after 31 December 2030. Move to automated short-lived ACME issuance.',
+        title: '364-day RSA-2048 leaf with manual renewal',
+        detail: 'Long-lived RSA-2048 leaves fall under NIST IR 8547 112-bit deprecation after 31 December 2030.',
         fixHref: '/guides/inventory.md',
         fixLabel: 'Audit certificate automation',
         rawHref: '/guides/go-tls-mlkem.md',
-        rawLabel: 'View Go migration guide',
+        rawLabel: 'Go migration guide',
       },
       {
         severity: 'pass',
         stateWord: 'Pass',
         impact: '+60 pts',
         title: 'Hybrid post-quantum key exchange active',
-        detail: 'TLS 1.3 handshake negotiated X25519MLKEM768 (0x11EC), protecting recorded traffic against harvest-now, decrypt-later decryption.',
+        detail: 'TLS 1.3 handshake negotiated X25519MLKEM768 (0x11EC).',
         fixHref: '/guide/go-tls-mlkem/',
-        fixLabel: 'Check internal service TLS too',
+        fixLabel: 'Check internal service TLS',
         rawHref: '/checker/sample-result.json',
-        rawLabel: 'Inspect JSON schema',
+        rawLabel: 'JSON schema',
       },
     ],
   },
@@ -347,7 +439,7 @@ const SAMPLE_HOSTS = {
     total: 98,
     traffic: 60,
     cert: 38,
-    verdict: 'Negotiates TLS 1.3 X25519MLKEM768 with an automated short-lived certificate chain. Continue auditing internal code and signatures.',
+    verdict: 'Negotiates TLS 1.3 X25519MLKEM768 with automated short-lived certificates.',
     protocol: 'TLSv1.3',
     cipher: 'TLS_AES_256_GCM_SHA384',
     offered: 'X25519MLKEM768 (0x11EC)',
@@ -355,14 +447,14 @@ const SAMPLE_HOSTS = {
     negotiatedTone: 'pass',
     negotiatedWord: 'Hybrid PQ',
     trafficDetail: 'Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC).',
-    certDetail: 'Automated 45-day ECDSA leaf with modern intermediate chain.',
+    certDetail: 'Automated 45-day ECDSA leaf with modern intermediate.',
     findings: [
       {
         severity: 'pass',
         stateWord: 'Pass',
         impact: '+60 pts',
-        title: 'Public TLS key exchange uses X25519MLKEM768',
-        detail: 'Confirmed RFC 10024 hybrid key establishment combining X25519 and NIST FIPS 203 ML-KEM-768.',
+        title: 'Public TLS uses X25519MLKEM768',
+        detail: 'Confirmed RFC 10024 hybrid key exchange combining X25519 and NIST FIPS 203 ML-KEM-768.',
         fixHref: '/guide/go-tls-mlkem/',
         fixLabel: 'Audit internal codebase next',
         rawHref: '/guides/inventory.md',
@@ -390,18 +482,34 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
-function initChecker() {
-  const form = document.getElementById('checker-form');
-  if (!form) return;
+function initScanAndChecker() {
+  const topbarForm = document.querySelector('.scan-form');
+  const topbarInput = document.getElementById('topbar-host');
+  const isCheckerPage = document.body.dataset.page === 'checker';
 
-  const input = document.getElementById('checker-host');
+  // On non-checker pages, clean hostname and navigate to /checker/?host=...
+  if (topbarForm && !isCheckerPage) {
+    topbarForm.addEventListener('submit', (e) => {
+      const host = cleanHostname(topbarInput?.value);
+      if (!host) {
+        e.preventDefault();
+        topbarInput?.focus();
+        return;
+      }
+      e.preventDefault();
+      window.location.href = `/checker/?host=${encodeURIComponent(host)}`;
+    });
+    return;
+  }
+
+  if (!isCheckerPage) return;
+
   const activeHostEl = document.getElementById('probe-host-name');
   const stepEls = document.querySelectorAll('[data-probe-step]');
   const resultPanel = document.getElementById('check-result');
   const announceEl = document.getElementById('checker-announce');
   const replayBtn = document.getElementById('replay-probe');
   const presetBtns = document.querySelectorAll('.preset-btn');
-
   let activeTimers = [];
 
   function clearProbeTimers() {
@@ -428,6 +536,9 @@ function initChecker() {
 
   function renderResult(data) {
     if (!resultPanel) return;
+    document.body.dataset.checkedHost = data.host;
+    syncFixDialog({ page: 'checker', host: data.host });
+
     const summaryBar = resultPanel.querySelector('.result-summary-bar');
     summaryBar.setAttribute('data-tone', data.tone);
     resultPanel.querySelector('[data-res-status]').className = `state state-${data.tone}`;
@@ -474,22 +585,26 @@ function initChecker() {
     }
   }
 
-  function runSampleProbe(rawHost) {
-    const cleanHost = rawHost
-      .trim()
-      .replace(/^https?:\/\//i, '')
-      .replace(/\/.*$/, '')
-      .replace(/:\d+$/, '')
-      .toLowerCase();
+  function runSampleProbe(rawHost, pushUrl = true) {
+    const cleanHost = cleanHostname(rawHost);
     if (!cleanHost) return;
 
     clearProbeTimers();
+    if (topbarInput) topbarInput.value = cleanHost;
     if (activeHostEl) activeHostEl.textContent = `Checking ${cleanHost}:443`;
+    if (pushUrl) {
+      const nextUrl = `/checker/?host=${encodeURIComponent(cleanHost)}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
 
     const baseFixture = SAMPLE_HOSTS[cleanHost] || {
       ...SAMPLE_HOSTS['payments.northstar-example.test'],
       host: cleanHost,
     };
+
+    // Update Fix it prompt immediately so opening Fix it mid-scan already names this host
+    document.body.dataset.checkedHost = cleanHost;
+    syncFixDialog({ page: 'checker', host: cleanHost });
 
     presetBtns.forEach((b) => {
       b.setAttribute('aria-current', b.dataset.preset === cleanHost ? 'true' : 'false');
@@ -504,14 +619,14 @@ function initChecker() {
         setTimeout(() => {
           setStepState(stepEls[0], 'done', '19 ms');
           setStepState(stepEls[1], 'running', 'Offering 0x11EC…');
-        }, 550)
+        }, 480)
       );
 
       activeTimers.push(
         setTimeout(() => {
           setStepState(stepEls[1], 'done', baseFixture.negotiated.split(' ')[0]);
-          setStepState(stepEls[2], 'running', 'Parsing chain…');
-        }, 1250)
+          setStepState(stepEls[2], 'running', 'Auditing chain…');
+        }, 1050)
       );
 
       activeTimers.push(
@@ -522,33 +637,41 @@ function initChecker() {
           if (announceEl) {
             announceEl.textContent = `Sample check complete for ${cleanHost}. Score ${baseFixture.total} out of 100, grade ${baseFixture.grade}.`;
           }
-        }, 1900)
+        }, 1600)
       );
     }
   }
 
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    runSampleProbe(input.value || 'payments.northstar-example.test');
-  });
+  if (topbarForm) {
+    topbarForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      runSampleProbe(topbarInput?.value || 'payments.northstar-example.test', true);
+    });
+  }
 
   presetBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
-      const host = btn.dataset.preset;
-      if (input) input.value = host;
-      runSampleProbe(host);
+      runSampleProbe(btn.dataset.preset, true);
     });
   });
 
   if (replayBtn) {
     replayBtn.addEventListener('click', () => {
-      runSampleProbe(input.value || 'api.vault-example.test');
+      runSampleProbe(topbarInput?.value || 'api.vault-example.test', true);
     });
+  }
+
+  // If navigated here via top-bar scan box (?host=...), run the probe automatically
+  const params = new URLSearchParams(window.location.search);
+  const queryHost = cleanHostname(params.get('host'));
+  if (queryHost) {
+    runSampleProbe(queryHost, false);
   }
 }
 
 // --- Boot ---
-hydrateAgentInstruction();
+syncFixDialog();
+initDialogs();
 wireCopyControls();
 initBackdropMotion();
-initChecker();
+initScanAndChecker();

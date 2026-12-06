@@ -78,7 +78,7 @@ open-source `ismywebsitepostquantum` tool (MIT):
   for upcoming root/CA transitions?
 
 In this prototype:
-- Human-readable checker UI: `/checker/`
+- Human-readable checker UI (accepts `?host=<domain>` from the site scan bar): `/checker/`
 - Machine-readable sample result JSON (prototype fixture): `/checker/sample-result.json`
 
 To inspect the schema and sample findings in this prototype, fetch
