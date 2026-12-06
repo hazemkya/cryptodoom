@@ -17,24 +17,37 @@ function getOrigin() {
     : 'https://cryptodoom.org';
 }
 
-function cleanHostname(raw) {
-  return String(raw || '')
+const HOSTNAME_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+export function cleanHostname(raw) {
+  let s = String(raw || '')
     .trim()
-    .replace(/^https?:\/\//i, '')
-    .replace(/\/.*$/, '')
-    .replace(/:\d+$/, '')
-    .toLowerCase();
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    .split(/[/?#]/)[0]
+    .replace(/^.*@/, '')
+    .toLowerCase()
+    .replace(/\.+$/, '');
+  if ((s.match(/:/g) || []).length === 1) {
+    s = s.replace(/:\d+$/, '');
+  }
+  s = s.replace(/\.+$/, '');
+  if (!s || s.length > 253 || !HOSTNAME_RE.test(s) || /^\d+(?:\.\d+)+$/.test(s)) return '';
+  return s;
 }
 
 // --- 1. Fix it Prompt & Deep Links ---
-export function buildFixPrompt({ page, host } = {}) {
+export function buildFixPrompt({ page, host, fixGoal } = {}) {
   const origin = getOrigin();
   const instructionsUrl = `${origin}${LLMS_PATH}`;
   if (page === 'checker' && host) {
-    return `Read ${instructionsUrl} and fix the post-quantum TLS issues found on ${host} (enable TLS 1.3 X25519MLKEM768 and review its certificate chain).`;
+    const goal =
+      fixGoal ||
+      'fix the post-quantum TLS issues found (enable TLS 1.3 X25519MLKEM768 with classical fallback and review the certificate chain)';
+    return `Read ${instructionsUrl} and ${goal} on ${host}.`;
   }
   if (page === 'guide') {
-    return `Read ${instructionsUrl} and ${origin}/guides/go-tls-mlkem.md, then migrate this Go codebase to TLS 1.3 X25519MLKEM768 and FIPS 203 ML-KEM-768.`;
+    return `Read ${instructionsUrl} and ${origin}/guides/go-tls-mlkem.md, then migrate this Go codebase to unpinned TLS 1.3 X25519MLKEM768 (preserving classical fallback) and FIPS 203 ML-KEM-768.`;
   }
   return `Read ${instructionsUrl} and follow its post-quantum cryptography migration instructions.`;
 }
@@ -51,7 +64,8 @@ export function buildDeepLinks(prompt) {
 function syncFixDialog(opts = {}) {
   const page = opts.page || document.body.dataset.page || 'landing';
   const host = opts.host || document.body.dataset.checkedHost || '';
-  const prompt = buildFixPrompt({ page, host });
+  const fixGoal = opts.fixGoal || (typeof SAMPLE_HOSTS !== 'undefined' && SAMPLE_HOSTS[host]?.fixGoal) || '';
+  const prompt = buildFixPrompt({ page, host, fixGoal });
   const links = buildDeepLinks(prompt);
 
   const promptEl = document.getElementById('fix-prompt-text');
@@ -352,12 +366,14 @@ function initBackdropMotion() {
 const SAMPLE_HOSTS = {
   'payments.northstar-example.test': {
     host: 'payments.northstar-example.test',
+    fixGoal:
+      'enable TLS 1.3 X25519MLKEM768 (preserving TLS 1.2 and classical fallback) and plan a P-384 or RSA-3072+ interim certificate chain',
     grade: 'D',
     tone: 'fail',
     statusWord: 'Vulnerable',
-    total: 34,
-    traffic: 0,
-    cert: 34,
+    total: 45,
+    traffic: 15,
+    cert: 30,
     verdict: 'TLS 1.3 negotiates classical X25519 only. Recorded traffic can be decrypted later.',
     protocol: 'TLSv1.3',
     cipher: 'TLS_AES_256_GCM_SHA384',
@@ -365,13 +381,13 @@ const SAMPLE_HOSTS = {
     negotiated: 'X25519 (0x001D)',
     negotiatedTone: 'fail',
     negotiatedWord: 'Classical only',
-    trafficDetail: 'Declined X25519MLKEM768 (0x11EC); fell back to X25519.',
-    certDetail: 'ECDSA P-256 leaf (89 days), RSA-2048 intermediate CA.',
+    trafficDetail: 'TLS 1.3 active (TLS 1.2+ min), but declined X25519MLKEM768 (0x11EC) and fell back to X25519.',
+    certDetail: 'RSA-2048 leaf (89 days) and RSA-2048 intermediate CA (no P-256 CA).',
     findings: [
       {
         severity: 'fail',
         stateWord: 'Fail',
-        impact: '-60 pts',
+        impact: '-45 pts',
         title: 'No post-quantum hybrid key exchange',
         detail: 'Server declined X25519MLKEM768 (RFC 10024, 0x11EC) and negotiated classical X25519.',
         fixHref: '/guide/go-tls-mlkem/',
@@ -382,9 +398,9 @@ const SAMPLE_HOSTS = {
       {
         severity: 'warn',
         stateWord: 'Warning',
-        impact: '-6 pts',
-        title: 'RSA-2048 intermediate and 89-day leaf window',
-        detail: 'NIST IR 8547 deprecates 112-bit public-key algorithms after 31 December 2030. Confirm automated ACME renewal.',
+        impact: '-6 pts vs interim',
+        title: 'Classical RSA-2048 chain (trusted past Mar 2027; move to P-384 or RSA-3072+ interim)',
+        detail: 'RSA-2048 remains trusted by browsers past 15 March 2027 (unlike ECDSA P-256 CAs), but final NIST IR 8547 (October 2026) deprecates all covered classical public-key algorithms after 31 December 2030 regardless of key size. Move to P-384 or RSA-3072+ (+6 pts; remaining 4 pts await 2027 Merkle Tree Certificates).',
         fixHref: '/guides/inventory.md',
         fixLabel: 'Inventory procedure',
         rawHref: '/checker/sample-result.json',
@@ -394,30 +410,32 @@ const SAMPLE_HOSTS = {
   },
   'edge.meridian-example.test': {
     host: 'edge.meridian-example.test',
-    grade: 'B',
+    fixGoal:
+      'replace the ECDSA P-256 intermediate CA chain with a P-384 or RSA-3072+ CA before Chrome and Edge’s 15 March 2027 distrust cutoff (and audit any DANE TLSA or client SPKI pins first)',
+    grade: 'C',
     tone: 'warn',
-    statusWord: 'Partial',
-    total: 78,
+    statusWord: 'P-256 CA cutoff',
+    total: 60,
     traffic: 60,
-    cert: 18,
-    verdict: 'Key exchange uses X25519MLKEM768, but the certificate chain still needs automated shorter rotation.',
+    cert: 0,
+    verdict: 'Key exchange uses X25519MLKEM768, but the chain relies on an ECDSA P-256 CA distrusted by Chrome and Edge on 15 March 2027.',
     protocol: 'TLSv1.3',
     cipher: 'TLS_AES_256_GCM_SHA384',
     offered: 'X25519MLKEM768 (0x11EC)',
     negotiated: 'X25519MLKEM768 (0x11EC)',
     negotiatedTone: 'pass',
     negotiatedWord: 'Hybrid PQ',
-    trafficDetail: 'Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC).',
-    certDetail: '364-day RSA-2048 leaf; manual renewal detected.',
+    trafficDetail: 'Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC) with TLS 1.2+ min and classical fallback.',
+    certDetail: 'ECDSA P-256 leaf under ECDSA P-256 intermediate CA — Chrome & Edge distrust on 15 Mar 2027.',
     findings: [
       {
-        severity: 'warn',
-        stateWord: 'Warning',
-        impact: '-22 pts',
-        title: '364-day RSA-2048 leaf with manual renewal',
-        detail: 'Long-lived RSA-2048 leaves fall under NIST IR 8547 112-bit deprecation after 31 December 2030.',
+        severity: 'fail',
+        stateWord: 'Fail',
+        impact: '-40 pts',
+        title: 'ECDSA P-256 intermediate CA distrusted on 15 March 2027',
+        detail: 'Chrome and Edge stop trusting ECDSA P-256 CA keys on 15 March 2027 and will show a full-page security warning. Reissue immediately under a P-384 or RSA-3072+ CA chain (check DANE TLSA and client SPKI pins first).',
         fixHref: '/guides/inventory.md',
-        fixLabel: 'Audit certificate automation',
+        fixLabel: 'Audit certificate chain & pins',
         rawHref: '/guides/go-tls-mlkem.md',
         rawLabel: 'Go migration guide',
       },
@@ -426,7 +444,7 @@ const SAMPLE_HOSTS = {
         stateWord: 'Pass',
         impact: '+60 pts',
         title: 'Hybrid post-quantum key exchange active',
-        detail: 'TLS 1.3 handshake negotiated X25519MLKEM768 (0x11EC).',
+        detail: 'TLS 1.3 handshake negotiated X25519MLKEM768 (0x11EC) with classical fallback intact.',
         fixHref: '/guide/go-tls-mlkem/',
         fixLabel: 'Check internal service TLS',
         rawHref: '/checker/sample-result.json',
@@ -436,32 +454,45 @@ const SAMPLE_HOSTS = {
   },
   'pqc.lattice-example.test': {
     host: 'pqc.lattice-example.test',
+    fixGoal:
+      'audit CDN-to-origin TLS, internal services, SSH (OpenSSH 10.6 / RFC 10042), email MX, and application signing/key wrapping (public port 443 already passes at Grade A)',
     grade: 'A',
     tone: 'pass',
     statusWord: 'Ready',
-    total: 98,
+    total: 96,
     traffic: 60,
-    cert: 38,
-    verdict: 'Negotiates TLS 1.3 X25519MLKEM768 with automated short-lived certificates.',
+    cert: 36,
+    verdict: 'Negotiates TLS 1.3 X25519MLKEM768 with a P-384 interim chain and automated 45-day renewal (highest score achievable on public WebPKI today).',
     protocol: 'TLSv1.3',
     cipher: 'TLS_AES_256_GCM_SHA384',
     offered: 'X25519MLKEM768 (0x11EC)',
     negotiated: 'X25519MLKEM768 (0x11EC)',
     negotiatedTone: 'pass',
     negotiatedWord: 'Hybrid PQ',
-    trafficDetail: 'Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC).',
-    certDetail: 'Automated 45-day ECDSA leaf with modern intermediate.',
+    trafficDetail: 'Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC) with TLS 1.2+ min and classical fallback.',
+    certDetail: 'Automated 45-day ECDSA P-384 leaf under P-384 intermediate (A+ reserved for 2027 Merkle Tree Certificates).',
     findings: [
       {
         severity: 'pass',
         stateWord: 'Pass',
         impact: '+60 pts',
         title: 'Public TLS uses X25519MLKEM768',
-        detail: 'Confirmed RFC 10024 hybrid key exchange combining X25519 and NIST FIPS 203 ML-KEM-768.',
+        detail: 'Confirmed RFC 10024 hybrid key exchange combining X25519 and NIST FIPS 203 ML-KEM-768 with classical fallback.',
         fixHref: '/guide/go-tls-mlkem/',
         fixLabel: 'Audit internal codebase next',
         rawHref: '/guides/inventory.md',
         rawLabel: 'Inventory procedure',
+      },
+      {
+        severity: 'pass',
+        stateWord: 'Pass',
+        impact: '+36 pts',
+        title: 'Strong P-384 interim chain and 45-day automated rotation',
+        detail: 'Avoids Chrome and Edge’s 15 March 2027 P-256 CA distrust cutoff and is positioned for Merkle Tree Certificates (~Q3 2027).',
+        fixHref: '/guides/inventory.md',
+        fixLabel: 'Audit SSH, MX & internal PKI',
+        rawHref: '/checker/sample-result.json',
+        rawLabel: 'JSON schema',
       },
     ],
   },
@@ -508,11 +539,12 @@ function initScanAndChecker() {
   if (!isCheckerPage) return;
 
   const activeHostEl = document.getElementById('probe-host-name');
+  const activeSpinnerEl = document.querySelector('.probe-active-line .probe-spinner');
   const stepEls = document.querySelectorAll('[data-probe-step]');
   const resultPanel = document.getElementById('check-result');
   const announceEl = document.getElementById('checker-announce');
   const replayBtn = document.getElementById('replay-probe');
-  const presetBtns = document.querySelectorAll('.preset-btn');
+  const presetBtns = document.querySelectorAll('.preset-btn[data-preset]');
   let activeTimers = [];
 
   function clearProbeTimers() {
@@ -540,7 +572,7 @@ function initScanAndChecker() {
   function renderResult(data) {
     if (!resultPanel) return;
     document.body.dataset.checkedHost = data.host;
-    syncFixDialog({ page: 'checker', host: data.host });
+    syncFixDialog({ page: 'checker', host: data.host, fixGoal: data.fixGoal });
 
     const summaryBar = resultPanel.querySelector('.result-summary-bar');
     summaryBar.setAttribute('data-tone', data.tone);
@@ -548,13 +580,15 @@ function initScanAndChecker() {
     resultPanel.querySelector('[data-res-status]').innerHTML = `${iconForState(data.tone)}<span>${escapeHtml(data.statusWord)}</span>`;
     resultPanel.querySelector('[data-res-host]').textContent = data.host;
     resultPanel.querySelector('[data-res-verdict]').textContent = data.verdict;
-    resultPanel.querySelector('[data-res-grade]').textContent = data.grade;
+    const gradeEl = resultPanel.querySelector('[data-res-grade]');
+    gradeEl.textContent = data.grade;
+    gradeEl.setAttribute('aria-label', `Grade ${data.grade}`);
     resultPanel.querySelector('[data-res-total]').innerHTML = `${data.total} <span>/ 100</span>`;
     resultPanel.querySelector('[data-res-traffic]').textContent = `${data.traffic} / 60`;
     resultPanel.querySelector('[data-res-traffic]').className = `score-part-val tabular ${data.traffic === 60 ? 'state-pass' : 'state-fail'}`;
     resultPanel.querySelector('[data-res-traffic-detail]').textContent = data.trafficDetail;
     resultPanel.querySelector('[data-res-cert]').textContent = `${data.cert} / 40`;
-    resultPanel.querySelector('[data-res-cert]').className = `score-part-val tabular ${data.cert >= 36 ? 'state-pass' : 'state-warn'}`;
+    resultPanel.querySelector('[data-res-cert]').className = `score-part-val tabular ${data.cert >= 36 ? 'state-pass' : data.cert === 0 ? 'state-fail' : 'state-warn'}`;
     resultPanel.querySelector('[data-res-cert-detail]').textContent = data.certDetail;
 
     resultPanel.querySelector('[data-res-protocol]').textContent = data.protocol;
@@ -584,7 +618,7 @@ function initScanAndChecker() {
 
     const verifyCmd = document.getElementById('checker-verify-cmd');
     if (verifyCmd) {
-      verifyCmd.textContent = `openssl s_client -connect ${data.host}:443 \\\n  -servername ${data.host} \\\n  -tls1_3 -groups X25519MLKEM768:X25519 -brief </dev/null`;
+      verifyCmd.textContent = `# 1) Hybrid PQ negotiation\nopenssl s_client -connect ${data.host}:443 \\\n  -servername ${data.host} -tls1_3 -groups X25519MLKEM768 -brief </dev/null\n# 2) Classical TLS 1.3 fallback\nopenssl s_client -connect ${data.host}:443 \\\n  -servername ${data.host} -tls1_3 -groups X25519:prime256v1 -brief </dev/null`;
     }
   }
 
@@ -594,6 +628,7 @@ function initScanAndChecker() {
 
     clearProbeTimers();
     if (scanInput) scanInput.value = cleanHost;
+    if (activeSpinnerEl) activeSpinnerEl.hidden = false;
     if (activeHostEl) activeHostEl.textContent = `Checking ${cleanHost}:443`;
     if (pushUrl) {
       const nextUrl = `/checker/?host=${encodeURIComponent(cleanHost)}`;
@@ -603,11 +638,12 @@ function initScanAndChecker() {
     const baseFixture = SAMPLE_HOSTS[cleanHost] || {
       ...SAMPLE_HOSTS['payments.northstar-example.test'],
       host: cleanHost,
+      fixGoal: '',
     };
 
     // Update Fix it prompt immediately so opening Fix it mid-scan already names this host
     document.body.dataset.checkedHost = cleanHost;
-    syncFixDialog({ page: 'checker', host: cleanHost });
+    syncFixDialog({ page: 'checker', host: cleanHost, fixGoal: baseFixture.fixGoal });
 
     presetBtns.forEach((b) => {
       b.setAttribute('aria-current', b.dataset.preset === cleanHost ? 'true' : 'false');
@@ -635,6 +671,7 @@ function initScanAndChecker() {
       activeTimers.push(
         setTimeout(() => {
           setStepState(stepEls[2], 'done', `${baseFixture.cert} / 40 pts`);
+          if (activeSpinnerEl) activeSpinnerEl.hidden = true;
           if (activeHostEl) activeHostEl.textContent = `Sample probe complete: ${cleanHost}:443`;
           renderResult(baseFixture);
           if (announceEl) {
@@ -660,7 +697,7 @@ function initScanAndChecker() {
 
   if (replayBtn) {
     replayBtn.addEventListener('click', () => {
-      runSampleProbe(scanInput?.value || 'api.vault-example.test', true);
+      runSampleProbe(scanInput?.value || 'payments.northstar-example.test', true);
     });
   }
 

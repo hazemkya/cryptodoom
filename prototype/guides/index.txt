@@ -2,12 +2,14 @@
 
 Format: <id> | <status> | <machine_path> | <human_path> | <scope>
 
-inventory         | available | /guides/inventory.md         | /guide/go-tls-mlkem/#inventory | Find classical public-key crypto in any codebase
-go-tls-mlkem      | available | /guides/go-tls-mlkem.md      | /guide/go-tls-mlkem/           | Go 1.24+ crypto/tls (X25519MLKEM768) and crypto/mlkem (FIPS 203)
-openssl-tls-mlkem | sample    | /guides/openssl-tls-mlkem.md | /checker/#remediation          | OpenSSL 3.5+ TLS 1.3 hybrid key exchange (X25519MLKEM768)
+inventory         | available | /guides/inventory.md         | /guide/go-tls-mlkem/#inventory | End-to-end crypto, serialization, pin, and CBOM inventory before editing code
+go-tls-mlkem      | available | /guides/go-tls-mlkem.md      | /guide/go-tls-mlkem/           | Go 1.24-1.27+ crypto/tls (unpinned defaults + fallback), crypto/mlkem (FIPS 203), crypto/mldsa (FIPS 204)
+openssl-tls-mlkem | sample    | /guides/openssl-tls-mlkem.md | /checker/#remediation          | OpenSSL 3.5+ / nginx hybrid TLS with TLS 1.2 & P-384 fallback
 
-Planned (not yet authored in this prototype):
-- nodejs-tls-mlkem (Node.js with OpenSSL 3.5+ TLS and Web Crypto ML-KEM / ML-DSA)
-- python-cryptography-pqc (Python cryptography / OpenSSL 3.5+ KEM & signatures)
-- rust-rustls-mlkem (Rust rustls aws-lc-rs X25519MLKEM768)
-- jwt-mldsa (Application token signing migration to FIPS 204 ML-DSA-65)
+Planned (prioritised by PQCMigrate-Bench failure modes and real-world demand; not yet authored in this prototype):
+- ssh-openssh-and-libs-pqc (OpenSSH 10.6+ RFC 10042 mlkem768x25519-sha256, ssh-mldsa44-ed25519, and SSH libraries: x/crypto/ssh, AsyncSSH, SSH.NET, MINA SSHD)
+- envelope-hybrid-kem (Application/file/recipient hybrid KEM per NIST SP 800-227, X-Wing draft-connolly-cfrg-xwing-kem, HPKE draft-ietf-hpke-pq, age, serialization & CLI verification)
+- signatures-mldsa-slhdsa (FIPS 204 ML-DSA / FIPS 205 SLH-DSA, RFC 9964 JOSE & COSE / OIDC JWKS, dual verification, and malformed-signature negative testing)
+- nodejs-tls-mlkem (Node.js 22.20+/24.5+ bundled OpenSSL 3.5+ TLS and Node 24.6+/24.7+ crypto ML-DSA / ML-KEM)
+- python-cryptography-pqc (Python cryptography v48+/v51+ OpenSSL 3.5+/4.x ML-KEM/ML-DSA, X.509 ML-DSA, & OpenSSH ssh-mldsa44-ed25519)
+- rust-rustls-mlkem (Rust rustls 0.23+ with aws-lc-rs; 0.23.48+ always prefers X25519MLKEM768)
