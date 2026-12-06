@@ -6,15 +6,14 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-	"time"
 )
-
-// Chrome and Edge stop trusting ECDSA P-256 CA keys on 15 March 2027 (UTC).
-var chromeP256CutoffDate = time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
 
 // scoreReport computes the deterministic 0-100 readiness score, A+-F grade,
 // compliance profile verdicts, structured findings, and targeted agent fixGoal.
-func scoreReport(r *Report, now time.Time) {
+// It always evaluates under post-15-March-2027 browser trust and SC-081 rules
+// (ECDSA P-256 CA chains cap at Grade F; leaf lifetimes must be <= 100 days)
+// so teams and agents migrate once instead of shipping fixes that break in March 2027.
+func scoreReport(r *Report) {
 	connectAddr := net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
 	sniFlag := ""
 	if _, err := netip.ParseAddr(r.Host); err != nil {
@@ -304,30 +303,28 @@ func scoreReport(r *Report, now time.Time) {
 
 	case r.Certificates.HasP256CA:
 		certScore = 0
-		if !now.Before(chromeP256CutoffDate) {
-			certCapGradeF = true
-		}
-		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s) — Chrome & Edge distrust on 15 March 2027.", strings.Join(r.Certificates.P256CASubjects, ", "))
+		certCapGradeF = true
+		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s) — fails post-March 2027 Chrome & Edge trust rules.", strings.Join(r.Certificates.P256CASubjects, ", "))
 		findings = append(findings, Finding{
 			ID:       "cert-p256-ca-cutoff",
 			Severity: "fail",
 			Label:    "Fail",
-			Impact:   "-40 pts",
-			Title:    "ECDSA P-256 CA key distrusted by Chrome and Edge on 15 March 2027",
-			Detail:   fmt.Sprintf("CA certificate(s) %s use ECDSA P-256. Chrome v164+ and Edge stop trusting ECDSA P-256 CA keys on 15 March 2027 (no grandfathering). Reissue under a P-384 or RSA-3072+ CA chain after checking DANE TLSA and client SPKI pins.", strings.Join(r.Certificates.P256CASubjects, ", ")),
+			Impact:   "-40 pts (Grade F)",
+			Title:    "ECDSA P-256 CA key distrusted under post-March 2027 Chrome and Edge rules",
+			Detail:   fmt.Sprintf("CA certificate(s) %s use ECDSA P-256. Chrome v164+ and Edge stop trusting ECDSA P-256 CA keys on 15 March 2027 (no grandfathering), and cryptodoom scores under post-March 2027 rules so you migrate once. Reissue under a P-384 or RSA-3072+ CA chain after checking DANE TLSA and client SPKI pins.", strings.Join(r.Certificates.P256CASubjects, ", ")),
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Audit certificate chain & pins",
 			RefHref:  "/llms.txt",
 			RefLabel: "Browser cutoff policy",
 		})
-		fixActions = append(fixActions, "replace the ECDSA P-256 CA chain with a P-384 or RSA-3072+ CA before 15 March 2027 (checking DANE TLSA / SPKI pins first)")
+		fixActions = append(fixActions, "replace the ECDSA P-256 CA chain with a P-384 or RSA-3072+ CA (checking DANE TLSA / SPKI pins first)")
 
 	case r.Certificates.HasPQSignature:
 		certScore = 40
 		certDetail = fmt.Sprintf("Post-quantum certificate chain (%d-day leaf lifetime).", r.Certificates.LeafLifetimeDays)
-		if !r.Certificates.MeetsCurrentSC081 {
+		if !r.Certificates.MeetsMar2027SC081 {
 			certScore -= 4
-			certDetail += " Leaf exceeds 200-day CA/B Forum SC-081 threshold."
+			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
 		}
 		findings = append(findings, Finding{
 			ID:       "cert-pq-pass",
@@ -344,9 +341,9 @@ func scoreReport(r *Report, now time.Time) {
 		certScore = 36
 		leafDesc := describeLeafShort(r.Certificates.Leaf)
 		certDetail = fmt.Sprintf("%s (%d-day lifetime); no P-256 CA (A+ reserved for 2027 Merkle Tree Certificates).", leafDesc, r.Certificates.LeafLifetimeDays)
-		if !r.Certificates.MeetsCurrentSC081 {
+		if !r.Certificates.MeetsMar2027SC081 {
 			certScore -= 4
-			certDetail += " Leaf exceeds 200-day CA/B Forum SC-081 threshold."
+			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
 		}
 		findings = append(findings, Finding{
 			ID:       "cert-interim-strong",
@@ -354,7 +351,7 @@ func scoreReport(r *Report, now time.Time) {
 			Label:    "Pass",
 			Impact:   fmt.Sprintf("+%d pts", certScore),
 			Title:    "Strong interim chain (P-384 / RSA-3072+) free of P-256 CA keys",
-			Detail:   fmt.Sprintf("%s avoids Chrome/Edge's 15 March 2027 P-256 CA cutoff. Remaining 4 pts await 2027 Merkle Tree Certificates; keep ACME/ARI automated for 100-day (Mar 2027) and 47-day (2029) lifetimes.", leafDesc),
+			Detail:   fmt.Sprintf("%s passes Chrome/Edge's post-March 2027 P-256 CA cutoff. Remaining 4 pts await 2027 Merkle Tree Certificates; keep ACME/ARI automated for 100-day and 47-day (2029) lifetimes.", leafDesc),
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Audit internal PKI & pins",
 		})
@@ -363,16 +360,16 @@ func scoreReport(r *Report, now time.Time) {
 		certScore = 30
 		leafDesc := describeLeafShort(r.Certificates.Leaf)
 		certDetail = fmt.Sprintf("%s (%d-day lifetime; no P-256 CA).", leafDesc, r.Certificates.LeafLifetimeDays)
-		if !r.Certificates.MeetsCurrentSC081 {
+		if !r.Certificates.MeetsMar2027SC081 {
 			certScore -= 4
-			certDetail += " Leaf exceeds 200-day SC-081 threshold."
+			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
 		}
 		findings = append(findings, Finding{
 			ID:       "cert-classical-baseline",
 			Severity: "warn",
 			Label:    "Warning",
 			Impact:   "-6 pts vs interim",
-			Title:    "Classical chain trusted past Mar 2027; move to P-384 or RSA-3072+ interim",
+			Title:    "Classical chain passes Mar 2027 cutoff; move to P-384 or RSA-3072+ interim",
 			Detail:   fmt.Sprintf("%s avoids the 15 March 2027 P-256 CA cutoff, but final NIST IR 8547 (Oct 2026) deprecates all covered classical public-key algorithms after 31 December 2030 regardless of key size. Move to a P-384 or RSA-3072+ interim chain (+6 pts; remaining 4 pts await 2027 Merkle Tree Certificates).", leafDesc),
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Inventory procedure",
@@ -383,14 +380,15 @@ func scoreReport(r *Report, now time.Time) {
 	if r.Certificates.Verified && !r.Certificates.MeetsMar2027SC081 && !r.Certificates.HasP256CA {
 		findings = append(findings, Finding{
 			ID:       "cert-sc081-lifetime",
-			Severity: "info",
-			Label:    "Info",
-			Impact:   "Mar 2027",
-			Title:    fmt.Sprintf("Leaf lifetime is %d days (100-day SC-081 limit starts 15 March 2027)", r.Certificates.LeafLifetimeDays),
-			Detail:   "CA/B Forum Ballot SC-081 lowers maximum public TLS leaf lifetimes from 200 days to 100 days on 15 March 2027 and 47 days in March 2029. Automate ACME renewal.",
+			Severity: "warn",
+			Label:    "Warning",
+			Impact:   "-4 pts",
+			Title:    fmt.Sprintf("Leaf lifetime is %d days (exceeds 100-day post-March 2027 SC-081 limit)", r.Certificates.LeafLifetimeDays),
+			Detail:   "CA/B Forum Ballot SC-081 caps public TLS leaf lifetimes at 100 days starting 15 March 2027 (47 days in March 2029). cryptodoom enforces the post-March 2027 cap now so you automate ACME renewal once.",
 			FixHref:  "/llms.txt",
 			FixLabel: "Timeline details",
 		})
+		fixActions = append(fixActions, "automate leaf certificate renewal to 100 days or less (CA/B Forum SC-081)")
 	}
 
 	// --- 3. Multi-Protocol & CDN Advisories (honest, non-inflated diagnostics) ---
@@ -524,11 +522,15 @@ func scoreReport(r *Report, now time.Time) {
 		r.StatusLabel = "Weak certificate"
 		r.Tone = "fail"
 		r.Verdict = fmt.Sprintf("Certificate chain uses weak cryptography (%s).", strings.Join(r.Certificates.WeakSignatureAlgorithms, ", "))
-	case r.Certificates.HasP256CA && certCapGradeF:
+	case r.Certificates.HasP256CA:
 		r.Status = "vulnerable"
-		r.StatusLabel = "P-256 CA distrusted"
+		r.StatusLabel = "P-256 CA cutoff"
 		r.Tone = "fail"
-		r.Verdict = "Certificate chain relies on an ECDSA P-256 CA distrusted by Chrome and Edge since 15 March 2027."
+		if r.TLS.IsPQHybrid {
+			r.Verdict = fmt.Sprintf("Key exchange uses %s, but the chain relies on an ECDSA P-256 CA distrusted by Chrome and Edge on 15 March 2027 (graded under post-March 2027 rules).", r.TLS.NegotiatedGroup)
+		} else {
+			r.Verdict = "Classical key exchange only, AND certificate chain relies on an ECDSA P-256 CA distrusted by Chrome and Edge on 15 March 2027 (graded under post-March 2027 rules)."
+		}
 	case grade == "A+" || grade == "A":
 		r.Status = "ready"
 		r.StatusLabel = "Ready"
@@ -536,15 +538,6 @@ func scoreReport(r *Report, now time.Time) {
 		r.Verdict = fmt.Sprintf("Negotiates %s (%s) with a clean interim chain and classical fallback.", r.TLS.NegotiatedGroup, r.TLS.NegotiatedGroupID)
 		if r.TLS.CDNEdgeOnly {
 			r.Verdict += fmt.Sprintf(" (%s edge only — verify origin & internal services.)", r.TLS.EdgeProvider)
-		}
-	case r.Certificates.HasP256CA:
-		r.Status = "warning"
-		r.StatusLabel = "P-256 CA cutoff"
-		r.Tone = "warn"
-		if r.TLS.IsPQHybrid {
-			r.Verdict = fmt.Sprintf("Key exchange uses %s, but the chain relies on an ECDSA P-256 CA distrusted by Chrome and Edge on 15 March 2027.", r.TLS.NegotiatedGroup)
-		} else {
-			r.Verdict = "Classical key exchange only, AND certificate chain uses an ECDSA P-256 CA distrusted by Chrome and Edge on 15 March 2027."
 		}
 	case grade == "B" || grade == "C":
 		r.Status = "partial"
@@ -608,14 +601,15 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 		!r.TLS.MiddleboxMTUDrop
 	cleanCert := r.Certificates.Verified &&
 		!r.Certificates.HasP256CA &&
-		len(r.Certificates.WeakSignatureAlgorithms) == 0
+		len(r.Certificates.WeakSignatureAlgorithms) == 0 &&
+		r.Certificates.MeetsMar2027SC081
 
-	// 1. Commercial Web (NIST IR 8547 final, 27 Oct 2026 + Chrome/Edge Mar 2027)
+	// 1. Commercial Web (NIST IR 8547 final, 27 Oct 2026 + post-March 2027 browser & SC-081 rules)
 	switch {
 	case !r.TLS.Reachable || !cleanCert:
 		profiles["commercial_nist"] = ComplianceVerdict{
 			Status:  "action_required",
-			Summary: "Resolve certificate trust, weak signatures, or ECDSA P-256 CA exposure before 15 March 2027 and enable TLS 1.3 X25519MLKEM768.",
+			Summary: "Resolve certificate trust, weak signatures, ECDSA P-256 CA exposure, or >100-day SC-081 leaf lifetime (post-March 2027 rules) and enable TLS 1.3 X25519MLKEM768.",
 		}
 	case r.TLS.IsBrowserDefaultPQ && cleanHygiene:
 		profiles["commercial_nist"] = ComplianceVerdict{

@@ -56,7 +56,7 @@ async function executeCheck(
   | { ok: false; status: number; slug: string; title: string; detail: string; retryAfter?: string }
 > {
   // Use the Worker's real origin so Cloudflare's zone-scoped caches.default persists entries reliably.
-  const cacheKeyUrl = `${origin}/__cache/v1/check?host=${encodeURIComponent(opts.host)}&ssh=${opts.includeSSH ? "1" : "0"}`;
+  const cacheKeyUrl = `${origin}/__cache/v2/check?host=${encodeURIComponent(opts.host)}&ssh=${opts.includeSSH ? "1" : "0"}`;
   const cacheReq = new Request(cacheKeyUrl, { method: "GET" });
   const edgeCache = caches.default;
 
