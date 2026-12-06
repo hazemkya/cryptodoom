@@ -1,0 +1,12 @@
+.git
+.wrangler
+node_modules
+public
+tests
+worker
+AGENTS.md
+CLAUDE.md
+package.json
+pnpm-lock.yaml
+tsconfig.json
+wrangler.jsonc

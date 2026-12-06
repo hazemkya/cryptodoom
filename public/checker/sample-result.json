@@ -1,0 +1,125 @@
+{
+  "prototype_sample": true,
+  "disclaimer": "Static schema example for payments.northstar-example.test. Call GET /api/v1/check?host=<domain> for live scans.",
+  "schema_version": "1.0",
+  "host": "payments.northstar-example.test",
+  "port": 443,
+  "checked_at": "2026-12-06T10:42:18Z",
+  "duration_ms": 420,
+  "resolved_ips": ["192.0.2.10"],
+  "grade": "D",
+  "score": 45,
+  "status": "vulnerable",
+  "status_label": "Vulnerable",
+  "tone": "fail",
+  "verdict": "TLSv1.3 negotiates classical X25519 only. Recorded traffic can be decrypted later.",
+  "fix_goal": "enable TLS 1.3 X25519MLKEM768 (preserving TLS 1.2 and classical fallback) and plan a P-384 or RSA-3072+ interim certificate chain with automated short-lived renewal",
+  "breakdown": {
+    "traffic_encryption": {
+      "score": 15,
+      "max": 60,
+      "detail": "TLS 1.3 active, but declined X25519MLKEM768 (0x11EC) and negotiated classical X25519."
+    },
+    "certificate_chain": {
+      "score": 30,
+      "max": 40,
+      "detail": "RSA RSA-2048 leaf (89-day lifetime; no P-256 CA)."
+    }
+  },
+  "tls": {
+    "reachable": true,
+    "protocol": "TLSv1.3",
+    "cipher_suite": "TLS_AES_256_GCM_SHA384",
+    "offered_pq_group": "X25519MLKEM768 (0x11EC)",
+    "negotiated_group": "X25519",
+    "negotiated_group_id": "0x001D",
+    "is_pq_hybrid": false,
+    "is_browser_default_pq": false,
+    "pqc_level": "classical_only",
+    "supported_pq_groups": [
+      { "name": "X25519MLKEM768", "code_point": "0x11EC", "supported": false, "standard": "RFC 10024 (browser default)" },
+      { "name": "SecP256r1MLKEM768", "code_point": "0x11EB", "supported": false, "standard": "RFC 10024 (FIPS hybrid)" },
+      { "name": "SecP384r1MLKEM1024", "code_point": "0x11ED", "supported": false, "standard": "RFC 10024 (CNSA 2.0 hybrid)" },
+      { "name": "MLKEM1024", "code_point": "0x0202", "supported": false, "standard": "FIPS 203 pure ML-KEM-1024" }
+    ],
+    "classical_tls13_fallback_ok": true,
+    "classical_tls12_ok": true,
+    "middlebox_mtu_drop": false,
+    "hello_retry_request": false,
+    "tls10_accepted": false,
+    "tls11_accepted": false,
+    "static_rsa_accepted": false,
+    "draft_kyber_accepted": false,
+    "mtc_trust_anchors_supported": false,
+    "cdn_edge_only": false,
+    "handshake_ms": 19,
+    "split_rollout_detected": false
+  },
+  "certificates": {
+    "verified": true,
+    "leaf": {
+      "role": "leaf",
+      "subject": "payments.northstar-example.test",
+      "issuer": "Northstar Example RSA CA",
+      "public_key_algorithm": "RSA",
+      "key_bits_or_curve": "RSA-2048",
+      "signature_algorithm": "SHA256-RSA",
+      "not_before": "2026-11-01T00:00:00Z",
+      "not_after": "2027-01-29T00:00:00Z",
+      "lifetime_days": 89,
+      "is_ca": false,
+      "is_p256_ca": false,
+      "is_pq": false
+    },
+    "has_p256_ca": false,
+    "has_pq_signature": false,
+    "leaf_lifetime_days": 89,
+    "days_until_expiry": 53,
+    "meets_current_sc081": true,
+    "meets_mar2027_sc081": true,
+    "interim_strength_ok": false,
+    "chrome_p256_cutoff_risk": false
+  },
+  "findings": [
+    {
+      "id": "tls-no-pq-kex",
+      "severity": "fail",
+      "label": "Fail",
+      "impact": "-45 pts",
+      "title": "No post-quantum hybrid key exchange",
+      "detail": "Server declined X25519MLKEM768 (RFC 10024, 0x11EC) and negotiated X25519 (TLSv1.3). Recorded encrypted traffic remains vulnerable to harvest-now, decrypt-later.",
+      "fix_href": "/guide/go-tls-mlkem/",
+      "fix_label": "Go TLS & ML-KEM guide",
+      "ref_href": "/guides/openssl-tls-mlkem.md",
+      "ref_label": "OpenSSL 3.5 / nginx config"
+    },
+    {
+      "id": "cert-classical-baseline",
+      "severity": "warn",
+      "label": "Warning",
+      "impact": "-6 pts vs interim",
+      "title": "Classical chain trusted past Mar 2027; move to P-384 or RSA-3072+ interim",
+      "detail": "RSA RSA-2048 leaf avoids the 15 March 2027 P-256 CA cutoff, but final NIST IR 8547 (Oct 2026) deprecates all covered classical public-key algorithms after 31 December 2030 regardless of key size. Move to a P-384 or RSA-3072+ interim chain (+6 pts; remaining 4 pts await 2027 Merkle Tree Certificates).",
+      "fix_href": "/guides/inventory.md",
+      "fix_label": "Inventory procedure"
+    }
+  ],
+  "compliance_profiles": {
+    "commercial_nist": {
+      "status": "action_required",
+      "summary": "Enable RFC 10024 hybrid X25519MLKEM768 with clean TLS 1.2+/1.3 hygiene ahead of 2030 NIST IR 8547 deprecation."
+    },
+    "eu_uk_au": {
+      "status": "action_required",
+      "summary": "BSI/ANSSI mandate hybrid PQC (ANSSI ends non-PQC certifications in 2027) and Australia ASD ISM disallows classical public-key crypto by end-2030."
+    },
+    "us_cnsa2": {
+      "status": "action_required",
+      "summary": "CNSA 2.0 (new acquisitions 1 Jan 2027) requires Category 5 ML-KEM-1024 (SecP384r1MLKEM1024 or MLKEM1024), AES-256, SHA-384+, and ML-DSA-87."
+    }
+  },
+  "openssl_verify_commands": [
+    "openssl s_client -connect payments.northstar-example.test:443 -servername payments.northstar-example.test -tls1_3 -groups X25519MLKEM768 -brief </dev/null",
+    "openssl s_client -connect payments.northstar-example.test:443 -servername payments.northstar-example.test -tls1_3 -groups X25519:prime256v1 -brief </dev/null"
+  ]
+}

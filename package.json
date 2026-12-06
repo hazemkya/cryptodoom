@@ -1,0 +1,28 @@
+{
+  "name": "cryptodoom",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test:worker": "node --test --experimental-strip-types worker/worker.test.ts",
+    "test:ui": "node --test tests/ui.test.mjs",
+    "test:guides": "node --test tests/guides/node-guides.test.mjs && python3 -m unittest -v tests/guides/test_python_guides.py",
+    "test:go": "go test -race ./...",
+    "test": "pnpm test:go && pnpm test:worker && pnpm test:ui && pnpm test:guides && pnpm typecheck"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "^0.3.7",
+    "@modelcontextprotocol/server": "2.4.0",
+    "agents": "^0.35.0",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.171.0"
+  }
+}

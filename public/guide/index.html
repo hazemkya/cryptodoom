@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Migration Guides | cryptodoom</title>
+  <meta name="description" content="Post-quantum cryptography migration guides for coding agents and software engineers.">
+  <meta name="theme-color" content="#020203">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="describedby" href="/llms.txt">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-backdrop="receded" data-page="guides-index">
+  <div class="backdrop-stage" aria-hidden="true">
+    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async" fetchpriority="low">
+    <canvas class="backdrop-canvas"></canvas>
+    <div class="backdrop-scrim"></div>
+  </div>
+
+  <header class="corner-chrome">
+    <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
+
+    <div class="corner-left">
+      <a href="/" class="home-pill" aria-label="cryptodoom home">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
+        <span class="home-pill-label">cryptodoom</span>
+      </a>
+      <search class="corner-scan">
+        <form class="scan-form" action="/checker/" method="get">
+          <label for="scan-host" class="visually-hidden">Scan a website</label>
+          <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a website..." required>
+          <button type="submit" class="scan-submit">Scan</button>
+        </form>
+      </search>
+    </div>
+
+    <div class="corner-right">
+      <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
+        <span>Fix it</span>
+        <span class="fix-marks">
+          <span class="visually-hidden"> with </span>
+          <img src="/assets/brands/claude.svg" alt="Claude," width="15" height="15">
+          <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="ChatGPT," width="24" height="24">
+          <span class="visually-hidden"> or </span>
+          <img src="/assets/brands/cursor-light.svg" alt="Grok Build" data-grok-build-alt width="15" height="15">
+        </span>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <div class="shell">
+      <section class="page-head">
+        <h1 id="main-content" tabindex="-1">Migration Guides</h1>
+        <p class="page-lead">Step-by-step instructions paired with plain-text specs for coding agents.</p>
+      </section>
+
+      <section class="section-band">
+        <div class="table-wrap" style="max-inline-size: 50rem;">
+          <table>
+            <caption>Available migration guides (Go, Node.js, Python, and OpenSSL guides verified by CI runtime tests)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Guide</th>
+                <th scope="col">Status</th>
+                <th scope="col">Machine text</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><a href="/guide/go-tls-mlkem/#inventory">Cryptographic Inventory Procedure</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/inventory.md">/guides/inventory.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guide/go-tls-mlkem/">Go TLS 1.3 &amp; ML-KEM-768</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/go-tls-mlkem.md">/guides/go-tls-mlkem.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guides/openssl-tls-mlkem.md">OpenSSL 3.5+ &amp; Reverse Proxies</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/openssl-tls-mlkem.md">/guides/openssl-tls-mlkem.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guides/ssh-openssh-and-libs-pqc.md">SSH (OpenSSH 10.6+ &amp; Libraries)</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/ssh-openssh-and-libs-pqc.md">/guides/ssh-openssh-and-libs-pqc.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guides/envelope-hybrid-kem.md">Envelope Hybrid KEMs (SP 800-227, HPKE, X-Wing)</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/envelope-hybrid-kem.md">/guides/envelope-hybrid-kem.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guides/signatures-mldsa-slhdsa.md">Digital Signatures (ML-DSA, SLH-DSA, RFC 9964)</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/signatures-mldsa-slhdsa.md">/guides/signatures-mldsa-slhdsa.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guides/nodejs-tls-mlkem.md">Node.js 22.20+ / 24.5+ TLS &amp; Crypto</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/nodejs-tls-mlkem.md">/guides/nodejs-tls-mlkem.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guides/python-cryptography-pqc.md">Python cryptography v48–v51+ &amp; TLS</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/python-cryptography-pqc.md">/guides/python-cryptography-pqc.md</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="/guides/rust-rustls-mlkem.md">Rust rustls 0.23.48+ &amp; PQ Crypto</a></th>
+                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
+                <td><a href="/guides/rust-rustls-mlkem.md">/guides/rust-rustls-mlkem.md</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>cryptodoom · Cryptography, never cryptocurrency.</span>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/checker/">Checker</a>
+        <button type="button" id="motion-toggle" class="footer-motion-toggle" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><line x1="5.5" y1="3" x2="5.5" y2="13"/><line x1="10.5" y1="3" x2="10.5" y2="13"/></svg>
+          <span>Pause motion</span>
+        </button>
+        <noscript><span class="motion-static-note">Still view</span></noscript>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="fix-dialog" class="fix-dialog" closedby="any" aria-labelledby="fix-dialog-title">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h2 id="fix-dialog-title" class="dialog-title">Fix it</h2>
+        <button type="button" class="dialog-close" command="close" commandfor="fix-dialog" aria-label="Close">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><line x1="3.5" y1="3.5" x2="12.5" y2="12.5"/><line x1="12.5" y1="3.5" x2="3.5" y2="12.5"/></svg>
+        </button>
+      </div>
+      <p class="dialog-context" data-dialog-context>Hand this prompt to your coding agent.</p>
+      <div class="dialog-prompt-box">
+        <code id="fix-prompt-text" class="dialog-prompt">Read https://cryptodoom.hazem.sa/llms.txt and follow its post-quantum cryptography migration instructions.</code>
+      </div>
+      <div class="dialog-copy-row">
+        <button type="button" class="copy-btn" command="--copy" commandfor="fix-prompt-text" autofocus hidden>
+          <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+          <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+          <span>Copy prompt</span>
+        </button>
+        <span class="copy-status" role="status"></span>
+        <noscript><span class="motion-static-note">Select the prompt above to copy.</span></noscript>
+      </div>
+      <p class="dialog-section-label">Or open in an installed app</p>
+      <ul class="app-links">
+        <li>
+          <a class="app-link" data-app-link="claude" href="claude-cli://open?q=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20follow%20its%20post-quantum%20cryptography%20migration%20instructions.">
+            <span class="app-link-id">
+              <img class="app-mark" src="/assets/brands/claude.svg" alt="" width="18" height="18">
+              <span>Claude Code</span>
+            </span>
+            <svg class="app-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="4" y1="12" x2="12" y2="4"/><polyline points="6.5,4 12,4 12,9.5"/></svg>
+          </a>
+        </li>
+        <li>
+          <a class="app-link" data-app-link="chatgpt" href="codex://new?prompt=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20follow%20its%20post-quantum%20cryptography%20migration%20instructions.">
+            <span class="app-link-id">
+              <img class="app-mark mark-openai" src="/assets/brands/openai-white.svg" alt="" width="28" height="28">
+              <span>ChatGPT</span>
+            </span>
+            <svg class="app-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="4" y1="12" x2="12" y2="4"/><polyline points="6.5,4 12,4 12,9.5"/></svg>
+          </a>
+        </li>
+        <li>
+          <a class="app-link" data-app-link="grok-build" href="cursor://anysphere.cursor-deeplink/prompt?text=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20follow%20its%20post-quantum%20cryptography%20migration%20instructions.">
+            <span class="app-link-id">
+              <img class="app-mark" src="/assets/brands/cursor-dark.svg" alt="" width="18" height="18">
+              <span data-grok-build-label>Grok Build</span>
+            </span>
+            <svg class="app-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="4" y1="12" x2="12" y2="4"/><polyline points="6.5,4 12,4 12,9.5"/></svg>
+          </a>
+        </li>
+      </ul>
+      <p class="dialog-note">
+        App links fill the input box without sending—check your project folder
+        before pressing Enter (Claude Code starts in your home folder). If an
+        app is not installed, the link does nothing; use <strong>Copy prompt</strong>.
+      </p>
+    </div>
+  </dialog>
+
+  <script type="module" src="/js/site.js"></script>
+</body>
+</html>

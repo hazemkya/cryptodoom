@@ -1,0 +1,13 @@
+# cryptodoom — Guide Index
+
+Format: <id> | <status> | <machine_path> | <human_path> | <scope>
+
+inventory                | available | /guides/inventory.md                | /guide/go-tls-mlkem/#inventory | End-to-end crypto, serialization, pin, and CBOM inventory before editing code
+go-tls-mlkem             | available | /guides/go-tls-mlkem.md             | /guide/go-tls-mlkem/           | Go 1.24-1.27+ crypto/tls (unpinned defaults + fallback), crypto/mlkem (FIPS 203), crypto/hpke, crypto/mldsa (FIPS 204)
+openssl-tls-mlkem        | available | /guides/openssl-tls-mlkem.md        | /guides/openssl-tls-mlkem.md   | OpenSSL 3.5+/4.x, nginx, HAProxy, Envoy, Caddy, Traefik hybrid TLS with TLS 1.2 ECDHE fallback
+ssh-openssh-and-libs-pqc | available | /guides/ssh-openssh-and-libs-pqc.md | /guides/ssh-openssh-and-libs-pqc.md | OpenSSH 10.6+ RFC 10042 mlkem768x25519-sha256, ssh-mldsa44-ed25519, Go x/crypto/ssh v0.60+, AsyncSSH, SSH.NET, MINA SSHD
+envelope-hybrid-kem      | available | /guides/envelope-hybrid-kem.md      | /guides/envelope-hybrid-kem.md | NIST SP 800-227 hybrid KEMs, Go 1.26+ crypto/hpke (MLKEM768X25519/P256/P384), X-Wing, FIPS 203 implicit rejection + AEAD
+signatures-mldsa-slhdsa  | available | /guides/signatures-mldsa-slhdsa.md  | /guides/signatures-mldsa-slhdsa.md | FIPS 204 ML-DSA, FIPS 205 SLH-DSA, SP 800-208 HSM warning, RFC 9964 JOSE & COSE ("kty": "AKP"), dual verification & negative tests
+nodejs-tls-mlkem         | available | /guides/nodejs-tls-mlkem.md         | /guides/nodejs-tls-mlkem.md    | Node.js 22.20+/24.5+ bundled OpenSSL 3.5+ TLS defaults and Node 24.6+/24.7+ crypto ML-DSA & ML-KEM
+python-cryptography-pqc  | available | /guides/python-cryptography-pqc.md  | /guides/python-cryptography-pqc.md | Python cryptography v48-v51+ (OpenSSL 3.5+/4.x) ML-KEM, ML-DSA, X.509 ML-DSA, and Python ssl TLS defaults
+rust-rustls-mlkem        | available | /guides/rust-rustls-mlkem.md        | /guides/rust-rustls-mlkem.md   | Rust rustls 0.23.48+ with aws_lc_rs (X25519MLKEM768 default; prefer-post-quantum obsolete) and PQ app crypto
