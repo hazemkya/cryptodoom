@@ -1,0 +1,89 @@
+# Guide: OpenSSL 3.5+ & Reverse Proxy TLS 1.3 Hybrid Key Exchange
+
+Standards referenced:
+- **NIST FIPS 203** (`ML-KEM-768` commercial default; `ML-KEM-1024` for CNSA 2.0)
+- **IETF RFC 10024** (`X25519MLKEM768` `0x11EC`, `SecP256r1MLKEM768` `0x11EB`, `SecP384r1MLKEM1024` `0x11ED`)
+- **NIST IR 8547** (final, 27 October 2026)
+
+## 1. Confirm OpenSSL 3.5+ (or 4.0 / 4.1+)
+
+OpenSSL 3.5 LTS, 3.6, 4.0, and 4.1 ship built-in FIPS 203 ML-KEM, FIPS 204 ML-DSA, and FIPS 205 SLH-DSA without external `oqsprovider` builds. Confirm the linked OpenSSL version of your proxy binary (not just `/usr/bin/openssl`):
+
+```sh
+openssl version
+openssl list -tls1_3 -tls-groups | grep -E 'X25519MLKEM768|SecP'
+# For nginx, confirm the OpenSSL it was built/linked against:
+nginx -V 2>&1 | grep -i openssl
+```
+
+(Add `-all-tls-groups` to `openssl list` to include alias names.)
+
+## 2. Configure Reverse Proxies & Terminators Safely
+
+Keep `TLSv1.2` alongside `TLSv1.3` unless you control every client and explicitly opt into `TLSv1.3`-only. Disable `TLSv1.0`, `TLSv1.1`, and static non-PFS `TLS_RSA_WITH_*` ciphers on TLS 1.2.
+
+### Default group behavior by OpenSSL version
+- **OpenSSL 3.5 / 3.6:** Leaving groups unset enables `X25519MLKEM768` by default alongside classical groups.
+- **OpenSSL 4.0 / 4.1+:** Leaving groups unset enables `X25519MLKEM768` and `SecP256r1MLKEM768` by default, but **not** `SecP384r1MLKEM1024`.
+- **When configuring explicitly:** Put `X25519MLKEM768` first (browser 1-RTT default), include `SecP384r1MLKEM1024` and `SecP256r1MLKEM768` for FIPS/CNSA peers, and keep classical curves (`secp384r1:X25519:prime256v1`) so unmigrated clients still connect cleanly.
+
+### nginx (built against OpenSSL 3.5+ / 4.x)
+
+```nginx
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256;
+ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:secp384r1:X25519:prime256v1;
+```
+
+On nginx builds that reject hybrid names in `ssl_ecdh_curve`, pass them directly to OpenSSL:
+
+```nginx
+ssl_conf_command Groups X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:secp384r1:X25519:prime256v1;
+```
+
+Also audit upstream (`proxy_ssl_*`) blocks so CDN-to-origin and proxy-to-upstream TLS are not pinned to classical curves or TLS 1.0/1.1. Validate with `nginx -t` before reloading.
+
+### HAProxy (linked against OpenSSL 3.5+ / AWS-LC)
+
+```haproxy
+global
+  ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+  ssl-default-bind-ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256
+  ssl-default-bind-curves X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:secp384r1:X25519:prime256v1
+```
+
+### Envoy (BoringSSL)
+
+Envoy uses BoringSSL, which supports `X25519MLKEM768`. Avoid setting restrictive `ecdh_curves` overrides in `CommonTlsContext.tls_params`; if configured explicitly, place `X25519MLKEM768` ahead of `X25519` and `P-256`, and set `tls_minimum_protocol_version: TLSv1_2`.
+
+### Caddy & Traefik (Go 1.24–1.27+ `crypto/tls`)
+
+Both inherit Go's unpinned `crypto/tls` defaults (`X25519MLKEM768` by default in **Go 1.24+**, plus `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` by default in **Go 1.26+**). Compile with **Go 1.24+** (prefer **Go 1.26 / 1.27+**), remove any custom `curves` restriction in `Caddyfile` or `curvePreferences` in Traefik `TLSOption`, and verify `GODEBUG` does not set `tlsmlkem=0` or `tlssecpmlkem=0`.
+
+## 3. Middlebox MTU Sizing & Certificate Chain Hygiene
+
+- **ClientHello sizing:** `X25519MLKEM768` adds a 1,216-byte key share (~1.5 KB ClientHello), which spans two TCP segments on a 1,500-byte MTU link. If PQ probes time out or reset while classical TLS 1.3 succeeds, audit upstream firewalls, WAFs, load balancers, and PMTUD.
+- **Chrome/Edge 15 March 2027 P-256 CA cutoff:** Audit every intermediate and root CA in your served fullchain. Reissue under a P-384 or RSA-3072+ CA chain if any CA uses ECDSA P-256 (checking DANE TLSA and client SPKI pins first).
+
+## 4. Mandatory Verification Probes
+
+Run all five checks (default client offer, targeted PQ, classical TLS 1.3 fallback, TLS 1.2 ECDHE fallback, and negative static-RSA rejection):
+
+```sh
+# 1) Default client offer (must negotiate X25519MLKEM768 automatically without forcing groups)
+openssl s_client -connect <host>:443 -servername <host> -tls1_3 -brief </dev/null
+
+# 2) Targeted hybrid PQ group (repeat with SecP384r1MLKEM1024 / SecP256r1MLKEM768 if configured)
+openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519MLKEM768 -brief </dev/null
+
+# 3) Classical TLS 1.3 fallback (must succeed for unmigrated peers)
+openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519:prime256v1 -brief </dev/null
+
+# 4) Classical TLS 1.2 fallback (must negotiate an ECDHE-* ciphersuite; skip only if TLS 1.3-only)
+openssl s_client -connect <host>:443 -servername <host> -tls1_2 -brief </dev/null
+
+# 5) Negative check: static non-PFS RSA key exchange MUST fail handshake
+openssl s_client -connect <host>:443 -servername <host> -tls1_2 -cipher kRSA -brief </dev/null
+```
+
+For public hosts, also run `GET https://cryptodoom.hazem.sa/api/v1/check?host=<host>`; for internal origins, run `go run ./cmd/cryptodoom check <host> --allow-private`.
