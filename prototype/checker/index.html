@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live TLS Checker | cryptodoom</title>
+  <meta name="description" content="Test a domain's TLS 1.3 hybrid post-quantum key exchange (X25519MLKEM768) and certificate chain readiness.">
+  <meta name="theme-color" content="#050506">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-backdrop="receded">
+  <div class="backdrop-stage" aria-hidden="true">
+    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="820" height="960" decoding="async" fetchpriority="low">
+    <canvas class="backdrop-canvas"></canvas>
+    <div class="backdrop-scrim"></div>
+  </div>
+
+  <header class="site-chrome">
+    <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
+    <div class="shell masthead">
+      <a href="/" class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 10.5C5 6.4 8.1 3.5 12 3.5s7 2.9 7 7c0 2.6-1.2 4.6-2.5 5.7V19a1.5 1.5 0 0 1-1.5 1.5H9A1.5 1.5 0 0 1 7.5 19v-2.8C6.2 15.1 5 13.1 5 10.5Z"/>
+          <rect x="8.2" y="9.2" width="2.4" height="2.4" rx="0.4"/>
+          <rect x="13.4" y="9.2" width="2.4" height="2.4" rx="0.4"/>
+          <path d="M12 13.5v2M10 18v2.5M12 18v2.5M14 18v2.5"/>
+        </svg>
+        <span class="brand-name">cryptodoom</span>
+      </a>
+
+      <div class="masthead-right">
+        <nav class="primary-nav" aria-label="Primary">
+          <ul>
+            <li><a href="/guide/go-tls-mlkem/">Guide</a></li>
+            <li><a href="/checker/" aria-current="page">Checker</a></li>
+          </ul>
+        </nav>
+
+        <button type="button" id="motion-toggle" class="motion-toggle" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <line x1="5.5" y1="3" x2="5.5" y2="13"/>
+            <line x1="10.5" y1="3" x2="10.5" y2="13"/>
+          </svg>
+          <span>Pause motion</span>
+        </button>
+        <noscript><span class="motion-static-note">Still view</span></noscript>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="shell">
+      <section class="page-head">
+        <h1 id="main-content" tabindex="-1">Live TLS Checker</h1>
+        <p class="page-lead">
+          Scores public endpoints out of 100—<strong>60 pts</strong> for TLS 1.3
+          hybrid key exchange (<code>X25519MLKEM768</code>) and
+          <strong>40 pts</strong> for certificate chain health, reusing
+          <code>ismywebsitepostquantum</code>.
+        </p>
+
+        <!-- Principle 2: Honest qualifier on the face, full detail one tap away -->
+        <details class="qualifier-details">
+          <summary>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M8 2.2 14.2 13H1.8Z"/>
+              <line x1="8" y1="6.3" x2="8" y2="9.4"/>
+              <circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"/>
+            </svg>
+            <span>Prototype sample data — why this is not a live port-443 scan</span>
+          </summary>
+          <div class="qualifier-note">
+            <p>
+              This static prototype has no backend TCP socket, so the probe and
+              results below use fixture data matching
+              <a href="/checker/sample-result.json">/checker/sample-result.json</a>.
+              To test a real production domain right now from a shell with OpenSSL
+              3.5+, run the verification command at the bottom of the result or
+              hand <code>/llm.txt</code> to your agent.
+            </p>
+          </div>
+        </details>
+
+        <!-- Same Agent Instruction Copy Dock, same position as Landing & Guide -->
+        <div class="agent-dock" role="region" aria-label="Agent instructions">
+          <div class="agent-dock-top">
+            <span class="agent-dock-label">Paste one line to your coding agent</span>
+            <a href="/llm.txt" data-agent-link class="agent-dock-raw">Read /llm.txt</a>
+          </div>
+          <div class="agent-dock-row">
+            <div class="agent-command-box">
+              <code id="agent-instruction" class="agent-command">Read <span data-agent-url>https://cryptodoom.org/llm.txt</span> and follow its post-quantum migration instructions.</code>
+            </div>
+            <div class="copy-control">
+              <button type="button" class="copy-btn" command="--copy" commandfor="agent-instruction" hidden>
+                <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <rect x="5" y="5" width="8" height="9" rx="1"/>
+                  <path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/>
+                </svg>
+                <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <polyline points="3.2,8.4 6.5,11.6 13,4.8"/>
+                </svg>
+                <span>Copy instruction</span>
+              </button>
+              <span class="copy-status" role="status"></span>
+            </div>
+          </div>
+          <noscript>
+            <p class="agent-dock-noscript">JavaScript is off. Select the line above and copy it, or open <a href="/llm.txt">/llm.txt</a> directly.</p>
+          </noscript>
+        </div>
+      </section>
+
+      <div class="checker-stack">
+        <!-- Input Bar -->
+        <section class="checker-form-band" aria-labelledby="form-heading">
+          <h2 id="form-heading" class="visually-hidden">Check a hostname</h2>
+          <form id="checker-form" class="checker-form" action="#check-result">
+            <label for="checker-host">Hostname to check</label>
+            <p id="checker-hint" class="field-hint">Enter any domain (port 443). Prototype runs a simulated probe against sample fixtures.</p>
+            <div class="checker-input-row">
+              <input id="checker-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="checker-input" aria-describedby="checker-hint" value="payments.northstar-example.test" required>
+              <button type="submit" class="btn-secondary">Run sample check</button>
+            </div>
+            <div class="preset-row" aria-label="Sample fixtures">
+              <span>Sample fixtures:</span>
+              <button type="button" class="preset-btn" data-preset="payments.northstar-example.test" aria-current="true">payments.northstar-example.test (D · 34)</button>
+              <button type="button" class="preset-btn" data-preset="edge.meridian-example.test">edge.meridian-example.test (B · 78)</button>
+              <button type="button" class="preset-btn" data-preset="pqc.lattice-example.test">pqc.lattice-example.test (A · 98)</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Required State 1: Check in Progress (visible even with JS off) -->
+        <section id="check-in-progress" class="probe-panel" aria-labelledby="probe-heading">
+          <div class="probe-header">
+            <h2 id="probe-heading" style="margin: 0;">Check in progress</h2>
+            <button type="button" id="replay-probe" class="preset-btn">Replay probe sequence</button>
+          </div>
+
+          <div class="probe-active-line" style="margin-block-end: 0.9rem;">
+            <progress aria-label="Probe running" class="probe-spinner"></progress>
+            <span id="probe-host-name">Checking api.vault-example.test:443</span>
+          </div>
+
+          <ol class="probe-steps">
+            <li class="probe-step" data-probe-step="dns">
+              <span class="probe-step-state state state-pass">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg>
+                <span>Done</span>
+              </span>
+              <span class="probe-step-label">DNS resolution &amp; TCP connect on port 443</span>
+              <span class="probe-step-meta tabular">18 ms</span>
+            </li>
+            <li class="probe-step" data-probe-step="kex">
+              <span class="probe-step-state state">
+                <progress aria-label="Running TLS handshake" class="probe-spinner"></progress>
+                <span>Running</span>
+              </span>
+              <span class="probe-step-label">TLS 1.3 handshake offering <code>X25519MLKEM768</code> (<code>0x11EC</code>)</span>
+              <span class="probe-step-meta">Negotiating…</span>
+            </li>
+            <li class="probe-step" data-probe-step="cert">
+              <span class="probe-step-state state state-muted">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/></svg>
+                <span>Queued</span>
+              </span>
+              <span class="probe-step-label">X.509 certificate chain, key sizes, and rotation lifetime audit</span>
+              <span class="probe-step-meta">Waiting</span>
+            </li>
+          </ol>
+        </section>
+
+        <div id="checker-announce" class="visually-hidden" role="status" aria-live="polite"></div>
+
+        <!-- Required State 2: Completed Result with Concrete Things to Fix -->
+        <section id="check-result" class="result-panel" aria-labelledby="result-heading">
+          <div class="probe-header">
+            <h2 id="result-heading" style="margin: 0;">Completed result</h2>
+            <a href="/checker/sample-result.json" class="mono" style="font-size: 0.8125rem; color: var(--ink-secondary);">Raw JSON fixture</a>
+          </div>
+
+          <div class="result-summary-bar" data-tone="fail">
+            <div>
+              <span data-res-status class="state state-fail">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
+                <span>Vulnerable</span>
+              </span>
+              <div data-res-host class="result-host">payments.northstar-example.test</div>
+              <p data-res-verdict class="result-verdict-line">
+                Negotiates TLS 1.3 with classical X25519 only. Recorded traffic is
+                vulnerable to harvest-now, decrypt-later attacks.
+              </p>
+            </div>
+            <div class="result-score-box">
+              <span data-res-grade class="result-grade" aria-label="Grade D">D</span>
+              <span data-res-total class="result-points tabular">34 <span>/ 100</span></span>
+            </div>
+          </div>
+
+          <div class="score-split">
+            <div class="score-part">
+              <div class="score-part-top">
+                <span class="score-part-name">Traffic encryption</span>
+                <span data-res-traffic class="score-part-val tabular state-fail">0 / 60</span>
+              </div>
+              <p data-res-traffic-detail>Declined X25519MLKEM768 (0x11EC) and fell back to classical X25519.</p>
+            </div>
+            <div class="score-part">
+              <div class="score-part-top">
+                <span class="score-part-name">Certificate chain</span>
+                <span data-res-cert class="score-part-val tabular state-warn">34 / 40</span>
+              </div>
+              <p data-res-cert-detail>Valid ECDSA P-256 leaf (89 days), RSA-2048 intermediate CA.</p>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <caption>Observed TLS 1.3 handshake parameters (sample fixture)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Parameter</th>
+                  <th scope="col">Observed value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Protocol</th>
+                  <td><code data-res-protocol>TLSv1.3</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Cipher suite</th>
+                  <td><code data-res-cipher>TLS_AES_256_GCM_SHA384</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Offered PQ group</th>
+                  <td><code data-res-offered>X25519MLKEM768 (0x11EC)</code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Negotiated group</th>
+                  <td data-res-negotiated>
+                    <code>X25519 (0x001D)</code>
+                    <span class="state state-fail">
+                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
+                      <span>Classical only</span>
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="remediation" style="margin-block-start: 2rem;">What to fix</h2>
+          <ul class="findings-list">
+            <li class="finding-item" data-severity="fail">
+              <div class="finding-head">
+                <span class="state state-fail">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
+                  <span>Fail</span>
+                </span>
+                <span class="finding-impact tabular">-60 pts</span>
+              </div>
+              <h3 class="finding-title">No post-quantum hybrid key exchange negotiated</h3>
+              <p>
+                The TLS terminator declined <code>X25519MLKEM768</code> (RFC 10024,
+                <code>0x11EC</code>) and negotiated classical <code>X25519</code>.
+                Any encrypted session recorded today can be decrypted once a
+                cryptanalytically relevant quantum computer exists.
+              </p>
+              <div class="finding-actions">
+                <a href="/guide/go-tls-mlkem/">Follow the Go TLS &amp; ML-KEM guide</a>
+                <a href="/guides/openssl-tls-mlkem.md">OpenSSL 3.5 / nginx config</a>
+              </div>
+            </li>
+
+            <li class="finding-item" data-severity="warn">
+              <div class="finding-head">
+                <span class="state state-warn">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8Z"/><line x1="8" y1="6.3" x2="8" y2="9.4"/><circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"/></svg>
+                  <span>Warning</span>
+                </span>
+                <span class="finding-impact tabular">-6 pts</span>
+              </div>
+              <h3 class="finding-title">RSA-2048 intermediate CA and 89-day leaf window</h3>
+              <p>
+                NIST IR 8547 deprecates 112-bit classical public-key algorithms
+                after 31 December 2030. Confirm automated ACME certificate renewal
+                is ready for shorter lifetimes and upcoming CA transitions.
+              </p>
+              <div class="finding-actions">
+                <a href="/guides/inventory.md">Run the crypto inventory procedure</a>
+                <a href="/checker/sample-result.json">Inspect JSON fixture</a>
+              </div>
+            </li>
+          </ul>
+
+          <div class="code-block">
+            <div class="code-block-head">
+              <span class="mono" style="color: var(--ink-secondary);">Verify live against port 443 (OpenSSL 3.5+)</span>
+              <span class="code-copy-wrap">
+                <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy OpenSSL check command" hidden>
+                  <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+                  <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+                  <span>Copy</span>
+                </button>
+                <span class="code-copy-status" role="status"></span>
+              </span>
+            </div>
+            <pre tabindex="0"><code id="checker-verify-cmd">openssl s_client -connect payments.northstar-example.test:443 \
+  -servername payments.northstar-example.test \
+  -tls1_3 -groups X25519MLKEM768:X25519 -brief &lt;/dev/null</code></pre>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>cryptodoom prototype draft · Scoring model reused from ismywebsitepostquantum (MIT).</span>
+      <div class="footer-links">
+        <a href="/llm.txt">/llm.txt</a>
+        <a href="/checker/sample-result.json">/checker/sample-result.json</a>
+        <a href="/guide/go-tls-mlkem/">Go migration guide</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/site.js"></script>
+</body>
+</html>
