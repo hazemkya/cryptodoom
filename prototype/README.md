@@ -30,7 +30,7 @@ All artwork (the procedural 3D skull SDF, WebGL 2 shaders, `assets/skull-still.w
 
 | Asset | Source | Licence |
 | :--- | :--- | :--- |
-| **Instrument Serif** (`instrument-serif-400-*.woff2`) | Google Fonts / [Instrument/instrument-serif](https://github.com/Instrument/instrument-serif/blob/main/OFL.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
+| **Bodoni Moda** (`bodoni-moda-*.woff2`) | Google Fonts / [indestructible-type/Bodoni](https://github.com/indestructible-type/Bodoni/blob/master/OFL.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
 | **IBM Plex Sans** (`ibm-plex-sans-*.woff2`) | Google Fonts / [IBM/plex](https://github.com/IBM/plex/blob/main/LICENSE.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
 | **IBM Plex Mono** (`ibm-plex-mono-*.woff2`) | Google Fonts / [IBM/plex](https://github.com/IBM/plex/blob/main/LICENSE.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
 
