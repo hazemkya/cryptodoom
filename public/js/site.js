@@ -415,15 +415,16 @@ function initScanAndChecker() {
 
   if (!isCheckerPage) return;
 
-  const emptyPanel = document.getElementById('checker-empty');
+  const titleEl = document.getElementById('main-content');
+  const idleSubEl = document.getElementById('checker-idle-sub');
+  const statusSlot = document.getElementById('checker-status-slot');
+  const scoreReadout = document.getElementById('score-readout');
   const errorPanel = document.getElementById('checker-error');
   const errorTitleEl = document.getElementById('checker-error-title');
   const errorDetailEl = document.getElementById('checker-error-detail');
   const retryBtn = document.getElementById('retry-probe');
-  const probePanel = document.getElementById('check-in-progress');
+  const probeInline = document.getElementById('check-in-progress');
   const activeHostEl = document.getElementById('probe-host-name');
-  const activeSpinnerEl = document.querySelector('.probe-active-line .probe-spinner');
-  const stepEls = document.querySelectorAll('[data-probe-step]');
   const resultPanel = document.getElementById('check-result');
   const announceEl = document.getElementById('checker-announce');
   const replayBtn = document.getElementById('replay-probe');
@@ -433,34 +434,21 @@ function initScanAndChecker() {
   let activeController = null;
   let lastScannedHost = '';
 
-  function setStepState(el, state, meta) {
-    if (!el) return;
-    const badge = el.querySelector('.probe-step-state');
-    const metaEl = el.querySelector('.probe-step-meta');
-    if (metaEl) metaEl.textContent = meta;
-    if (!badge) return;
-    if (state === 'done') {
-      badge.className = 'probe-step-state state state-pass';
-      badge.innerHTML = `${iconForState('pass')}<span>Done</span>`;
-    } else if (state === 'fail') {
-      badge.className = 'probe-step-state state state-fail';
-      badge.innerHTML = `${iconForState('fail')}<span>Failed</span>`;
-    } else if (state === 'running') {
-      badge.className = 'probe-step-state state';
-      badge.innerHTML = '<progress aria-label="Running" class="probe-spinner"></progress><span>Running</span>';
-    } else {
-      badge.className = 'probe-step-state state state-muted';
-      badge.innerHTML =
-        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/></svg><span>Queued</span>';
-    }
+  function setCheckerState(state) {
+    document.body.dataset.checkerState = state;
+    if (idleSubEl) idleSubEl.hidden = state !== 'idle';
+    if (probeInline) probeInline.hidden = state !== 'scanning';
+    if (errorPanel) errorPanel.hidden = state !== 'error';
+    if (statusSlot) statusSlot.hidden = state !== 'result';
+    if (scoreReadout) scoreReadout.hidden = state !== 'result';
+    if (resultPanel) resultPanel.hidden = state !== 'result';
   }
 
-  function showError(title, detail) {
-    if (activeSpinnerEl) activeSpinnerEl.hidden = true;
+  function showError(title, detail, hostLabel) {
+    if (titleEl) titleEl.textContent = hostLabel || 'Check a domain';
     if (errorTitleEl) errorTitleEl.textContent = title;
     if (errorDetailEl) errorDetailEl.textContent = detail;
-    if (errorPanel) errorPanel.hidden = false;
-    if (resultPanel) resultPanel.hidden = true;
+    setCheckerState('error');
   }
 
   function buildProtocolRows(report) {
@@ -543,7 +531,7 @@ function initScanAndChecker() {
   }
 
   function renderResult(report, cacheHeader) {
-    if (!resultPanel) return;
+    if (!resultPanel || !scoreReadout) return;
 
     document.body.dataset.checkedHost = report.host;
     syncFixDialog({ page: 'checker', host: report.host, fixGoal: report.fix_goal });
@@ -562,38 +550,61 @@ function initScanAndChecker() {
       cacheBadge.textContent = `${cacheHeader === 'HIT' ? 'Cached' : 'Live'} · ${report.duration_ms} ms`;
     }
 
-    const tone = report.tone || 'warn';
-    const summaryBar = resultPanel.querySelector('.result-summary-bar');
-    summaryBar.setAttribute('data-tone', tone);
+    const statusTone = report.tone || 'warn';
+    const gradeTone = report.grade === 'F' ? 'fail' : statusTone;
+    scoreReadout.setAttribute('data-tone', gradeTone);
 
-    const statusEl = resultPanel.querySelector('[data-res-status]');
-    const nextStatus = makeStateBadge(tone, report.status_label || report.status);
-    nextStatus.dataset.resStatus = '';
-    statusEl.replaceWith(nextStatus);
+    const statusEl = statusSlot?.querySelector('[data-res-status]');
+    if (statusEl) {
+      const nextStatus = makeStateBadge(gradeTone, report.status_label || report.status);
+      nextStatus.dataset.resStatus = '';
+      statusEl.replaceWith(nextStatus);
+    }
 
-    resultPanel.querySelector('[data-res-host]').textContent = report.host;
-    resultPanel.querySelector('[data-res-verdict]').textContent = report.verdict;
+    if (titleEl) titleEl.textContent = report.host;
+    scoreReadout.querySelector('[data-res-verdict]').textContent = report.verdict;
 
-    const gradeEl = resultPanel.querySelector('[data-res-grade]');
+    const gradeEl = scoreReadout.querySelector('[data-res-grade]');
     gradeEl.textContent = report.grade;
     gradeEl.setAttribute('aria-label', `Grade ${report.grade}`);
 
-    const totalEl = resultPanel.querySelector('[data-res-total]');
+    const totalEl = scoreReadout.querySelector('[data-res-total]');
     const totalSuffix = document.createElement('span');
     totalSuffix.textContent = ' / 100';
     totalEl.replaceChildren(document.createTextNode(String(report.score)), totalSuffix);
 
     const traffic = report.breakdown.traffic_encryption;
     const cert = report.breakdown.certificate_chain;
+    const trafficTone = traffic.score >= 55 ? 'pass' : traffic.score >= 35 ? 'warn' : 'fail';
+    const certTone = cert.score >= 36 ? 'pass' : cert.score === 0 ? 'fail' : 'warn';
+
     const trafficEl = resultPanel.querySelector('[data-res-traffic]');
     trafficEl.textContent = `${traffic.score} / ${traffic.max}`;
-    trafficEl.className = `score-part-val tabular ${traffic.score >= 55 ? 'state-pass' : traffic.score >= 35 ? 'state-warn' : 'state-fail'}`;
+    trafficEl.className = `score-pillar-val tabular state-${trafficTone}`;
     resultPanel.querySelector('[data-res-traffic-detail]').textContent = traffic.detail;
+    const trafficMeter = document.getElementById('traffic-meter');
+    if (trafficMeter) {
+      trafficMeter.max = traffic.max || 60;
+      trafficMeter.value = traffic.score;
+      trafficMeter.dataset.tone = trafficTone;
+    }
 
     const certEl = resultPanel.querySelector('[data-res-cert]');
     certEl.textContent = `${cert.score} / ${cert.max}`;
-    certEl.className = `score-part-val tabular ${cert.score >= 36 ? 'state-pass' : cert.score === 0 ? 'state-fail' : 'state-warn'}`;
+    certEl.className = `score-pillar-val tabular state-${certTone}`;
     resultPanel.querySelector('[data-res-cert-detail]').textContent = cert.detail;
+    const certMeter = document.getElementById('cert-meter');
+    if (certMeter) {
+      certMeter.max = cert.max || 40;
+      certMeter.value = cert.score;
+      certMeter.dataset.tone = certTone;
+    }
+
+    const techHint = document.getElementById('tech-summary-hint');
+    if (techHint) {
+      const hintParts = [report.tls.protocol, report.tls.negotiated_group].filter(Boolean);
+      techHint.textContent = hintParts.join(' · ') || 'TLS & protocols';
+    }
 
     resultPanel.querySelector('[data-res-protocol]').textContent = report.tls.protocol || 'Unreachable';
     resultPanel.querySelector('[data-res-cipher]').textContent = report.tls.cipher_suite || 'n/a';
@@ -678,11 +689,18 @@ function initScanAndChecker() {
       protoWrap.hidden = true;
     }
 
-    // Findings list built safely via DOM nodes + replaceChildren()
-    const list = resultPanel.querySelector('.findings-list');
-    const items = (report.findings || []).map((f) => {
+    // Findings ledger built safely via DOM nodes + replaceChildren()
+    const findingsHeading = document.getElementById('remediation');
+    const rawFindings = report.findings || [];
+    const hasActionable = rawFindings.some((f) => f.severity === 'fail' || f.severity === 'warn');
+    if (findingsHeading) {
+      findingsHeading.textContent = hasActionable ? 'What to fix' : 'Findings';
+    }
+
+    const list = resultPanel.querySelector('.findings-ledger');
+    const items = rawFindings.map((f) => {
       const li = document.createElement('li');
-      li.className = 'finding-item';
+      li.className = 'finding-row';
       li.dataset.severity = f.severity || 'info';
 
       const head = document.createElement('div');
@@ -718,6 +736,17 @@ function initScanAndChecker() {
       if (actions.childNodes.length > 0) li.append(actions);
       return li;
     });
+    if (items.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'finding-row';
+      const head = document.createElement('div');
+      head.className = 'finding-head';
+      head.append(makeStateBadge('pass', 'Pass'));
+      const p = document.createElement('p');
+      p.textContent = 'No issues detected across probed surfaces.';
+      li.append(head, p);
+      items.push(li);
+    }
     list.replaceChildren(...items);
 
     const verifyCmd = document.getElementById('checker-verify-cmd');
@@ -728,7 +757,7 @@ function initScanAndChecker() {
           : `# 1) Hybrid PQ negotiation\nopenssl s_client -connect ${report.host}:443 -servername ${report.host} -tls1_3 -groups X25519MLKEM768 -brief </dev/null`;
     }
 
-    resultPanel.hidden = false;
+    setCheckerState('result');
   }
 
   async function runLiveProbe(rawHost, { pushUrl = true, refresh = false } = {}) {
@@ -739,12 +768,11 @@ function initScanAndChecker() {
         activeController = null;
       }
       lastScannedHost = '';
-      if (emptyPanel) emptyPanel.hidden = true;
-      if (probePanel) probePanel.hidden = true;
       if (retryBtn) retryBtn.hidden = true;
       showError(
         'Invalid public hostname',
-        'Enter a public multi-label DNS domain such as cloudflare.com. Raw IP addresses and local/private hostnames are blocked on the hosted checker (use the local cryptodoom CLI with --allow-private).',
+        'Enter a public DNS domain such as cloudflare.com. Raw IP addresses and local or private hostnames are blocked on the hosted checker (use the local cryptodoom CLI with --allow-private).',
+        'Check a domain',
       );
       scanInput?.focus();
       return;
@@ -761,13 +789,11 @@ function initScanAndChecker() {
     activeController = controller;
 
     if (scanInput) scanInput.value = cleanHost;
-    if (emptyPanel) emptyPanel.hidden = true;
-    if (errorPanel) errorPanel.hidden = true;
-    if (probePanel) probePanel.hidden = false;
-    if (activeSpinnerEl) activeSpinnerEl.hidden = false;
+    if (titleEl) titleEl.textContent = cleanHost;
     if (activeHostEl) {
-      activeHostEl.textContent = `Probing ${cleanHost}:443${includeSSH ? ' + SSH :22' : ''}…`;
+      activeHostEl.textContent = `Probing TLS 1.3, certificates, HTTP/3, MX & DNSSEC${includeSSH ? ' + SSH :22' : ''}…`;
     }
+    setCheckerState('scanning');
 
     if (pushUrl) {
       const nextParams = new URLSearchParams({ host: cleanHost });
@@ -781,10 +807,6 @@ function initScanAndChecker() {
     presetBtns.forEach((b) => {
       b.setAttribute('aria-current', b.dataset.preset === cleanHost ? 'true' : 'false');
     });
-
-    setStepState(stepEls[0], 'running', 'Connecting…');
-    setStepState(stepEls[1], 'running', 'Probing…');
-    setStepState(stepEls[2], 'queued', 'Waiting');
 
     const query = new URLSearchParams({ host: cleanHost });
     if (includeSSH) query.set('ssh', 'true');
@@ -816,32 +838,21 @@ function initScanAndChecker() {
       if (activeController !== controller || controller.signal.aborted) return;
 
       if (!res.ok) {
-        setStepState(stepEls[0], 'fail', `HTTP ${res.status}`);
-        setStepState(stepEls[1], 'queued', 'Stopped');
-        setStepState(stepEls[2], 'queued', 'Stopped');
-        if (activeHostEl) activeHostEl.textContent = `Probe failed for ${cleanHost}`;
         showError(
           payload?.title || `Probe error (HTTP ${res.status})`,
           payload?.detail || 'The check could not be completed. Retry in a moment.',
+          cleanHost,
         );
         return;
       }
 
       if (!payload || !payload.tls || !payload.breakdown) {
-        setStepState(stepEls[0], 'fail', 'Invalid JSON');
-        setStepState(stepEls[1], 'queued', 'Stopped');
-        setStepState(stepEls[2], 'queued', 'Stopped');
-        if (activeHostEl) activeHostEl.textContent = `Probe failed for ${cleanHost}`;
-        showError('Unexpected response', 'The checker API returned an invalid response body. Retry in a moment.');
+        showError(
+          'Unexpected response',
+          'The checker API returned an invalid response body. Retry in a moment.',
+          cleanHost,
+        );
         return;
-      }
-
-      setStepState(stepEls[0], 'done', `${payload.tls.handshake_ms ?? 0} ms`);
-      setStepState(stepEls[1], 'done', payload.tls.negotiated_group || 'Done');
-      setStepState(stepEls[2], 'done', `${payload.breakdown.certificate_chain?.score ?? 0} / 40 pts`);
-      if (activeSpinnerEl) activeSpinnerEl.hidden = true;
-      if (activeHostEl) {
-        activeHostEl.textContent = `${cacheHeader === 'HIT' ? 'Cached result' : 'Live probe complete'}: ${payload.host}:443`;
       }
 
       renderResult(payload, cacheHeader);
@@ -853,15 +864,12 @@ function initScanAndChecker() {
         return; // Superseded by a newer scan
       }
       const isTimeout = err instanceof DOMException && err.name === 'TimeoutError';
-      setStepState(stepEls[0], 'fail', isTimeout ? 'Timeout' : 'Error');
-      setStepState(stepEls[1], 'queued', 'Stopped');
-      setStepState(stepEls[2], 'queued', 'Stopped');
-      if (activeHostEl) activeHostEl.textContent = `Probe failed for ${cleanHost}`;
       showError(
         isTimeout ? 'Probe timed out' : 'Network error',
         isTimeout
           ? `The live check for ${cleanHost} exceeded 25 seconds. The target may be dropping connections or cold-starting.`
           : 'Could not reach the cryptodoom checker API. Check your connection and retry.',
+        cleanHost,
       );
     }
   }
@@ -878,6 +886,14 @@ function initScanAndChecker() {
       runLiveProbe(btn.dataset.preset, { pushUrl: true, refresh: false });
     });
   });
+
+  if (sshCheckbox) {
+    sshCheckbox.addEventListener('change', () => {
+      if (lastScannedHost) {
+        runLiveProbe(lastScannedHost, { pushUrl: true, refresh: false });
+      }
+    });
+  }
 
   if (replayBtn) {
     replayBtn.addEventListener('click', () => {
