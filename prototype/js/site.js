@@ -1,13 +1,13 @@
 /**
  * cryptodoom — Core Client Controller (Zero External Dependencies)
- * - Single-source constants for /llm.txt path and Cursor display label
- * - Context-aware Fix it <dialog> (prompt, Copy, and Claude Code / ChatGPT / Cursor deep links)
+ * - Single-source constants for /llms.txt path and Grok Build display label
+ * - Context-aware Fix it <dialog> (prompt, Copy, and Claude Code / ChatGPT / Grok Build deep links)
  * - Floating corner website scan flow across every page
  * - Quiet footer WCAG 2.2.2 Pause/Play control; lazy WebGL 2 load never runs under reduced motion
  */
 
-export const LLM_PATH = '/llm.txt';
-export const CURSOR_LABEL = 'Cursor';
+export const LLMS_PATH = '/llms.txt';
+export const GROK_BUILD_LABEL = 'Grok Build';
 
 const PAUSE_STORAGE_KEY = 'cryptodoom:motion-paused';
 
@@ -29,7 +29,7 @@ function cleanHostname(raw) {
 // --- 1. Fix it Prompt & Deep Links ---
 export function buildFixPrompt({ page, host } = {}) {
   const origin = getOrigin();
-  const instructionsUrl = `${origin}${LLM_PATH}`;
+  const instructionsUrl = `${origin}${LLMS_PATH}`;
   if (page === 'checker' && host) {
     return `Read ${instructionsUrl} and fix the post-quantum TLS issues found on ${host} (enable TLS 1.3 X25519MLKEM768 and review its certificate chain).`;
   }
@@ -44,7 +44,7 @@ export function buildDeepLinks(prompt) {
   return {
     claude: `claude-cli://open?q=${encoded}`,
     chatgpt: `codex://new?prompt=${encoded}`,
-    cursor: `cursor://anysphere.cursor-deeplink/prompt?text=${encoded}`,
+    grokBuild: `cursor://anysphere.cursor-deeplink/prompt?text=${encoded}`,
   };
 }
 
@@ -68,14 +68,17 @@ function syncFixDialog(opts = {}) {
     }
   }
 
-  document.querySelectorAll('[data-cursor-label]').forEach((el) => {
-    el.textContent = CURSOR_LABEL;
+  document.querySelectorAll('[data-grok-build-label]').forEach((el) => {
+    el.textContent = GROK_BUILD_LABEL;
+  });
+  document.querySelectorAll('[data-grok-build-alt]').forEach((img) => {
+    img.setAttribute('alt', GROK_BUILD_LABEL);
   });
 
   const map = {
     claude: links.claude,
     chatgpt: links.chatgpt,
-    cursor: links.cursor,
+    'grok-build': links.grokBuild,
   };
   Object.entries(map).forEach(([key, href]) => {
     document.querySelectorAll(`[data-app-link="${key}"]`).forEach((a) => {

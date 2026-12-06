@@ -7,6 +7,8 @@
   <meta name="description" content="Post-quantum migration guide for Go crypto/tls (X25519MLKEM768, RFC 10024) and crypto/mlkem (NIST FIPS 203).">
   <meta name="theme-color" content="#020203">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="describedby" href="/llms.txt">
+  <link rel="alternate" type="text/markdown" href="/guides/go-tls-mlkem.md">
   <link rel="stylesheet" href="/css/site.css">
 </head>
 <body data-backdrop="receded" data-page="guide">
@@ -36,10 +38,12 @@
     <div class="corner-right">
       <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
         <span>Fix it</span>
-        <span class="fix-marks" aria-hidden="true">
-          <img src="/assets/brands/claude.svg" alt="" width="15" height="15">
-          <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="" width="24" height="24">
-          <img src="/assets/brands/cursor-light.svg" alt="" width="15" height="15">
+        <span class="fix-marks">
+          <span class="visually-hidden"> with </span>
+          <img src="/assets/brands/claude.svg" alt="Claude," width="15" height="15">
+          <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="ChatGPT," width="24" height="24">
+          <span class="visually-hidden"> or </span>
+          <img src="/assets/brands/cursor-light.svg" alt="Grok Build" data-grok-build-alt width="15" height="15">
         </span>
       </button>
     </div>
@@ -360,7 +364,7 @@ if state.CurveID != tls.X25519MLKEM768 {
       <p class="dialog-context" data-dialog-context>Prompt for the Go TLS 1.3 &amp; ML-KEM-768 migration.</p>
 
       <div class="dialog-prompt-box">
-        <code id="fix-prompt-text" class="dialog-prompt">Read https://cryptodoom.org/llm.txt and https://cryptodoom.org/guides/go-tls-mlkem.md, then migrate this Go codebase to TLS 1.3 X25519MLKEM768 and FIPS 203 ML-KEM-768.</code>
+        <code id="fix-prompt-text" class="dialog-prompt">Read https://cryptodoom.org/llms.txt and https://cryptodoom.org/guides/go-tls-mlkem.md, then migrate this Go codebase to TLS 1.3 X25519MLKEM768 and FIPS 203 ML-KEM-768.</code>
       </div>
 
       <div class="dialog-copy-row">
@@ -376,7 +380,7 @@ if state.CurveID != tls.X25519MLKEM768 {
       <p class="dialog-section-label">Or open in an installed app</p>
       <ul class="app-links">
         <li>
-          <a class="app-link" data-app-link="claude" href="claude-cli://open?q=Read%20https%3A%2F%2Fcryptodoom.org%2Fllm.txt%20and%20https%3A%2F%2Fcryptodoom.org%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20TLS%201.3%20X25519MLKEM768%20and%20FIPS%20203%20ML-KEM-768.">
+          <a class="app-link" data-app-link="claude" href="claude-cli://open?q=Read%20https%3A%2F%2Fcryptodoom.org%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.org%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20TLS%201.3%20X25519MLKEM768%20and%20FIPS%20203%20ML-KEM-768.">
             <span class="app-link-id">
               <img class="app-mark" src="/assets/brands/claude.svg" alt="" width="18" height="18">
               <span>Claude Code</span>
@@ -385,7 +389,7 @@ if state.CurveID != tls.X25519MLKEM768 {
           </a>
         </li>
         <li>
-          <a class="app-link" data-app-link="chatgpt" href="codex://new?prompt=Read%20https%3A%2F%2Fcryptodoom.org%2Fllm.txt%20and%20https%3A%2F%2Fcryptodoom.org%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20TLS%201.3%20X25519MLKEM768%20and%20FIPS%20203%20ML-KEM-768.">
+          <a class="app-link" data-app-link="chatgpt" href="codex://new?prompt=Read%20https%3A%2F%2Fcryptodoom.org%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.org%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20TLS%201.3%20X25519MLKEM768%20and%20FIPS%20203%20ML-KEM-768.">
             <span class="app-link-id">
               <img class="app-mark mark-openai" src="/assets/brands/openai-white.svg" alt="" width="28" height="28">
               <span>ChatGPT</span>
@@ -394,10 +398,10 @@ if state.CurveID != tls.X25519MLKEM768 {
           </a>
         </li>
         <li>
-          <a class="app-link" data-app-link="cursor" href="cursor://anysphere.cursor-deeplink/prompt?text=Read%20https%3A%2F%2Fcryptodoom.org%2Fllm.txt%20and%20https%3A%2F%2Fcryptodoom.org%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20TLS%201.3%20X25519MLKEM768%20and%20FIPS%20203%20ML-KEM-768.">
+          <a class="app-link" data-app-link="grok-build" href="cursor://anysphere.cursor-deeplink/prompt?text=Read%20https%3A%2F%2Fcryptodoom.org%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.org%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20TLS%201.3%20X25519MLKEM768%20and%20FIPS%20203%20ML-KEM-768.">
             <span class="app-link-id">
               <img class="app-mark" src="/assets/brands/cursor-dark.svg" alt="" width="18" height="18">
-              <span data-cursor-label>Cursor</span>
+              <span data-grok-build-label>Grok Build</span>
             </span>
             <svg class="app-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="4" y1="12" x2="12" y2="4"/><polyline points="6.5,4 12,4 12,9.5"/></svg>
           </a>
