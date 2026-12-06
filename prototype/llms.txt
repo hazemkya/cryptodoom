@@ -1,137 +1,90 @@
-# cryptodoom — Prototype Draft (Agent Instructions)
+# cryptodoom
 
-STATUS: PROTOTYPE DRAFT. The checker endpoint below returns sample fixture data
-for demonstration; live TLS probes and additional language guides are not wired
-yet. Every file path referenced below resolves on this site.
+> Prototype draft. Free post-quantum cryptography migration guides and live TLS readiness checks for software teams and AI coding agents. "Crypto" means cryptography, never cryptocurrency.
 
-## What cryptodoom is
+STATUS: PROTOTYPE DRAFT. The checker fixture linked below returns sample data (`"prototype_sample": true`) for demonstration; live backend TLS probes and additional language guides are not wired yet. Every path linked below resolves on this site.
 
-cryptodoom is a free site that guides software teams and their AI coding agents
-through migrating from quantum-vulnerable classical public-key cryptography
-(RSA, ECDH, ECDSA, EdDSA, classical Diffie-Hellman) to the NIST-standardised
-post-quantum cryptography (PQC) algorithms:
+### What cryptodoom covers
 
-- Key establishment: FIPS 203 ML-KEM (default: ML-KEM-768; hybrid TLS 1.3:
-  X25519MLKEM768, IETF RFC 10024, IANA TLS group 0x11EC / 4588).
-- Digital signatures: FIPS 204 ML-DSA (default: ML-DSA-65) and FIPS 205 SLH-DSA
-  (stateless hash-based fallback).
-- Symmetric ciphers & hashes (AES-256, ChaCha20-Poly1305, SHA-256/384/512) are
-  NOT broken by Shor's algorithm. Do not replace working symmetric encryption
-  unless an audit specifically flags weak 128-bit or legacy modes (e.g. 3DES,
-  SHA-1, RC4).
+cryptodoom helps software teams and their AI coding agents move away from quantum-vulnerable classical public-key cryptography (RSA, ECDH, ECDSA, EdDSA, classical Diffie-Hellman) to the NIST-standardised post-quantum cryptography (PQC) algorithms:
 
-"Crypto" here means cryptography, never cryptocurrency.
+- **Key establishment:** FIPS 203 ML-KEM (default: `ML-KEM-768`; hybrid TLS 1.3: `X25519MLKEM768`, IETF RFC 10024, IANA TLS group `0x11EC` / `4588`).
+- **Digital signatures:** FIPS 204 `ML-DSA` (default: `ML-DSA-65`) and FIPS 205 `SLH-DSA` (stateless hash-based fallback).
+- **Symmetric ciphers & hashes:** AES-256, ChaCha20-Poly1305, and SHA-256/384/512 are NOT broken by Shor's algorithm. Do not replace working symmetric encryption unless an audit specifically flags weak 128-bit or legacy modes (such as 3DES, SHA-1, or RC4).
 
-## Decide which job to run
+Prioritise **key establishment (TLS 1.3 hybrid key exchange and KEMs) before signatures**, per NIST IR 8547 (October 2026), because encrypted traffic recorded today can be decrypted later once a cryptanalytically relevant quantum computer exists. NIST IR 8547 deprecates 112-bit classical public-key algorithms after 31 December 2030 and disallows classical public-key algorithms for protecting new data after 31 December 2035.
 
-Determine what your person is asking for, or run both in order:
+### Decide which job to run
 
-1. **You have a codebase or repository to migrate** -> Use the **Guide**.
-   Start with the cryptographic inventory, then apply the matching stack guide.
-2. **You have a live hostname, website, or TLS service to test** -> Use the
-   **Checker**. Inspect its negotiated TLS key exchange and certificate chain,
-   then feed any findings back into the Guide or edge/TLS config.
-3. **Your person gave you both a repo and a live domain** -> Run the Checker
-   first to see what is exposed right now (harvest-now, decrypt-later risk),
-   then run the Guide inside the codebase to fix the root cause.
+Determine what your person is asking for, or run both jobs in order:
 
-Prioritise **key establishment (TLS 1.3 hybrid key exchange and KEMs) before
-signatures**, per NIST IR 8547 (October 2026), because encrypted traffic
-recorded today can be decrypted once a cryptanalytically relevant quantum
-computer exists. NIST IR 8547 deprecates 112-bit classical public-key
-algorithms after 31 December 2030 and disallows classical public-key algorithms
-for protecting new data after 31 December 2035.
+1. **You have a codebase or repository to migrate** -> Use the **Guide**. Start with the cryptographic inventory, then apply the matching stack guide.
+2. **You have a live hostname, website, or TLS service to test** -> Use the **Checker**. Inspect its negotiated TLS key exchange and certificate chain, then feed any findings back into the Guide or edge/TLS config.
+3. **Your person gave you both a repo and a live domain** -> Run the Checker first to see what is exposed right now (harvest-now, decrypt-later risk), then run the Guide inside the codebase to fix the root cause.
 
-## Job 1: Codebase Migration (Guide)
+### How to run Job 1: Codebase migration (Guide)
 
-Fetch the files below relative to the same origin where you fetched `/llm.txt`:
+Fetch the files listed under Guides below relative to the same origin where you fetched `/llms.txt`:
 
 1. Fetch `/guides/index.txt` to see which stack guides are available.
-2. Fetch `/guides/inventory.md` and scan the repository before making any code
-   edits. Produce a short list of every classical public-key usage (TLS configs,
-   key exchange, JWT/token signing, certificate generation, key wrapping).
-3. Fetch the guide that matches the codebase:
-   - Go TLS 1.3 & ML-KEM-768 (machine-readable): `/guides/go-tls-mlkem.md`
-     (human-readable page: `/guide/go-tls-mlkem/`)
-   - OpenSSL 3.5+ / Reverse Proxy TLS 1.3 (sample): `/guides/openssl-tls-mlkem.md`
+2. Fetch `/guides/inventory.md` and scan the repository before making any code edits. Produce a short list of every classical public-key usage (TLS configs, key exchange, JWT/token signing, certificate generation, key wrapping).
+3. Fetch the guide that matches the codebase (for example `/guides/go-tls-mlkem.md` or `/guides/openssl-tls-mlkem.md`).
 4. Apply the changes carefully:
-   - Never weaken or disable TLS certificate verification, hostname checks, or
-     existing classical security (prefer hybrid X25519MLKEM768 over pure PQC
-     during transition so security holds if either primitive holds).
+   - Never weaken or disable TLS certificate verification, hostname checks, or existing classical security (prefer hybrid `X25519MLKEM768` over pure PQC during transition so security holds if either primitive holds).
    - Never invent custom cryptographic protocols or roll your own primitives.
-   - If the repository's stack has no published guide yet in `/guides/index.txt`,
-     stop after the inventory and tell your person clearly what you found and
-     which official standard (FIPS 203/204/205, RFC 10024) applies, rather than
-     guessing an unverified library API.
-5. Prove the change works by running the verification steps in the guide (unit
-   tests, TLS handshake probe, and confirming the negotiated group is
-   `X25519MLKEM768` / `0x11EC`, not classical `X25519` or `P-256`).
+   - If the repository's stack has no published guide yet in `/guides/index.txt`, stop after the inventory and tell your person clearly what you found and which official standard (FIPS 203/204/205, RFC 10024) applies, rather than guessing an unverified library API.
+5. Prove the change works by running the verification steps in the guide (unit tests, TLS handshake probe, and confirming the negotiated group is `X25519MLKEM768` / `0x11EC`, not classical `X25519` or `P-256`).
 
-## Job 2: Live System Check (Checker)
+### How to run Job 2: Live system check (Checker)
 
-The checker evaluates live TLS endpoints using the scoring model from the
-open-source `ismywebsitepostquantum` tool (MIT):
-- **Traffic encryption (60 points):** Does port 443 negotiate TLS 1.3 hybrid
-  post-quantum key exchange (`X25519MLKEM768`, code point `0x11EC`, RFC 10024)?
-- **Certificate chain (40 points):** Are the leaf and intermediate certificates
-  valid, appropriately sized, short-lived enough for fast rotation, and ready
-  for upcoming root/CA transitions?
+The checker evaluates live TLS endpoints using the scoring model from the open-source `ismywebsitepostquantum` tool (MIT):
 
-In this prototype:
-- Human-readable checker UI (accepts `?host=<domain>` from the site scan box): `/checker/`
-- Machine-readable sample result JSON (prototype fixture): `/checker/sample-result.json`
+- **Traffic encryption (60 points):** Does port 443 negotiate TLS 1.3 hybrid post-quantum key exchange (`X25519MLKEM768`, code point `0x11EC`, RFC 10024)?
+- **Certificate chain (40 points):** Are the leaf and intermediate certificates valid, appropriately sized, short-lived enough for fast rotation, and ready for upcoming root/CA transitions?
 
-To inspect the schema and sample findings in this prototype, fetch
-`/checker/sample-result.json`. Note the `"prototype_sample": true` flag: do NOT
-report sample fixture output as a live scan of your person's production domain.
-When you need a real live handshake test from a shell with OpenSSL 3.5+
-installed, run:
+In this prototype, `/checker/sample-result.json` demonstrates the output schema and sample findings. Note its `"prototype_sample": true` flag: do NOT report sample fixture output as a live scan of your person's production domain. When you need a real live handshake test from a shell with OpenSSL 3.5+ installed, run:
 
-    openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519MLKEM768:X25519 -brief </dev/null
+```sh
+openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519MLKEM768:X25519 -brief </dev/null
+```
 
-Confirm the negotiated group is `X25519MLKEM768`. If it fails or negotiates
-only `X25519` / `prime256v1`, the endpoint is still vulnerable to harvest-now,
-decrypt-later interception.
+Confirm the negotiated group is `X25519MLKEM768`. If it fails or negotiates only `X25519` or `prime256v1`, the endpoint is still vulnerable to harvest-now, decrypt-later interception.
 
-## What to do with results
+### What to do with results
 
-- **Key exchange fails (0 / 60 traffic points):** Fix TLS termination first
-  (CDN, load balancer, ingress, nginx/Envoy with OpenSSL 3.5+, or Go 1.24+
-  `crypto/tls` without overriding `CurvePreferences`). This is the highest
-  leverage fix.
-- **Certificate chain issues (partial / < 40 cert points):** Do not wait for
-  PQC leaf certificates from public CAs before enabling hybrid TLS key
-  exchange. Fix key lifetimes, remove SHA-1/weak RSA-1024 links, prepare
-  automated ACME rotation, and verify classical chain health now.
-- **Codebase findings:** Migrate ephemeral key exchange and envelope encryption
-  to hybrid or FIPS 203 ML-KEM-768 first, then plan FIPS 204 ML-DSA-65 /
-  FIPS 205 SLH-DSA signature migration with dual-verification cutover windows
-  so existing tokens and artifacts do not break abruptly.
+- **Key exchange fails (0 / 60 traffic points):** Fix TLS termination first (CDN, load balancer, ingress, nginx/Envoy with OpenSSL 3.5+, or Go 1.24+ `crypto/tls` without overriding `CurvePreferences`). This is the highest-leverage fix.
+- **Certificate chain issues (partial / < 40 cert points):** Do not wait for PQC leaf certificates from public CAs before enabling hybrid TLS key exchange. Fix key lifetimes, remove SHA-1 or weak RSA-1024 links, prepare automated ACME rotation, and verify classical chain health now.
+- **Codebase findings:** Migrate ephemeral key exchange and envelope encryption to hybrid or FIPS 203 `ML-KEM-768` first, then plan FIPS 204 `ML-DSA-65` / FIPS 205 `SLH-DSA` signature migration with dual-verification cutover windows so existing tokens and artifacts do not break abruptly.
 
-## What to tell your person
+### What to tell your person
 
-Assume your person is a developer or site owner, not a cryptographer. End with
-a concise, plain-language summary covering five things:
+Assume your person is a developer or site owner, not a cryptographer. End with a concise, plain-language summary covering five things:
 
-1. **What is exposed today:** Plain English (e.g., "Your public TLS traffic uses
-   classical X25519 only, so recorded traffic could be decrypted later").
+1. **What is exposed today:** Plain English (for example, "Your public TLS traffic uses classical X25519 only, so recorded traffic could be decrypted later").
 2. **What changed:** Exact files, runtimes, or TLS settings modified.
-3. **What was verified:** Exact test or handshake command run and its observed
-   result (distinguish local tests vs live production checks).
-4. **What remains:** Anything blocked on third-party infrastructure (CDN,
-   public CA PQC roots, upstream library versions) or intentionally deferred
-   (such as signature migration after key exchange).
-5. **Honest status:** Never claim "quantum-proof" or "100% migrated" if only
-   key exchange changed or if a live check used prototype sample data.
+3. **What was verified:** Exact test or handshake command run and its observed result (distinguish local tests from live production checks).
+4. **What remains:** Anything blocked on third-party infrastructure (CDN, public CA PQC roots, upstream library versions) or intentionally deferred (such as signature migration after key exchange).
+5. **Honest status:** Never claim "quantum-proof" or "100% migrated" if only key exchange changed or if a live check used prototype sample data.
 
-## Index of paths on this site
+## Guides
 
-- `/llm.txt` — Primary agent instructions (this file)
-- `/llms.txt` — Identical copy for tools that probe `/llms.txt`
-- `/guides/index.txt` — Machine-readable catalog of migration guides
-- `/guides/inventory.md` — Repository cryptographic inventory procedure
-- `/guides/go-tls-mlkem.md` — Go `crypto/tls` & `crypto/mlkem` migration guide
-- `/guides/openssl-tls-mlkem.md` — OpenSSL 3.5+ / proxy TLS 1.3 sample guide
-- `/guide/go-tls-mlkem/` — Human-readable Go migration guide
-- `/checker/` — Human-readable live TLS checker (prototype UI)
-- `/checker/sample-result.json` — Machine-readable checker fixture output
+Machine-readable catalog, inventory procedure, and stack migration guides.
+
+- [Guide catalog](/guides/index.txt): Available and planned stack guides
+- [Cryptographic inventory procedure](/guides/inventory.md): Scan a repository for classical public-key usage before editing code
+- [Go TLS 1.3 and ML-KEM-768 guide](/guides/go-tls-mlkem.md): Migrate Go `crypto/tls` to `X25519MLKEM768` and application key wrapping to FIPS 203 `crypto/mlkem`
+- [OpenSSL 3.5+ and reverse-proxy TLS 1.3 guide](/guides/openssl-tls-mlkem.md): Concise sample draft for nginx and OpenSSL 3.5+ hybrid key exchange
+
+## Checker
+
+Machine-readable prototype fixture showing the checker scoring schema and remediation fields.
+
+- [Sample checker result](/checker/sample-result.json): Prototype fixture (`"prototype_sample": true`) for a Grade D failing TLS check
+
+## Optional
+
+Human-readable web pages corresponding to the guides and checker above.
+
+- [Go TLS 1.3 and ML-KEM-768 web guide](/guide/go-tls-mlkem/): Human-readable version of `/guides/go-tls-mlkem.md`
+- [Migration guides index](/guide/): Human-readable guide table
+- [Live TLS checker page](/checker/): Prototype checker UI accepting `?host=<domain>` from the site scan box

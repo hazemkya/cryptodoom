@@ -396,7 +396,7 @@ main,
   border-color: rgba(244, 241, 234, 0.40);
 }
 
-/* Floating top-right Fix it pill (unaltered Claude, ChatGPT & Cursor marks) */
+/* Floating top-right Fix it pill (unaltered Claude, ChatGPT & Grok Build cube marks) */
 .fix-it-btn {
   display: inline-flex;
   align-items: center;
