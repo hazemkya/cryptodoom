@@ -12,13 +12,18 @@ Then open `http://localhost:8080/` (or `http://127.0.0.1:8080/`). Any static HTT
 
 ## Concept
 
-When the landing page opens, a colossal high-contrast 3D anatomical skull fills the entire obsidian-black viewport (`#020203`), split by a crimson cranial fracture and pouring bone-ash and vertical collapse streaks down the screen—with the monumental **cryptodoom** title integrated directly into that composition and the rest of the page following below the fold. Moving the pointer turns the skull's gaze and shears glowing fracture ribbons into the gravity cascade (modulated strictly below 0.8 Hz, zero rapid flashing); on the guide and checker pages the skull recedes into a quiet outer margin. A minimal top bar on every page holds only a website scan box (which starts a check at `/checker/?host=<domain>`), a quiet `Guide` link, and the **Fix it** button—opening a native `<dialog>` that builds a page-specific prompt (naming the scanned site on check results) to copy or hand directly to Claude Code, ChatGPT, or Cursor via plain anchor deep links. Page text and a matching static still skull render first with zero JavaScript, the zero-dependency WebGL 2 engine loads lazily only after first paint and never under `prefers-reduced-motion: reduce`, and a quiet WCAG 2.2.2 motion pause toggle sits in the footer of every page.
+The site pairs two contrasting layers:
+
+- **The interface (top layer):** Minimal, soft, and rounded. Everything uses one self-hosted rounded typeface (**Quicksand**, with **IBM Plex Mono** reserved strictly for code and wire identifiers) and cohesive pill/rounded surfaces. There is no full-width navigation bar—only two floating corner pills sitting directly over the dark world: the **Scan** box in the top-left corner (paired with a compact rounded home link on inner pages) and the **Fix it** button in the top-right corner, opening a rounded native `<dialog>` that builds a page-specific prompt (naming the scanned host on `/checker/`) to copy or open in Claude Code, ChatGPT, or Cursor via plain anchor deep links.
+- **The world (behind it):** A full obsidian-black 3D collapsing classical-cryptography environment spanning edges, corners, deep distance, floor, and close foreground—volumetric cathedral light shafts, shattered concentric elliptic-curve rings in deep space, four sculpted collapsing stone-lattice monoliths sliced by diagonal crimson shear faults, sweeping skeletal ribcage arches, the fractured anatomical skull shedding bone ash into a receding perspective floor grid, full-width collapse rain, and close foreground bokeh embers. Moving the pointer shifts the entire 3D camera with parallax across every depth plane and shears glowing fracture wakes across the world (strictly `<= 0.65 Hz`, zero flashing).
+
+Page text and a matching static still (`assets/skull-still.webp`) render first with zero JavaScript; the zero-dependency 3-draw-call WebGL 2 engine (`js/ossuary-gl.js`) loads lazily only after paint and never downloads under `prefers-reduced-motion: reduce`. On the guide and checker pages, the same world recedes calmly to keep reading contrast effortless, and a quiet WCAG 2.2.2 motion pause toggle sits in the footer of every page.
 
 ## Routes included
 
-- `/` — Landing page (full-viewport skull + integrated `cryptodoom`, minimal paths and NIST IR 8547 schedule below the fold)
+- `/` — Landing page (full-viewport collapsing 3D world + rounded `cryptodoom`, floating corner Scan & Fix it pills, minimal paths and NIST IR 8547 schedule below the fold)
 - `/guide/go-tls-mlkem/` (and `/guide/`) — Minimal human-readable Go `crypto/tls` + `crypto/mlkem` migration guide
-- `/checker/` — Live TLS checker (triggered from the top-bar scan box via `?host=<domain>`; shows both check in progress and a completed Grade D result with remediation items)
+- `/checker/` — Live TLS checker (triggered from the top-left corner scan box via `?host=<domain>`; shows both check in progress and a completed Grade D result with remediation items)
 - `/llm.txt` and `/llms.txt` — Identical primary instructions for AI coding agents (prototype draft)
 - `/guides/index.txt`, `/guides/inventory.md`, `/guides/go-tls-mlkem.md`, `/guides/openssl-tls-mlkem.md` — Machine-readable guide routes referenced by `/llm.txt`
 - `/checker/sample-result.json` — Machine-readable checker fixture referenced by `/llm.txt`
@@ -26,15 +31,14 @@ When the landing page opens, a colossal high-contrast 3D anatomical skull fills 
 
 ## Third-party assets, licences & trademark rules
 
-All skull art (procedural 3D SDF, WebGL 2 shaders, `assets/skull-still.webp`, `assets/favicon.svg`), inline UI icons, CSS, and JavaScript are original to this prototype with zero third-party JS/CSS libraries.
+All environment and skull art (procedural 3D SDF, WebGL 2 shaders, `assets/skull-still.webp`, `assets/favicon.svg`), inline UI icons, CSS, and JavaScript are original to this prototype with zero third-party JS/CSS libraries.
 
 ### Open-source fonts (`assets/fonts/`)
 
 | Asset | Source | Licence |
 | :--- | :--- | :--- |
-| **Bodoni Moda** (`bodoni-moda-*.woff2`) | Google Fonts / [indestructible-type/Bodoni](https://github.com/indestructible-type/Bodoni/blob/main/OFL.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
-| **IBM Plex Sans** (`ibm-plex-sans-*.woff2`) | Google Fonts / [IBM/plex](https://github.com/IBM/plex/blob/main/LICENSE.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
-| **IBM Plex Mono** (`ibm-plex-mono-*.woff2`) | Google Fonts / [IBM/plex](https://github.com/IBM/plex/blob/main/LICENSE.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
+| **Quicksand** (`quicksand-latin.woff2`, `quicksand-latin-ext.woff2`, variable weights 400–700) | Google Fonts / [google/fonts (`ofl/quicksand/OFL.txt`)](https://github.com/google/fonts/blob/main/ofl/quicksand/OFL.txt) (Andrew Paglinawan & Thomas Jockin) | SIL Open Font License 1.1 (free commercial use & web embedding; Reserved Font Name "Quicksand") |
+| **IBM Plex Mono** (`ibm-plex-mono-400-latin.woff2`, `ibm-plex-mono-400-latin-ext.woff2`) | Google Fonts / [IBM/plex (`LICENSE.txt`)](https://github.com/IBM/plex/blob/main/LICENSE.txt) | SIL Open Font License 1.1 (free commercial use & web embedding) |
 
 ### Trademark marks (`assets/brands/`, unaltered from owners' official files)
 
@@ -44,7 +48,7 @@ All skull art (procedural 3D SDF, WebGL 2 shaders, `assets/skull-still.webp`, `a
 | **ChatGPT / OpenAI** | `openai-white.svg`, `openai-black.svg` | `https://cdn.openai.com/brand/openai-logos.zip` via [openai.com/brand](https://openai.com/brand/) (`OAI_OpenAI-Blossom_White.svg`, `OAI_OpenAI-Blossom_Black.svg`) | OpenAI Design & Brand Guidelines ([openai.com/brand](https://openai.com/brand/)): **permission required** for third-party logo use; do not stretch, crop, alter, apply effects, or lock the Blossom up as primary branding. |
 | **Cursor** (Anysphere / Grok Build) | `cursor-dark.svg`, `cursor-light.svg` | `https://ptht05hbb1ssoooe.public.blob.vercel-storage.com/assets/brand/cursor-brand-assets.zip` via [cursor.com/brand](https://cursor.com/brand) (`CUBE_2D_DARK.svg`, `CUBE_2D_LIGHT.svg`) | Cursor Brand Guidelines ([cursor.com/brand](https://cursor.com/brand)): 2D cube is the default for small sizes; refer to the product simply as **Cursor** (not *Cursor AI* or *Cursor Code*). |
 
-Because Anthropic's and OpenAI's published rules require permission before public launch, the `Fix it` dialog and button are styled so removing the `<img class="app-mark">` / `<span class="fix-marks">` elements leaves a clean, aligned, text-only UI.
+Because Anthropic's and OpenAI's published rules require permission before public launch, the `Fix it` dialog and button are styled so removing the `<img class="app-mark">` / `<span class="fix-marks">` elements leaves a clean, aligned, text-only rounded UI.
 
 ### Deep-link specifications (verified 6 December 2026)
 
@@ -56,6 +60,6 @@ The checker's 60/40 scoring split (`X25519MLKEM768` traffic encryption + X.509 c
 
 ## Sample or invented content
 
-- **Checker probes & domains:** Because this static prototype has no backend TCP socket, `api.vault-example.test`, `payments.northstar-example.test`, `edge.meridian-example.test`, and `pqc.lattice-example.test` (plus `/checker/sample-result.json`) are synthetic RFC 2606 `.test` sample fixtures simulating live TLS checks. Any custom hostname entered in the top-bar scan box runs the simulated probe flow and falls back to the failing sample profile so remediation states can be inspected.
+- **Checker probes & domains:** Because this static prototype has no backend TCP socket, `api.vault-example.test`, `payments.northstar-example.test`, `edge.meridian-example.test`, and `pqc.lattice-example.test` (plus `/checker/sample-result.json`) are synthetic RFC 2606 `.test` sample fixtures simulating live TLS checks. Any custom hostname entered in the corner scan box runs the simulated probe flow and falls back to the failing sample profile so remediation states can be inspected.
 - **Guide catalog & JS-off origin:** `/guides/index.txt` lists planned guides (`nodejs-tls-mlkem`, `python-cryptography-pqc`, `rust-rustls-mlkem`, `jwt-mldsa`) not yet authored, and `/guides/openssl-tls-mlkem.md` is a concise sample draft. In static HTML (when JavaScript is off), the `Fix it` prompt defaults to `https://cryptodoom.org/llm.txt`; with JavaScript on, it uses `window.location.origin`.
 - **Cryptographic facts:** All algorithm names, key/ciphertext byte sizes, TLS group code points, Go 1.24/1.25 stdlib APIs, OpenSSL 3.5 flags, and NIST IR 8547 dates were verified against primary standards (NIST FIPS 203, 204, 205, NIST IR 8547, IETF RFC 10024, Go `crypto/tls` & `crypto/mlkem`, OpenSSL 3.5).

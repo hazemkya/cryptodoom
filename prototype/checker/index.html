@@ -11,37 +11,37 @@
 </head>
 <body data-backdrop="receded" data-page="checker" data-checked-host="payments.northstar-example.test">
   <div class="backdrop-stage" aria-hidden="true">
-    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="880" height="880" decoding="async" fetchpriority="low">
+    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async" fetchpriority="low">
     <canvas class="backdrop-canvas"></canvas>
     <div class="backdrop-scrim"></div>
   </div>
 
-  <header class="site-chrome">
+  <header class="corner-chrome">
     <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
-    <div class="shell topbar">
-      <a href="/" class="brand-home">cryptodoom</a>
 
-      <search class="topbar-scan">
+    <div class="corner-left">
+      <a href="/" class="home-pill" aria-label="cryptodoom home">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
+        <span class="home-pill-label">cryptodoom</span>
+      </a>
+      <search class="corner-scan">
         <form class="scan-form" action="/checker/" method="get">
-          <label for="topbar-host" class="visually-hidden">Scan a website</label>
-          <input id="topbar-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a website..." value="payments.northstar-example.test" required>
+          <label for="scan-host" class="visually-hidden">Scan a website</label>
+          <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a website..." value="payments.northstar-example.test" required>
           <button type="submit" class="scan-submit">Scan</button>
         </form>
       </search>
+    </div>
 
-      <div class="topbar-actions">
-        <nav aria-label="Primary">
-          <a href="/guide/go-tls-mlkem/" class="topbar-nav-link">Guide</a>
-        </nav>
-        <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
-          <span>Fix it</span>
-          <span class="fix-marks" aria-hidden="true">
-            <img src="/assets/brands/claude.svg" alt="" width="15" height="15">
-            <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="" width="24" height="24">
-            <img src="/assets/brands/cursor-light.svg" alt="" width="15" height="15">
-          </span>
-        </button>
-      </div>
+    <div class="corner-right">
+      <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
+        <span>Fix it</span>
+        <span class="fix-marks" aria-hidden="true">
+          <img src="/assets/brands/claude.svg" alt="" width="15" height="15">
+          <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="" width="24" height="24">
+          <img src="/assets/brands/cursor-light.svg" alt="" width="15" height="15">
+        </span>
+      </button>
     </div>
   </header>
 

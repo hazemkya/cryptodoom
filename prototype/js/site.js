@@ -2,7 +2,7 @@
  * cryptodoom — Core Client Controller (Zero External Dependencies)
  * - Single-source constants for /llm.txt path and Cursor display label
  * - Context-aware Fix it <dialog> (prompt, Copy, and Claude Code / ChatGPT / Cursor deep links)
- * - Top-bar website scan flow across every page
+ * - Floating corner website scan flow across every page
  * - Quiet footer WCAG 2.2.2 Pause/Play control; lazy WebGL 2 load never runs under reduced motion
  */
 
@@ -345,7 +345,7 @@ function initBackdropMotion() {
   }
 }
 
-// --- 5. Top-Bar Scan Form & Checker Page Sample Probe ---
+// --- 5. Corner Scan Form & Checker Page Sample Probe ---
 const SAMPLE_HOSTS = {
   'payments.northstar-example.test': {
     host: 'payments.northstar-example.test',
@@ -483,17 +483,17 @@ function escapeHtml(str) {
 }
 
 function initScanAndChecker() {
-  const topbarForm = document.querySelector('.scan-form');
-  const topbarInput = document.getElementById('topbar-host');
+  const scanForm = document.querySelector('.scan-form');
+  const scanInput = document.getElementById('scan-host');
   const isCheckerPage = document.body.dataset.page === 'checker';
 
   // On non-checker pages, clean hostname and navigate to /checker/?host=...
-  if (topbarForm && !isCheckerPage) {
-    topbarForm.addEventListener('submit', (e) => {
-      const host = cleanHostname(topbarInput?.value);
+  if (scanForm && !isCheckerPage) {
+    scanForm.addEventListener('submit', (e) => {
+      const host = cleanHostname(scanInput?.value);
       if (!host) {
         e.preventDefault();
-        topbarInput?.focus();
+        scanInput?.focus();
         return;
       }
       e.preventDefault();
@@ -590,7 +590,7 @@ function initScanAndChecker() {
     if (!cleanHost) return;
 
     clearProbeTimers();
-    if (topbarInput) topbarInput.value = cleanHost;
+    if (scanInput) scanInput.value = cleanHost;
     if (activeHostEl) activeHostEl.textContent = `Checking ${cleanHost}:443`;
     if (pushUrl) {
       const nextUrl = `/checker/?host=${encodeURIComponent(cleanHost)}`;
@@ -642,10 +642,10 @@ function initScanAndChecker() {
     }
   }
 
-  if (topbarForm) {
-    topbarForm.addEventListener('submit', (e) => {
+  if (scanForm) {
+    scanForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      runSampleProbe(topbarInput?.value || 'payments.northstar-example.test', true);
+      runSampleProbe(scanInput?.value || 'payments.northstar-example.test', true);
     });
   }
 
@@ -657,11 +657,11 @@ function initScanAndChecker() {
 
   if (replayBtn) {
     replayBtn.addEventListener('click', () => {
-      runSampleProbe(topbarInput?.value || 'api.vault-example.test', true);
+      runSampleProbe(scanInput?.value || 'api.vault-example.test', true);
     });
   }
 
-  // If navigated here via top-bar scan box (?host=...), run the probe automatically
+  // If navigated here via corner scan box (?host=...), run the probe automatically
   const params = new URLSearchParams(window.location.search);
   const queryHost = cleanHostname(params.get('host'));
   if (queryHost) {

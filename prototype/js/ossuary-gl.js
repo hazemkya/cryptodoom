@@ -1,8 +1,17 @@
 /**
- * cryptodoom — WebGL 2 Full-Viewport Particle Skull & Collapse Engine
- * Original procedural anatomical SDF + GPU-accelerated gravity fracture cascade.
- * Zero external dependencies. Loaded lazily only after text paint and never
- * when prefers-reduced-motion: reduce is active. Strictly <= 0.8 Hz modulation
+ * cryptodoom — WebGL 2 Full-Environment Collapsing Cipher Ossuary Engine
+ * Zero external dependencies. Three GPU draw calls per frame:
+ *   1. Fullscreen volumetric cathedral light shafts & floor chasm haze
+ *   2. Unified 3D line architecture (shattered elliptic-curve rings, receding
+ *      sagging floor lattice, and multi-depth falling collapse rain)
+ *   3. Unified 3D particle world (central anatomical SDF skull & waterfall,
+ *      four flanking fractured stone-lattice monoliths & fault cascades,
+ *      sweeping anatomical clavicles & ribcage arches, gathered floor ash,
+ *      and close foreground bokeh embers)
+ *
+ * Whole-environment 3D camera parallax + gravitational shear wake on pointer
+ * movement. Loaded lazily after text paint, never under prefers-reduced-motion,
+ * capped at DPR <= 2, pauses off-screen/hidden, and stays strictly <= 0.65 Hz
  * (zero flashing, WCAG 2.3.1 safe).
  */
 
@@ -128,7 +137,15 @@ function skullAO(x, y, z, nx, ny, nz) {
   return clamp(1.0 - occ * 2.40, 0.03, 1.0) * (1.0 - Math.max(inOrbit, inNasal) * 0.96);
 }
 
-function generateSkullAsync(surfaceCount, cascadeCount) {
+/**
+ * Generates the unified 3D particle world asynchronously in <=20ms slices:
+ *   roles 0..3: Central anatomical skull + waterfall + shearing jaw + cranial crack
+ *   roles 4..5: Four flanking collapsing stone-lattice monoliths + fault cascades
+ *   role 6:     Sweeping anatomical clavicles & 4-pair skeletal ribcage arches
+ *   role 7:     Gathered floor ash drifts & smoldering embers
+ *   role 8:     Close foreground out-of-focus bokeh ash & crimson embers
+ */
+function generateWorldAsync(cfg) {
   return new Promise((resolve) => {
     let seed = 420203;
     const rand = () => {
@@ -136,18 +153,36 @@ function generateSkullAsync(surfaceCount, cascadeCount) {
       return seed / 4294967296;
     };
 
-    const total = surfaceCount + cascadeCount;
-    const data = new Float32Array(total * 10);
+    const maxTotal =
+      cfg.skullSurface +
+      cfg.skullCascade +
+      cfg.monolithTotal +
+      cfg.monolithCascade +
+      cfg.ribTotal +
+      cfg.floorTotal +
+      cfg.bokehTotal +
+      512;
+
+    const data = new Float32Array(maxTotal * 10);
     let written = 0;
     let attempts = 0;
-    const maxAttempts = surfaceCount * 5;
+    const maxSkullAttempts = cfg.skullSurface * 5;
+
+    function pushPoint(x, y, z, nx, ny, nz, m0, m1, m2, role) {
+      if (written >= maxTotal) return;
+      const off = written * 10;
+      data[off] = x; data[off + 1] = y; data[off + 2] = z;
+      data[off + 3] = nx; data[off + 4] = ny; data[off + 5] = nz;
+      data[off + 6] = m0; data[off + 7] = m1; data[off + 8] = m2; data[off + 9] = role;
+      written++;
+    }
 
     function step() {
       const start = performance.now();
-      while (written < surfaceCount && attempts < maxAttempts && performance.now() - start < 24) {
+      while (written < cfg.skullSurface && attempts < maxSkullAttempts && performance.now() - start < 20) {
         attempts++;
         let x, y, z;
-        if (written < surfaceCount * 0.78) {
+        if (written < cfg.skullSurface * 0.78) {
           const u = (rand() * 2 - 1) * 0.76;
           const v = (rand() * 2 - 1) * 0.94 + 0.03;
           const ang = (rand() * 2 - 1) * 1.08;
@@ -194,81 +229,437 @@ function generateSkullAsync(surfaceCount, cascadeCount) {
         const fracture = clamp(Math.max(nearCrack * 1.0, jawErode * 0.94, rightDrop * 0.98), 0, 1);
 
         const role = (rightDrop > 0.08 && rand() < rightDrop * 0.88) ? 2.0 : (nearCrack > 0.36 ? 3.0 : 0.0);
-
-        const off = written * 10;
-        data[off] = x; data[off + 1] = y; data[off + 2] = z;
-        data[off + 3] = nx; data[off + 4] = ny; data[off + 5] = nz;
-        data[off + 6] = ao; data[off + 7] = fracture; data[off + 8] = rand(); data[off + 9] = role;
-        written++;
+        pushPoint(x, y, z, nx, ny, nz, ao, fracture, rand(), role);
       }
 
-      if (written < surfaceCount && attempts < maxAttempts) {
+      if (written < cfg.skullSurface && attempts < maxSkullAttempts) {
         requestAnimationFrame(step);
         return;
       }
 
-      const actualSurface = written;
+      const actualSkullSurface = written;
+
+      // Role 1: Heavy shedding waterfall pouring off fractured skull onto ash floor
       let cascadeWritten = 0;
       let guard = 0;
-      while (cascadeWritten < cascadeCount && guard < cascadeCount * 8) {
+      while (cascadeWritten < cfg.skullCascade && guard < cfg.skullCascade * 8) {
         guard++;
-        const srcIdx = Math.floor(rand() * actualSurface);
+        const srcIdx = Math.floor(rand() * actualSkullSurface);
         const sOff = srcIdx * 10;
         const frac = data[sOff + 7];
         if (rand() > frac * 0.94 + 0.10) continue;
-        const dOff = (actualSurface + cascadeWritten) * 10;
-        data[dOff] = data[sOff] + (rand() - 0.5) * 0.025;
-        data[dOff + 1] = data[sOff + 1];
-        data[dOff + 2] = data[sOff + 2] + (rand() - 0.5) * 0.025;
-        data[dOff + 3] = data[sOff + 3];
-        data[dOff + 4] = data[sOff + 4];
-        data[dOff + 5] = data[sOff + 5];
-        data[dOff + 6] = Math.max(data[sOff + 6], 0.38);
-        data[dOff + 7] = frac;
-        data[dOff + 8] = rand();
-        data[dOff + 9] = 1.0;
+        pushPoint(
+          data[sOff] + (rand() - 0.5) * 0.025,
+          data[sOff + 1],
+          data[sOff + 2] + (rand() - 0.5) * 0.025,
+          data[sOff + 3], data[sOff + 4], data[sOff + 5],
+          Math.max(data[sOff + 6], 0.42),
+          frac,
+          rand(),
+          1.0
+        );
         cascadeWritten++;
       }
 
-      resolve({ data: data.subarray(0, (actualSurface + cascadeWritten) * 10), count: actualSurface + cascadeWritten });
+      // Roles 4 & 5: Four Flanking Sculpted Collapsing Stone-Lattice Monoliths
+      const monolithSpecs = [
+        { x: -1.68, z: -0.35, w: 0.27, h: 2.25, tilt: 0.22, crackY: 0.10, slope: 0.48, share: 0.30 },
+        { x: -1.24, z: -1.28, w: 0.29, h: 2.50, tilt: -0.14, crackY: 0.34, slope: -0.38, share: 0.20 },
+        { x: 1.66, z: -0.32, w: 0.27, h: 2.22, tilt: -0.23, crackY: 0.04, slope: -0.46, share: 0.30 },
+        { x: 1.24, z: -1.25, w: 0.29, h: 2.48, tilt: 0.15, crackY: 0.28, slope: 0.40, share: 0.20 },
+      ];
+
+      for (const m of monolithSpecs) {
+        const innerSign = m.x < 0 ? 1 : -1;
+        const depthAtten = smoothstep(-2.3, -0.1, m.z);
+        const count = Math.round(cfg.monolithTotal * m.share);
+        const cascCount = Math.round(cfg.monolithCascade * m.share);
+
+        for (let i = 0; i < count; i++) {
+          const rFace = rand();
+          const tY = rand();
+          const y0 = mix(-1.05, -1.05 + m.h, tY);
+          const taper = mix(1.0, 0.56, tY);
+          const hw = m.w * taper;
+
+          let lx = 0, lz = 0, nx = 0, nz = 0;
+          let isBevelEdge = false;
+          if (rFace < 0.25) {
+            lx = innerSign * hw + (rand() - 0.5) * 0.024;
+            lz = hw + (rand() - 0.5) * 0.024;
+            nx = innerSign * 0.72; nz = 0.70;
+            isBevelEdge = true;
+          } else if (rFace < 0.62) {
+            const u = rand() * 2 - 1;
+            lx = u * hw; lz = hw;
+            nx = innerSign * 0.20; nz = 0.98;
+          } else {
+            lx = innerSign * hw;
+            lz = (rand() * 2 - 1) * hw;
+            nx = innerSign; nz = 0.12;
+          }
+
+          const strata = Math.abs(Math.sin(y0 * 14.0));
+          if (strata < 0.08 && !isBevelEdge) continue;
+
+          const jag = Math.sin(lx * 24.0 + lz * 18.0) * 0.022;
+          const faultY = m.crackY + lx * m.slope + jag;
+          const distFault = y0 - faultY;
+          if (Math.abs(distFault) < 0.042) continue;
+
+          let wx = m.x + lx;
+          let wy = y0;
+          let wz = m.z + lz;
+          const isUpper = distFault > 0;
+          if (isUpper) {
+            wx += m.tilt * 0.20 + distFault * m.tilt * 0.55;
+            wy += 0.05;
+          }
+
+          const faceGrad = smoothstep(-hw, hw, lx * innerSign);
+          const key = isBevelEdge
+            ? 1.15
+            : Math.max(0.10, (nx * innerSign * 0.65 + nz * 0.55) * mix(0.32, 1.05, faceGrad));
+          const nearFault = smoothstep(0.15, 0.042, Math.abs(distFault));
+          const emberWeight = (nearFault > 0.16 && rand() < 0.85) ? smoothstep(0.16, 0.92, nearFault) : 0.0;
+          const lum = clamp(key * mix(0.55, 1.08, depthAtten), 0.10, 1.12);
+
+          // Pack: nx=m.tilt (for gentle upper drift), ny=isUpper?1:0, nz=depthAtten, m0=lum, m1=emberWeight
+          pushPoint(wx, wy, wz, m.tilt, isUpper ? 1.0 : 0.0, depthAtten, lum, emberWeight, rand(), 4.0);
+        }
+
+        // Role 5: Continuous debris & ember waterfall shedding from each monolith's diagonal shear fault
+        for (let c = 0; c < cascCount; c++) {
+          const u = rand() * 2 - 1;
+          const tY = clamp((m.crackY + 1.05) / m.h, 0.15, 0.85);
+          const hw = m.w * mix(1.0, 0.56, tY);
+          const lx = u * hw;
+          const lz = (rand() * 2 - 1) * hw;
+          const faultY = m.crackY + lx * m.slope + (rand() - 0.5) * 0.14;
+          const wx = m.x + lx + (rand() < 0.5 ? m.tilt * 0.16 : 0);
+          const wz = m.z + lz;
+          pushPoint(wx, faultY, wz, innerSign, m.tilt, depthAtten, mix(0.60, 1.0, depthAtten), rand(), rand(), 5.0);
+        }
+      }
+
+      // Role 6: Sweeping Anatomical Clavicles & 4-Pair Skeletal Ribcage Arches
+      const perSideClav = Math.round(cfg.ribTotal * 0.22);
+      const perSideRib = Math.round((cfg.ribTotal * 0.28) / 4);
+      for (const side of [-1, 1]) {
+        for (let s = 0; s < perSideClav; s++) {
+          const t = rand();
+          const x = side * mix(0.24, 1.56, t);
+          const y = -0.60 - Math.sin(t * Math.PI * 0.85) * 0.09 - t * 0.18 + (rand() - 0.5) * 0.042;
+          const z = mix(0.12, -0.40, t) + Math.sin(t * Math.PI) * 0.22 + (rand() - 0.5) * 0.042;
+          const lum = smoothstep(1.0, 0.04, t) * 0.78 + 0.18;
+          const ember = t > 0.62 && rand() < 0.30 ? 0.90 : 0.0;
+          pushPoint(x, y, z, side, 0.0, 1.0, lum, ember, rand(), 6.0);
+        }
+        for (let rib = 0; rib < 4; rib++) {
+          const yBase = -0.72 - rib * 0.115;
+          const rx = 0.95 + rib * 0.18;
+          const rz = 0.54 + rib * 0.06;
+          for (let s = 0; s < perSideRib; s++) {
+            const t = rand();
+            const ang = mix(0.28, 2.22, t);
+            const x = side * Math.sin(ang) * rx + (rand() - 0.5) * 0.036;
+            const y = yBase - Math.sin(ang * 0.65) * 0.10 + (rand() - 0.5) * 0.032;
+            const z = Math.cos(ang) * rz - 0.26 + (rand() - 0.5) * 0.036;
+            const lum = smoothstep(0.12, 0.92, Math.sin(ang)) * smoothstep(4.0, 0.0, rib) * 0.80;
+            const ember = t > 0.70 && rand() < 0.28 ? 0.88 : 0.0;
+            pushPoint(x, y, z, side, rib * 0.25, 1.0, lum, ember, rand(), 6.0);
+          }
+        }
+      }
+
+      // Role 7: Gathered Floor Ash Drifts & Smoldering Embers
+      for (let i = 0; i < cfg.floorTotal; i++) {
+        const fx = (rand() * 2 - 1) * 2.95;
+        const fz = mix(-2.85, 1.12, Math.pow(rand(), 0.85));
+        const mound = 0.09 * Math.exp(-(fx * fx) * 1.2) + 0.10 * Math.exp(-Math.pow(Math.abs(fx) - 1.65, 2) * 2.4);
+        const fy = -1.03 + mound * rand();
+        const isEmber = rand() < 0.18 ? 1.0 : 0.0;
+        const depthFade = smoothstep(-2.95, 0.72, fz);
+        pushPoint(fx, fy, fz, 0.0, 1.0, 0.0, depthFade, isEmber, rand(), 7.0);
+      }
+
+      // Role 8: Close Foreground Out-of-Focus Bokeh Ash & Crimson Embers (strong parallax!)
+      for (let i = 0; i < cfg.bokehTotal; i++) {
+        let bx = (rand() * 2 - 1) * 1.45;
+        if (Math.abs(bx) < 0.42 && rand() < 0.76) {
+          bx = (rand() < 0.5 ? -1 : 1) * (0.55 + rand() * 0.95);
+        }
+        const by = (rand() * 2 - 1) * 1.15;
+        const bz = mix(1.05, 1.72, rand());
+        const isEmber = rand() < 0.38 ? 1.0 : 0.0;
+        const radScale = 0.45 + rand() * 0.85;
+        pushPoint(bx, by, bz, radScale, 0.0, 1.0, 0.24 + rand() * 0.28, isEmber, rand(), 8.0);
+      }
+
+      resolve({ data: data.subarray(0, written * 10), count: written });
     }
+
     requestAnimationFrame(step);
   });
 }
 
-// Heavy vertical falling collapse rain across the whole obsidian window
-function buildRainStreaks(streakCount) {
+/**
+ * Builds the single unified gl.LINES buffer (8 floats per vertex):
+ *   (aPos.xyz, aAux.xyz, aAlpha, aType)
+ *   aType 0 = Shattered elliptic-curve orbital vault rings (aAux = ringIndex, crackTip, angleSpeed)
+ *   aType 1 = Receding fractured perspective floor grid (aAux = chasmGlow, 0, 0)
+ *   aType 2 = Multi-depth vertical collapse rain (aPos = x, ySeed, z; aAux = len, speed, isTail)
+ */
+function buildArchitectureLines(rainCount) {
   let seed = 9001204;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  const out = new Float32Array(streakCount * 2 * 6);
-  for (let i = 0; i < streakCount; i++) {
-    const x = rand() * 2.2 - 1.1;
-    const ySeed = rand();
-    const len = 0.08 + rand() * 0.30;
-    const speed = 0.18 + rand() * 0.42;
-    const depth = rand();
-    const off0 = i * 12;
-    const off1 = off0 + 6;
-    out[off0] = x; out[off0 + 1] = ySeed; out[off0 + 2] = len; out[off0 + 3] = speed; out[off0 + 4] = depth; out[off0 + 5] = 0.0;
-    out[off1] = x; out[off1 + 1] = ySeed; out[off1 + 2] = len; out[off1 + 3] = speed; out[off1 + 4] = depth; out[off1 + 5] = 1.0;
+
+  const verts = [];
+  function pushSeg(x0, y0, z0, x1, y1, z1, ax, ay, az, a0, a1, type, isTail1 = ay) {
+    verts.push(x0, y0, z0, ax, ay, az, a0, type);
+    verts.push(x1, y1, z1, ax, isTail1, az, a1, type);
   }
-  return { data: out, vertexCount: streakCount * 2 };
+
+  // 2A. Shattered Concentric Elliptic-Curve Rings in Deep Distance
+  for (let ring = 0; ring < 3; ring++) {
+    const rX = 1.60 + ring * 0.62;
+    const rY = 1.18 + ring * 0.44;
+    const z = -1.45 - ring * 0.55;
+    const tilt = (ring - 1) * 0.26;
+    const ct = Math.cos(tilt), st = Math.sin(tilt);
+    const speed = (ring % 2 === 0 ? 1 : -1) * (0.032 - ring * 0.006);
+    const segs = 120;
+    for (let s = 0; s < segs; s++) {
+      const gap = Math.sin(s * 0.52 + ring * 2.15) + Math.cos(s * 0.19 - ring) * 0.35;
+      if (gap < -0.28) continue;
+      const a0 = (s / segs) * Math.PI * 2;
+      const a1 = ((s + 0.88) / segs) * Math.PI * 2;
+      const drop = Math.max(0, -Math.sin(a0)) * 0.24 * (ring + 1) * (gap > 0.55 ? 1.35 : 0.35);
+      const x0 = Math.cos(a0) * rX, y0 = Math.sin(a0) * rY - drop;
+      const x1 = Math.cos(a1) * rX, y1 = Math.sin(a1) * rY - drop;
+      const rx0 = x0 * ct - y0 * st, ry0 = x0 * st + y0 * ct + 0.18;
+      const rx1 = x1 * ct - y1 * st, ry1 = x1 * st + y1 * ct + 0.18;
+      const isCrackTip = gap < -0.02 ? 1.0 : 0.0;
+      const fade = (0.34 - ring * 0.065) * (isCrackTip > 0.5 ? 1.75 : 1.0);
+      pushSeg(rx0, ry0, z, rx1, ry1, z, ring, isCrackTip, speed, fade, fade * 0.85, 0.0, isCrackTip);
+
+      if (s % 4 === 0) {
+        const tx = Math.cos(a0) * (rX + 0.085), ty = Math.sin(a0) * (rY + 0.085) - drop;
+        const rtx = tx * ct - ty * st, rty = tx * st + ty * ct + 0.18;
+        pushSeg(rx0, ry0, z, rtx, rty, z, ring, 0.0, speed, fade * 0.9, 0.0, 0.0, 0.0);
+      }
+    }
+  }
+
+  // 2B. Receding Fractured Perspective Ossuary Floor Lattice
+  for (let gz = 0; gz < 18; gz++) {
+    const z = 0.94 - gz * 0.28;
+    const fade = smoothstep(-4.1, 0.72, z) * 0.26;
+    for (let gx = -14; gx < 14; gx++) {
+      const xA = gx * 0.34, xB = (gx + 1) * 0.34;
+      const sagA = -0.16 * Math.exp(-(xA * xA) * 0.62) * smoothstep(-3.0, 0.4, z);
+      const sagB = -0.16 * Math.exp(-(xB * xB) * 0.62) * smoothstep(-3.0, 0.4, z);
+      const chasmA = Math.exp(-(xA * xA) * 1.1) * smoothstep(-2.4, 0.5, z);
+      const yA = -1.03 + sagA;
+      const yB = -1.03 + sagB;
+      pushSeg(xA, yA, z, xB, yB, z, chasmA, 0.0, 0.0, fade, fade, 1.0, 0.0);
+      pushSeg(xA, yA, z, xA, yA, z - 0.28, chasmA, 0.0, 0.0, fade, fade * 0.72, 1.0, 0.0);
+    }
+  }
+
+  // 2C. Full-Width Multi-Depth Vertical Collapse Rain
+  for (let i = 0; i < rainCount; i++) {
+    const x = rand() * 2.4 - 1.2;
+    const ySeed = rand();
+    const depth = rand(); // 0 = far, 1 = close
+    const len = 0.09 + rand() * 0.28;
+    const speed = 0.16 + rand() * 0.38;
+    const isEmber = depth > 0.85 ? 1.0 : 0.0;
+    // aPos = (x, ySeed, depth), aAux = (len, isTail, speed), aAlpha = isEmber, aType = 2.0
+    verts.push(x, ySeed, depth, len, 0.0, speed, isEmber, 2.0);
+    verts.push(x, ySeed, depth, len, 1.0, speed, isEmber, 2.0);
+  }
+
+  return { data: new Float32Array(verts), vertexCount: verts.length / 8 };
 }
 
-const SKULL_VS = `#version 300 es
+// --- PASS 1: Fullscreen Volumetric Cathedral Atmosphere ---
+const ATMOS_VS = `#version 300 es
+precision highp float;
+out vec2 vUv;
+void main() {
+  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  vUv = pos * 0.5 + 0.5;
+  gl_Position = vec4(pos, 0.999, 1.0);
+}
+`;
+
+const ATMOS_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform float uTime;
+uniform vec2 uResolution;
+uniform vec2 uCamShift;
+uniform float uIntensity;
+out vec4 fragColor;
+
+void main() {
+  float aspect = uResolution.x / max(uResolution.y, 1.0);
+  vec2 ndc = vUv * 2.0 - 1.0;
+  float ux = ndc.x * aspect - uCamShift.x * 0.75;
+  float v = ndc.y - uCamShift.y * 0.45;
+
+  vec3 col = vec3(0.0078, 0.0078, 0.0118); // #020203 pure obsidian void
+
+  // Glacial diagonal volumetric light shafts descending across the vault
+  float drift = uTime * 0.055;
+  float rayA = sin((ux * 1.9 + v * 0.85) * 2.6 + 0.5 + drift) * 0.5 + 0.5;
+  float rayB = sin((ux * 1.3 - v * 0.72) * 3.4 - 1.1 - drift * 0.75) * 0.5 + 0.5;
+  float rayC = sin((ux * 3.1 + v * 1.15) * 2.0 + 2.4 + drift * 0.5) * 0.5 + 0.5;
+  float topFalloff = smoothstep(-0.62, 1.0, v);
+  float shafts = (pow(rayA, 3.2) * 0.088 + pow(rayB, 4.0) * 0.064 + pow(rayC, 5.5) * 0.044) * topFalloff;
+  col += vec3(0.96, 0.93, 0.89) * shafts * uIntensity;
+
+  // Crimson ember chasm glow rising slowly from below the fractured floor
+  float floorPulse = 0.90 + 0.10 * sin(uTime * 0.42);
+  float floorGlow = smoothstep(-0.18, -0.98, v) * smoothstep(2.25, 0.0, abs(ux)) * floorPulse;
+  col += vec3(0.16, 0.026, 0.022) * floorGlow * uIntensity;
+
+  // Core vault depth haze separating skull & flanking monoliths from deep black
+  float coreHaze = exp(-((ux * ux) * 0.52 + pow(v - 0.12, 2.0) * 1.35)) * 0.068;
+  col += vec3(0.96, 0.91, 0.89) * coreHaze * uIntensity;
+
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+// --- PASS 2: Shattered Elliptic Rings + Fractured Floor Lattice + Collapse Rain ---
+const LINES_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aAux;
+layout(location = 2) in float aAlpha;
+layout(location = 3) in float aType;
+
+uniform float uTime;
+uniform vec2 uResolution;
+uniform vec2 uWorldRot;
+uniform vec2 uCamShift;
+uniform vec2 uOffset;
+uniform float uScale;
+uniform vec2 uPointer;
+uniform float uPointerActive;
+uniform float uIntensity;
+
+out vec3 vColor;
+out float vAlpha;
+
+void main() {
+  float aspect = uResolution.x / max(uResolution.y, 1.0);
+
+  if (aType > 1.5) {
+    // Type 2: Full-width multi-depth collapse rain
+    float depth = aPos.z;
+    float len = aAux.x;
+    float isTail = aAux.y;
+    float speed = aAux.z;
+    float prog = fract(aPos.y + uTime * speed * mix(0.65, 1.15, uIntensity));
+    float yHead = 1.34 - prog * 2.68;
+    float y = yHead + isTail * len;
+    // Depth-based parallax across the entire black viewport
+    float x = aPos.x - uCamShift.x * mix(0.18, 0.95, depth) / max(aspect, 0.7);
+    y -= uCamShift.y * mix(0.12, 0.65, depth);
+
+    vec2 d = vec2((x - uPointer.x) * aspect, y - uPointer.y);
+    float dist = length(d);
+    float push = uPointerActive * smoothstep(0.38, 0.0, dist);
+    x += sign(d.x + 0.0001) * push * 0.062 / aspect;
+
+    gl_Position = vec4(x, y, 0.96, 1.0);
+    float isEmber = aAlpha;
+    vColor = mix(vec3(0.96, 0.94, 0.90), vec3(1.0, 0.24, 0.19), isEmber);
+    float headAlpha = mix(0.045, 0.19, depth) * (1.0 - isTail) * uIntensity;
+    vAlpha = headAlpha * smoothstep(1.22, 0.85, abs(y));
+    return;
+  }
+
+  vec3 pos = aPos;
+  vec3 col = vec3(0.94, 0.90, 0.86);
+  float alpha = aAlpha * uIntensity;
+
+  if (aType < 0.5) {
+    // Type 0: Shattered elliptic-curve orbital vault rings
+    float ang = uTime * aAux.z;
+    float ca = cos(ang), sa = sin(ang);
+    vec2 centered = pos.xy - vec2(0.0, 0.18);
+    pos.x = centered.x * ca - centered.y * sa;
+    pos.y = centered.x * sa + centered.y * ca + 0.18;
+
+    float isCrackTip = aAux.y;
+    float smolder = 0.78 + 0.22 * sin(uTime * 0.55 + aAux.x * 2.1);
+    col = mix(vec3(0.93, 0.90, 0.86), vec3(1.0, 0.25, 0.19), isCrackTip * smolder);
+  } else {
+    // Type 1: Receding fractured perspective floor lattice
+    float chasmGlow = aAux.x;
+    float pulse = 0.72 + 0.28 * sin(uTime * 0.45 + pos.x * 1.4);
+    col = mix(vec3(0.94, 0.90, 0.86), vec3(1.0, 0.26, 0.20), chasmGlow * 0.45 * pulse);
+  }
+
+  // Unified 3D world camera transform (entire environment reacts to pointer!)
+  vec3 rel = pos - vec3(uCamShift.x, uCamShift.y, 0.0);
+  float wy = cos(uWorldRot.x), wsy = sin(uWorldRot.x);
+  float wp = cos(uWorldRot.y), wsp = sin(uWorldRot.y);
+  vec3 r1 = vec3(rel.x * wy + rel.z * wsy, rel.y, -rel.x * wsy + rel.z * wy);
+  vec3 r2 = vec3(r1.x, r1.y * wp - r1.z * wsp, r1.y * wsp + r1.z * wp);
+
+  float camZ = 2.95;
+  float dz = max(camZ - r2.z, 0.28);
+  float invZ = 2.38 / dz;
+  vec2 ndc = vec2(r2.x * invZ * uScale / aspect, r2.y * invZ * uScale) + uOffset;
+
+  // Subtle wake deflection on floor/ring lines near pointer
+  vec2 delta = ndc - uPointer;
+  delta.x *= aspect;
+  float pField = uPointerActive * smoothstep(0.32, 0.0, length(delta));
+  ndc.y -= pField * 0.015;
+  col = mix(col, vec3(1.0, 0.26, 0.20), pField * 0.55);
+
+  float depthZ = clamp((1.6 - r2.z) / 5.5, -0.94, 0.94);
+  gl_Position = vec4(ndc, depthZ, 1.0);
+  vColor = col;
+  vAlpha = alpha;
+}
+`;
+
+const LINES_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in float vAlpha;
+out vec4 fragColor;
+void main() {
+  if (vAlpha < 0.008) discard;
+  fragColor = vec4(vColor, vAlpha);
+}
+`;
+
+// --- PASS 3: Unified 3D Particle World (Skull, Monoliths, Ribs, Ash Floor, Foreground Bokeh) ---
+const WORLD_VS = `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec4 aMeta; // x=ao, y=fracture, z=phase, w=role
+layout(location = 2) in vec4 aMeta; // x=m0, y=m1, z=phase, w=role
 
 uniform float uTime;
 uniform float uDpr;
 uniform vec2 uResolution;
-uniform vec2 uRot;
+uniform vec2 uWorldRot;
+uniform vec2 uSkullRot;
+uniform vec2 uCamShift;
 uniform vec2 uOffset;
 uniform float uScale;
 uniform vec2 uPointer;
@@ -281,108 +672,209 @@ out float vAlpha;
 out float vSoft;
 
 void main() {
-  float ao = aMeta.x;
-  float fracture = aMeta.y;
+  float m0 = aMeta.x;
+  float m1 = aMeta.y;
   float phase = aMeta.z;
   float role = aMeta.w;
 
+  float aspect = uResolution.x / max(uResolution.y, 1.0);
+  // Keep flanking monoliths visible along the edges on narrow portrait phones
+  float wingSquash = mix(0.56, 1.0, smoothstep(0.45, 1.15, aspect));
+
   vec3 pos = aPos;
   vec3 nrm = aNormal;
+  vec3 col = vec3(0.95, 0.93, 0.89);
+  float alpha = 1.0;
+  float sizePx = 3.0;
+  float soft = 0.22;
+  float wakeRadius = 0.34;
+  float wakeStrength = 1.0;
+  float camParallaxMul = 1.0;
 
-  float fallT = 0.0;
-  float ember = 0.0;
+  if (role < 3.5) {
+    // --- ROLES 0..3: Central Anatomical 3D Skull, Waterfall, Shearing Jaw, Cranial Crack ---
+    float ao = m0;
+    float fallT = 0.0;
+    float ember = 0.0;
 
-  if (role > 0.5 && role < 1.5) {
-    // Heavy accelerating collapse waterfall of bone ash & shards
-    float speed = 0.19 + fract(phase * 13.37) * 0.17;
-    fallT = fract(uTime * speed + phase);
-    float g = fallT * fallT;
-    pos.y -= g * 2.55 + fallT * 0.28;
-    pos.x += sin(fallT * 5.0 + phase * 41.0) * 0.05 * fallT + (fract(phase * 7.1) - 0.5) * 0.26 * fallT;
-    pos.z += (fract(phase * 19.7) - 0.5) * 0.18 * fallT;
-    ember = smoothstep(0.28, 0.0, fallT) * smoothstep(0.0, 0.04, fallT) * step(0.56, fract(phase * 29.3));
-  } else if (role > 1.5 && role < 2.5) {
-    // Lower-right cheekbone & mandible actively shearing away into the abyss
-    float speed = 0.13 + fract(phase * 9.7) * 0.11;
-    float cyc = fract(uTime * speed + phase);
-    fallT = smoothstep(0.10, 1.0, cyc);
-    pos.y -= fallT * fallT * 1.80;
-    pos.x += (fract(phase * 5.3) - 0.40) * 0.20 * fallT;
-    ember = smoothstep(0.32, 0.02, fallT) * smoothstep(0.01, 0.08, fallT) * step(0.48, fract(phase * 17.1));
-  } else if (role > 2.5) {
-    // Cranial fracture fissure — slow smolder (<= 0.5 Hz, strictly no flashing)
-    float pulse = 0.72 + 0.28 * sin(uTime * 0.65 + phase * 18.0);
-    ember = pulse * step(0.28, fract(phase * 11.7));
+    if (role > 0.5 && role < 1.5) {
+      // Heavy accelerating waterfall striking the ash floor at y = -1.03
+      float speed = 0.19 + fract(phase * 13.37) * 0.16;
+      fallT = fract(uTime * speed + phase);
+      float g = fallT * fallT;
+      pos.y -= g * 2.25 + fallT * 0.24;
+      float hitFloor = smoothstep(-0.98, -1.08, pos.y);
+      pos.y = max(pos.y, -1.05 + (fract(phase * 31.1) - 0.5) * 0.04);
+      pos.x += sin(fallT * 5.0 + phase * 41.0) * 0.045 * fallT + (fract(phase * 7.1) - 0.5) * (0.24 * fallT + hitFloor * 0.32);
+      pos.z += (fract(phase * 19.7) - 0.5) * (0.18 * fallT + hitFloor * 0.26);
+      ember = smoothstep(0.28, 0.0, fallT) * smoothstep(0.0, 0.04, fallT) * step(0.54, fract(phase * 29.3));
+      soft = 0.40;
+    } else if (role > 1.5 && role < 2.5) {
+      // Right cheekbone & mandible actively shearing away
+      float speed = 0.13 + fract(phase * 9.7) * 0.11;
+      float cyc = fract(uTime * speed + phase);
+      fallT = smoothstep(0.10, 1.0, cyc);
+      pos.y -= fallT * fallT * 1.72;
+      pos.x += (fract(phase * 5.3) - 0.40) * 0.20 * fallT;
+      ember = smoothstep(0.32, 0.02, fallT) * smoothstep(0.01, 0.08, fallT) * step(0.46, fract(phase * 17.1));
+    } else if (role > 2.5) {
+      // Cranial fracture fissure — slow smolder (<= 0.55 Hz, strictly no flashing)
+      float pulse = 0.72 + 0.28 * sin(uTime * 0.55 + phase * 18.0);
+      ember = pulse * step(0.26, fract(phase * 11.7));
+    }
+
+    // Extra subtle skull gaze turn before world camera rotation
+    float cy = cos(uSkullRot.x), sy = sin(uSkullRot.x);
+    float cp = cos(uSkullRot.y), sp = sin(uSkullRot.y);
+    vec3 p1 = vec3(pos.x * cy + pos.z * sy, pos.y, -pos.x * sy + pos.z * cy);
+    pos = vec3(p1.x, p1.y * cp - p1.z * sp, p1.y * sp + p1.z * cp);
+    pos.y += 0.06 + sin(uTime * 0.48) * 0.015;
+
+    vec3 n1 = vec3(nrm.x * cy + nrm.z * sy, nrm.y, -nrm.x * sy + nrm.z * cy);
+    vec3 n2 = vec3(n1.x, n1.y * cp - n1.z * sp, n1.y * sp + n1.z * cp);
+
+    float keyLight = max(0.0, dot(n2, normalize(vec3(-0.36, 0.48, 0.80))));
+    float rimLight = pow(clamp(1.0 - max(0.0, n2.z), 0.0, 1.0), 1.9) * max(0.0, n2.x * 0.86 + n2.y * 0.22 + 0.26);
+    float fillLight = max(0.0, dot(n2, normalize(vec3(0.22, -0.30, 0.65)))) * 0.16;
+    float aoCurve = pow(ao, 1.6);
+    float lattice = 0.90 + 0.10 * cos(aPos.x * 48.0) * cos(aPos.y * 48.0);
+    float lum = clamp((0.02 + pow(keyLight, 1.08) * 1.18 + rimLight * 0.74 + fillLight) * aoCurve * lattice, 0.01, 1.25);
+
+    float frontVis = smoothstep(-0.26, 0.06, n2.z);
+    col = mix(vec3(0.06, 0.06, 0.075), vec3(0.99, 0.97, 0.93), clamp(lum, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 0.23, 0.18), clamp(ember, 0.0, 1.0));
+
+    float fallFade = (role > 0.5 && role < 2.5) ? pow(1.0 - fallT, 1.08) : 1.0;
+    alpha = mix(0.64, 0.99, clamp(lum * 1.15 + ember, 0.0, 1.0)) * fallFade * frontVis;
+    if (role > 0.5 && role < 1.5) alpha *= 0.90;
+    sizePx = mix(2.3, 4.3, clamp(lum, 0.0, 1.0)) * mix(1.0, 0.66, fallT) + ember * 1.1;
+
+  } else if (role < 4.5) {
+    // --- ROLE 4: Four Sculpted Collapsing Stone-Lattice Monoliths ---
+    float tilt = nrm.x;
+    float isUpper = nrm.y;
+    float depthAtten = nrm.z;
+    float lum = m0;
+    float emberWeight = m1;
+
+    pos.x *= wingSquash;
+    if (isUpper > 0.5) {
+      // Severed upper monolith crown sways & creeps imperceptibly along its shear fault
+      float drift = sin(uTime * 0.34 + phase * 6.28) * 0.018;
+      pos.x += tilt * drift;
+      pos.y += abs(drift) * 0.25;
+    }
+
+    float faultPulse = 0.72 + 0.28 * sin(uTime * 0.52 + phase * 14.0);
+    float ember = emberWeight * faultPulse;
+    col = mix(vec3(0.08, 0.08, 0.10), vec3(0.97, 0.95, 0.90), clamp(lum, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 0.22, 0.17), clamp(ember, 0.0, 1.0));
+    alpha = mix(0.46, 0.96, depthAtten * clamp(lum + ember, 0.0, 1.0));
+    sizePx = mix(1.9, 3.8, clamp(lum * depthAtten, 0.0, 1.0)) + ember * 0.9;
+    wakeRadius = 0.38;
+
+  } else if (role < 5.5) {
+    // --- ROLE 5: Continuous Monolith Fault Shedding Cascades ---
+    float depthAtten = nrm.z;
+    float speed = 0.15 + fract(phase * 11.7) * 0.14;
+    float fallT = fract(uTime * speed + phase);
+    pos.x *= wingSquash;
+    pos.y -= fallT * fallT * 1.75 + fallT * 0.18;
+    pos.y = max(pos.y, -1.04);
+    pos.x += (fract(phase * 7.3) - 0.5) * 0.30 * fallT + nrm.y * fallT * 0.12;
+    pos.z += (fract(phase * 17.9) - 0.5) * 0.18 * fallT;
+
+    float ember = smoothstep(0.32, 0.0, fallT) * step(0.42, m1);
+    col = mix(vec3(0.93, 0.91, 0.86), vec3(1.0, 0.23, 0.18), ember);
+    alpha = pow(1.0 - fallT, 1.15) * depthAtten * 0.78;
+    sizePx = mix(2.7, 1.4, fallT) + ember * 0.6;
+    soft = 0.42;
+
+  } else if (role < 6.5) {
+    // --- ROLE 6: Sweeping Anatomical Clavicles & 4-Pair Skeletal Ribcage Arches ---
+    float lum = m0;
+    float ember = m1 * (0.76 + 0.24 * sin(uTime * 0.48 + phase * 10.0));
+    pos.x *= mix(0.76, 1.0, smoothstep(0.45, 1.15, aspect));
+    pos.y += sin(uTime * 0.42 + pos.x * 1.4) * 0.008;
+    col = mix(vec3(0.10, 0.10, 0.12), vec3(0.95, 0.93, 0.89), clamp(lum, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 0.23, 0.18), clamp(ember, 0.0, 1.0));
+    alpha = clamp(lum * 0.88 + ember * 0.2, 0.12, 0.92);
+    sizePx = mix(1.9, 3.5, clamp(lum, 0.0, 1.0));
+
+  } else if (role < 7.5) {
+    // --- ROLE 7: Gathered Floor Ash Drifts & Smoldering Embers ---
+    float depthFade = m0;
+    float isEmber = m1;
+    float smolder = isEmber * (0.68 + 0.32 * sin(uTime * 0.50 + phase * 22.0));
+    col = mix(vec3(0.93, 0.91, 0.87), vec3(1.0, 0.25, 0.19), smolder);
+    alpha = depthFade * mix(0.64, 0.88, smolder);
+    sizePx = mix(1.7, 3.8, depthFade) + smolder * 0.5;
+    wakeRadius = 0.42;
+    wakeStrength = 0.75;
+
+  } else {
+    // --- ROLE 8: Close Foreground Out-of-Focus Bokeh Ash & Crimson Embers ---
+    float radScale = nrm.x;
+    float isEmber = m1;
+    float driftProg = fract(phase + uTime * (0.045 + fract(phase * 13.1) * 0.045));
+    pos.y = 1.25 - driftProg * 2.50;
+    pos.x += sin(uTime * 0.32 + phase * 19.0) * 0.06;
+    pos.x *= wingSquash;
+
+    col = mix(vec3(0.95, 0.93, 0.89), vec3(1.0, 0.25, 0.19), isEmber);
+    alpha = m0 * smoothstep(1.22, 0.82, abs(pos.y));
+    sizePx = (6.0 + radScale * 10.5);
+    soft = 0.04;
+    camParallaxMul = 2.35;
+    wakeRadius = 0.48;
+    wakeStrength = 1.35;
   }
 
-  float cy = cos(uRot.x), sy = sin(uRot.x);
-  float cp = cos(uRot.y), sp = sin(uRot.y);
-  vec3 p1 = vec3(pos.x * cy + pos.z * sy, pos.y, -pos.x * sy + pos.z * cy);
-  vec3 p2 = vec3(p1.x, p1.y * cp - p1.z * sp, p1.y * sp + p1.z * cp);
+  // Unified 3D camera parallax & rotation across the entire collapsing environment
+  vec3 rel = pos - vec3(uCamShift.x * camParallaxMul, uCamShift.y * camParallaxMul, 0.0);
+  float wy = cos(uWorldRot.x), wsy = sin(uWorldRot.x);
+  float wp = cos(uWorldRot.y), wsp = sin(uWorldRot.y);
+  vec3 r1 = vec3(rel.x * wy + rel.z * wsy, rel.y, -rel.x * wsy + rel.z * wy);
+  vec3 r2 = vec3(r1.x, r1.y * wp - r1.z * wsp, r1.y * wsp + r1.z * wp);
 
-  vec3 n1 = vec3(nrm.x * cy + nrm.z * sy, nrm.y, -nrm.x * sy + nrm.z * cy);
-  vec3 n2 = vec3(n1.x, n1.y * cp - n1.z * sp, n1.y * sp + n1.z * cp);
+  float camZ = 2.95;
+  float dz = max(camZ - r2.z, 0.30);
+  float invZ = 2.38 / dz;
+  vec2 ndc = vec2(r2.x * invZ * uScale / aspect, r2.y * invZ * uScale) + uOffset;
 
-  p2.y += sin(uTime * 0.48) * 0.016;
-
-  float aspect = uResolution.x / max(uResolution.y, 1.0);
-  float camZ = 2.86;
-  float invZ = 2.42 / (camZ - p2.z);
-  vec2 ndc = vec2(p2.x * invZ * uScale / aspect, p2.y * invZ * uScale) + uOffset;
-
-  // Dramatic cursor gravitational shear & shatter wave
+  // Whole-environment pointer gravitational shear & fracture ember wake
   vec2 delta = ndc - uPointer;
   delta.x *= aspect;
   float dist = length(delta);
-  float radius = 0.34;
-  float field = uPointerActive * smoothstep(radius, 0.0, dist);
+  float field = uPointerActive * smoothstep(wakeRadius, 0.0, dist) * wakeStrength;
   if (field > 0.001) {
     vec2 dir = dist > 0.001 ? normalize(delta) : vec2(0.0, -1.0);
     float velMag = clamp(length(uPointerVel) * 20.0, 0.0, 1.6);
     float jitter = (fract(phase * 37.3) - 0.5) * 0.5 + 0.78;
-    vec2 push = dir * field * (0.065 + velMag * 0.075) * jitter;
-    push.y -= field * field * (0.14 + velMag * 0.11) * jitter;
-    push += uPointerVel * field * 0.65;
+    vec2 push = dir * field * (0.062 + velMag * 0.072) * jitter;
+    push.y -= field * field * (0.12 + velMag * 0.10) * jitter;
+    push += uPointerVel * field * 0.62;
     ndc.x += push.x / aspect;
     ndc.y += push.y;
-    ember = max(ember, field * (0.85 + velMag * 0.3));
+    col = mix(col, vec3(1.0, 0.24, 0.18), clamp(field * (0.85 + velMag * 0.3), 0.0, 1.0));
+    sizePx += field * 1.0;
   }
 
-  // Stark high-contrast chiaroscuro lighting
-  float keyLight = max(0.0, dot(n2, normalize(vec3(-0.36, 0.48, 0.80))));
-  float rimLight = pow(clamp(1.0 - max(0.0, n2.z), 0.0, 1.0), 1.9) * max(0.0, n2.x * 0.86 + n2.y * 0.22 + 0.26);
-  float fillLight = max(0.0, dot(n2, normalize(vec3(0.22, -0.30, 0.65)))) * 0.16;
-  float aoCurve = pow(ao, 1.6);
-  float lattice = 0.90 + 0.10 * cos(aPos.x * 48.0) * cos(aPos.y * 48.0);
-  float lum = clamp((0.02 + pow(keyLight, 1.08) * 1.18 + rimLight * 0.74 + fillLight) * aoCurve * lattice, 0.01, 1.25);
+  float depthZ = clamp((1.9 - r2.z) / 5.6, -0.96, 0.96);
+  // Keep close foreground bokeh safely in front of geometry without clipping depth
+  if (role > 7.5) depthZ = -0.92;
 
-  float frontVis = smoothstep(-0.28, 0.06, n2.z);
-
-  vec3 boneDark = vec3(0.06, 0.06, 0.075);
-  vec3 boneBright = vec3(0.99, 0.97, 0.93);
-  vec3 emberCol = vec3(1.0, 0.23, 0.18);
-  vec3 col = mix(boneDark, boneBright, clamp(lum, 0.0, 1.0));
-  col = mix(col, emberCol, clamp(ember, 0.0, 1.0));
-
-  float fallFade = (role > 0.5 && role < 2.5) ? pow(1.0 - fallT, 1.08) : 1.0;
-  float alpha = mix(0.65, 0.99, clamp(lum * 1.15 + ember, 0.0, 1.0)) * fallFade * frontVis * uIntensity;
-  if (role > 0.5 && role < 1.5) {
-    alpha *= 0.90;
-  }
-
-  float depthZ = clamp((1.5 - p2.z) / 3.0, -0.95, 0.95);
   gl_Position = vec4(ndc, depthZ, 1.0);
-
-  float baseSize = mix(2.3, 4.4, clamp(lum, 0.0, 1.0)) * mix(1.0, 0.68, fallT) + ember * 1.1;
-  gl_PointSize = clamp(baseSize * uDpr * clamp(uScale, 0.68, 1.38), 1.6, 10.0);
+  float maxPt = role > 7.5 ? 24.0 : 10.5;
+  gl_PointSize = clamp(sizePx * uDpr * clamp(uScale, 0.68, 1.25), 1.5, maxPt);
 
   vColor = col;
-  vAlpha = alpha;
-  vSoft = (role > 0.5 && role < 1.5) ? 0.42 : 0.22;
+  vAlpha = alpha * uIntensity;
+  vSoft = soft;
 }
 `;
 
-const SKULL_FS = `#version 300 es
+const WORLD_FS = `#version 300 es
 precision highp float;
 in vec3 vColor;
 in float vAlpha;
@@ -390,67 +882,12 @@ in float vSoft;
 out vec4 fragColor;
 
 void main() {
-  if (vAlpha < 0.02) discard;
+  if (vAlpha < 0.015) discard;
   vec2 c = gl_PointCoord - 0.5;
   float r = length(c) * 2.0;
   if (r > 1.0) discard;
   float a = smoothstep(1.0, vSoft, r) * vAlpha;
   fragColor = vec4(vColor, a);
-}
-`;
-
-const RAIN_VS = `#version 300 es
-precision highp float;
-
-layout(location = 0) in float aX;
-layout(location = 1) in float aYSeed;
-layout(location = 2) in float aLen;
-layout(location = 3) in float aSpeed;
-layout(location = 4) in float aDepth;
-layout(location = 5) in float aIsTail;
-
-uniform float uTime;
-uniform vec2 uResolution;
-uniform vec2 uPointer;
-uniform float uPointerActive;
-uniform float uIntensity;
-
-out float vAlpha;
-out vec3 vColor;
-
-void main() {
-  float aspect = uResolution.x / max(uResolution.y, 1.0);
-  float prog = fract(aYSeed + uTime * aSpeed * mix(0.65, 1.25, uIntensity));
-  float yHead = 1.32 - prog * 2.64;
-  float y = yHead + aIsTail * aLen;
-  float x = aX;
-
-  vec2 d = vec2((x - uPointer.x) * aspect, y - uPointer.y);
-  float dist = length(d);
-  float push = uPointerActive * smoothstep(0.36, 0.0, dist);
-  x += sign(d.x + 0.0001) * push * 0.055 / aspect;
-
-  gl_Position = vec4(x, y, 0.98, 1.0);
-
-  float isEmber = step(0.86, aDepth);
-  vec3 bone = vec3(0.97, 0.95, 0.91);
-  vec3 red = vec3(1.0, 0.23, 0.18);
-  vColor = mix(bone, red, isEmber);
-
-  float headAlpha = mix(0.05, 0.20, aDepth) * (1.0 - aIsTail) * uIntensity;
-  float edge = smoothstep(1.20, 0.85, abs(y));
-  vAlpha = headAlpha * edge;
-}
-`;
-
-const RAIN_FS = `#version 300 es
-precision highp float;
-in float vAlpha;
-in vec3 vColor;
-out vec4 fragColor;
-
-void main() {
-  fragColor = vec4(vColor, vAlpha);
 }
 `;
 
@@ -485,11 +922,10 @@ export async function mountOssuary(canvas, options = {}) {
   const onFallback = typeof options.onFallback === 'function' ? options.onFallback : () => {};
 
   const gl = canvas.getContext('webgl2', {
-    alpha: true,
+    alpha: false,
     antialias: false,
     depth: true,
     powerPreference: 'default',
-    premultipliedAlpha: false,
   });
 
   if (!gl) {
@@ -497,66 +933,117 @@ export async function mountOssuary(canvas, options = {}) {
     return null;
   }
 
-  let skullProg, rainProg;
+  let atmosProg, linesProg, worldProg;
   try {
-    skullProg = compileProgram(gl, SKULL_VS, SKULL_FS);
-    rainProg = compileProgram(gl, RAIN_VS, RAIN_FS);
+    atmosProg = compileProgram(gl, ATMOS_VS, ATMOS_FS);
+    linesProg = compileProgram(gl, LINES_VS, LINES_FS);
+    worldProg = compileProgram(gl, WORLD_VS, WORLD_FS);
   } catch {
     onFallback();
     return null;
   }
 
   const isCompact = window.innerWidth < 760;
-  const surfaceCount = mode === 'receded' ? 8000 : (isCompact ? 12500 : 16500);
-  const cascadeCount = mode === 'receded' ? 2400 : (isCompact ? 4800 : 7800);
-  const streakCount = mode === 'receded' ? 180 : (isCompact ? 340 : 620);
+  const worldCfg = mode === 'receded'
+    ? {
+        skullSurface: 7000,
+        skullCascade: 1800,
+        monolithTotal: 3400,
+        monolithCascade: 900,
+        ribTotal: 1500,
+        floorTotal: 1400,
+        bokehTotal: 80,
+        rainCount: 160,
+      }
+    : isCompact
+      ? {
+          skullSurface: 10500,
+          skullCascade: 3200,
+          monolithTotal: 4600,
+          monolithCascade: 1200,
+          ribTotal: 2200,
+          floorTotal: 1800,
+          bokehTotal: 110,
+          rainCount: 280,
+        }
+      : {
+          skullSurface: 14500,
+          skullCascade: 4800,
+          monolithTotal: 7800,
+          monolithCascade: 1800,
+          ribTotal: 3400,
+          floorTotal: 2800,
+          bokehTotal: 165,
+          rainCount: 440,
+        };
 
-  const { data: skullData, count: skullCount } = await generateSkullAsync(surfaceCount, cascadeCount);
-  const rain = buildRainStreaks(streakCount);
+  const { data: worldData, count: worldCount } = await generateWorldAsync(worldCfg);
+  const lines = buildArchitectureLines(worldCfg.rainCount);
 
-  const skullVao = gl.createVertexArray();
-  gl.bindVertexArray(skullVao);
-  const skullBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, skullBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, skullData, gl.STATIC_DRAW);
-  const stride = 10 * 4;
+  // Pass 1 VAO (empty fullscreen triangle)
+  const atmosVao = gl.createVertexArray();
+
+  // Pass 2 VAO (unified lines)
+  const linesVao = gl.createVertexArray();
+  gl.bindVertexArray(linesVao);
+  const linesBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, linesBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, lines.data, gl.STATIC_DRAW);
+  const lStride = 8 * 4;
   gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, lStride, 0);
   gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, lStride, 12);
   gl.enableVertexAttribArray(2);
-  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 24);
+  gl.vertexAttribPointer(2, 1, gl.FLOAT, false, lStride, 24);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 1, gl.FLOAT, false, lStride, 28);
 
-  const rainVao = gl.createVertexArray();
-  gl.bindVertexArray(rainVao);
-  const rainBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, rainBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, rain.data, gl.STATIC_DRAW);
-  const rStride = 6 * 4;
-  for (let loc = 0; loc < 6; loc++) {
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 1, gl.FLOAT, false, rStride, loc * 4);
-  }
+  // Pass 3 VAO (unified 3D particle world)
+  const worldVao = gl.createVertexArray();
+  gl.bindVertexArray(worldVao);
+  const worldBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, worldBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, worldData, gl.STATIC_DRAW);
+  const wStride = 10 * 4;
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, wStride, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, wStride, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, wStride, 24);
   gl.bindVertexArray(null);
 
-  const sLoc = {
-    uTime: gl.getUniformLocation(skullProg, 'uTime'),
-    uDpr: gl.getUniformLocation(skullProg, 'uDpr'),
-    uResolution: gl.getUniformLocation(skullProg, 'uResolution'),
-    uRot: gl.getUniformLocation(skullProg, 'uRot'),
-    uOffset: gl.getUniformLocation(skullProg, 'uOffset'),
-    uScale: gl.getUniformLocation(skullProg, 'uScale'),
-    uPointer: gl.getUniformLocation(skullProg, 'uPointer'),
-    uPointerVel: gl.getUniformLocation(skullProg, 'uPointerVel'),
-    uPointerActive: gl.getUniformLocation(skullProg, 'uPointerActive'),
-    uIntensity: gl.getUniformLocation(skullProg, 'uIntensity'),
+  const aLoc = {
+    uTime: gl.getUniformLocation(atmosProg, 'uTime'),
+    uResolution: gl.getUniformLocation(atmosProg, 'uResolution'),
+    uCamShift: gl.getUniformLocation(atmosProg, 'uCamShift'),
+    uIntensity: gl.getUniformLocation(atmosProg, 'uIntensity'),
   };
-  const rLoc = {
-    uTime: gl.getUniformLocation(rainProg, 'uTime'),
-    uResolution: gl.getUniformLocation(rainProg, 'uResolution'),
-    uPointer: gl.getUniformLocation(rainProg, 'uPointer'),
-    uPointerActive: gl.getUniformLocation(rainProg, 'uPointerActive'),
-    uIntensity: gl.getUniformLocation(rainProg, 'uIntensity'),
+  const lLoc = {
+    uTime: gl.getUniformLocation(linesProg, 'uTime'),
+    uResolution: gl.getUniformLocation(linesProg, 'uResolution'),
+    uWorldRot: gl.getUniformLocation(linesProg, 'uWorldRot'),
+    uCamShift: gl.getUniformLocation(linesProg, 'uCamShift'),
+    uOffset: gl.getUniformLocation(linesProg, 'uOffset'),
+    uScale: gl.getUniformLocation(linesProg, 'uScale'),
+    uPointer: gl.getUniformLocation(linesProg, 'uPointer'),
+    uPointerActive: gl.getUniformLocation(linesProg, 'uPointerActive'),
+    uIntensity: gl.getUniformLocation(linesProg, 'uIntensity'),
+  };
+  const wLoc = {
+    uTime: gl.getUniformLocation(worldProg, 'uTime'),
+    uDpr: gl.getUniformLocation(worldProg, 'uDpr'),
+    uResolution: gl.getUniformLocation(worldProg, 'uResolution'),
+    uWorldRot: gl.getUniformLocation(worldProg, 'uWorldRot'),
+    uSkullRot: gl.getUniformLocation(worldProg, 'uSkullRot'),
+    uCamShift: gl.getUniformLocation(worldProg, 'uCamShift'),
+    uOffset: gl.getUniformLocation(worldProg, 'uOffset'),
+    uScale: gl.getUniformLocation(worldProg, 'uScale'),
+    uPointer: gl.getUniformLocation(worldProg, 'uPointer'),
+    uPointerVel: gl.getUniformLocation(worldProg, 'uPointerVel'),
+    uPointerActive: gl.getUniformLocation(worldProg, 'uPointerActive'),
+    uIntensity: gl.getUniformLocation(worldProg, 'uIntensity'),
   };
 
   let width = 1, height = 1, dpr = 1;
@@ -580,7 +1067,10 @@ export async function mountOssuary(canvas, options = {}) {
   let ptrActive = 0.0;
   let targetActive = 0.0;
 
-  let rotYaw = -0.10, rotPitch = 0.06;
+  let camShiftX = 0.0, camShiftY = 0.0;
+  let worldYaw = 0.0, worldPitch = 0.0;
+  let skullYaw = -0.10, skullPitch = 0.05;
+
   let simTime = 0.0;
   let lastFrameTs = 0.0;
   let rafId = 0;
@@ -625,9 +1115,9 @@ export async function mountOssuary(canvas, options = {}) {
 
   function renderFrame(dt) {
     if (contextLost) return;
-    simTime += dt;
+    simTime += dt * (mode === 'receded' ? 0.50 : 1.0);
 
-    const smooth = 1 - Math.exp(-dt * 9.0);
+    const smooth = 1 - Math.exp(-dt * 8.5);
     ptrX += (targetPtrX - ptrX) * smooth;
     ptrY += (targetPtrY - ptrY) * smooth;
     ptrVelX = (ptrX - prevPtrX) * 0.55 + ptrVelX * 0.45;
@@ -639,73 +1129,104 @@ export async function mountOssuary(canvas, options = {}) {
     const cssW = width / dpr;
     const cssH = Math.max(height / dpr, 1);
 
-    // Hero fills the entire first window centered (full crown to crumbling jaw framed below top bar)
-    let offX = 0.0, offY = 0.07, scale = 1.12, intensity = 1.0;
+    let offX = 0.0, offY = 0.07, scale = 1.04, intensity = 1.0;
     if (mode === 'receded') {
-      offX = cssW < 760 ? 0.0 : 0.46;
-      offY = 0.06;
-      scale = cssW < 760 ? 0.62 : 0.78;
-      intensity = cssW < 760 ? 0.11 : 0.18;
+      offX = cssW < 760 ? 0.0 : 0.34;
+      offY = 0.04;
+      scale = cssW < 760 ? 0.62 : 0.88;
+      intensity = cssW < 760 ? 0.14 : 0.24;
     } else {
       const scrollRatio = clamp(window.scrollY / (cssH * 0.85), 0, 1);
       if (cssW < 640) {
-        // 360px phone portrait: full skull framed dramatically below top bar and above cryptodoom
         offX = 0.0;
-        offY = 0.07;
-        scale = 0.76;
-        intensity = mix(1.0, 0.18, scrollRatio);
+        offY = 0.06;
+        scale = 0.68;
+        intensity = mix(1.0, 0.20, scrollRatio);
       } else if (cssW < 1024) {
         offX = 0.0;
         offY = 0.07;
-        scale = 0.96;
-        intensity = mix(1.0, 0.20, scrollRatio);
+        scale = 0.90;
+        intensity = mix(1.0, 0.22, scrollRatio);
       } else {
         offX = 0.0;
         offY = 0.07;
-        scale = 1.12;
-        intensity = mix(1.0, 0.20, scrollRatio);
+        scale = 1.04;
+        intensity = mix(1.0, 0.22, scrollRatio);
       }
     }
 
-    const idleYaw = -0.10 + Math.sin(simTime * 0.24) * 0.08;
-    const idlePitch = 0.06 + Math.cos(simTime * 0.19) * 0.035;
-    const desiredYaw = mix(idleYaw, clamp((ptrX - offX) * 0.46, -0.46, 0.46), ptrActive * 0.88);
-    const desiredPitch = mix(idlePitch, clamp(-(ptrY - offY) * 0.28 + 0.05, -0.22, 0.26), ptrActive * 0.88);
-    const rotSmooth = 1 - Math.exp(-dt * 4.0);
-    rotYaw += (desiredYaw - rotYaw) * rotSmooth;
-    rotPitch += (desiredPitch - rotPitch) * rotSmooth;
+    // Whole-environment 3D camera shift & orbit responding to pointer
+    const idleCamX = Math.sin(simTime * 0.19) * 0.06;
+    const idleCamY = Math.cos(simTime * 0.15) * 0.03;
+    const desiredCamX = mix(idleCamX, clamp(ptrX * 0.28, -0.30, 0.30), ptrActive * 0.92);
+    const desiredCamY = mix(idleCamY, clamp(ptrY * 0.15, -0.16, 0.16), ptrActive * 0.92);
+    const camSmooth = 1 - Math.exp(-dt * 3.8);
+    camShiftX += (desiredCamX - camShiftX) * camSmooth;
+    camShiftY += (desiredCamY - camShiftY) * camSmooth;
 
-    gl.clearColor(0.0078, 0.0078, 0.0118, 1.0); // #020203 pure obsidian void
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const desiredWorldYaw = mix(Math.sin(simTime * 0.17) * 0.035, clamp(ptrX * 0.13, -0.14, 0.14), ptrActive * 0.90);
+    const desiredWorldPitch = mix(Math.cos(simTime * 0.14) * 0.02, clamp(-ptrY * 0.07, -0.08, 0.08), ptrActive * 0.90);
+    worldYaw += (desiredWorldYaw - worldYaw) * camSmooth;
+    worldPitch += (desiredWorldPitch - worldPitch) * camSmooth;
+
+    const idleSkullYaw = -0.10 + Math.sin(simTime * 0.24) * 0.065;
+    const idleSkullPitch = 0.05 + Math.cos(simTime * 0.19) * 0.03;
+    const desiredSkullYaw = mix(idleSkullYaw, clamp((ptrX - offX) * 0.34, -0.36, 0.36), ptrActive * 0.88);
+    const desiredSkullPitch = mix(idleSkullPitch, clamp(-(ptrY - offY) * 0.22 + 0.04, -0.20, 0.22), ptrActive * 0.88);
+    const skullSmooth = 1 - Math.exp(-dt * 4.4);
+    skullYaw += (desiredSkullYaw - skullYaw) * skullSmooth;
+    skullPitch += (desiredSkullPitch - skullPitch) * skullSmooth;
+
+    gl.clearDepth(1.0);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+
+    // PASS 1: Fullscreen volumetric cathedral shafts & floor chasm glow
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.useProgram(atmosProg);
+    gl.uniform1f(aLoc.uTime, simTime);
+    gl.uniform2f(aLoc.uResolution, width, height);
+    gl.uniform2f(aLoc.uCamShift, camShiftX, camShiftY);
+    gl.uniform1f(aLoc.uIntensity, intensity);
+    gl.bindVertexArray(atmosVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
+    // PASS 2: Shattered elliptic rings, receding perspective floor lattice, collapse rain
     gl.disable(gl.DEPTH_TEST);
-    gl.useProgram(rainProg);
-    gl.uniform1f(rLoc.uTime, simTime);
-    gl.uniform2f(rLoc.uResolution, width, height);
-    gl.uniform2f(rLoc.uPointer, ptrX, ptrY);
-    gl.uniform1f(rLoc.uPointerActive, ptrActive);
-    gl.uniform1f(rLoc.uIntensity, intensity);
-    gl.bindVertexArray(rainVao);
-    gl.drawArrays(gl.LINES, 0, rain.vertexCount);
+    gl.useProgram(linesProg);
+    gl.uniform1f(lLoc.uTime, simTime);
+    gl.uniform2f(lLoc.uResolution, width, height);
+    gl.uniform2f(lLoc.uWorldRot, worldYaw, worldPitch);
+    gl.uniform2f(lLoc.uCamShift, camShiftX, camShiftY);
+    gl.uniform2f(lLoc.uOffset, offX, offY);
+    gl.uniform1f(lLoc.uScale, scale);
+    gl.uniform2f(lLoc.uPointer, ptrX, ptrY);
+    gl.uniform1f(lLoc.uPointerActive, ptrActive);
+    gl.uniform1f(lLoc.uIntensity, intensity);
+    gl.bindVertexArray(linesVao);
+    gl.drawArrays(gl.LINES, 0, lines.vertexCount);
 
+    // PASS 3: Unified 3D sculpted particle world (skull, monoliths, ribs, cascades, floor ash, foreground bokeh)
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
-    gl.useProgram(skullProg);
-    gl.uniform1f(sLoc.uTime, simTime);
-    gl.uniform1f(sLoc.uDpr, dpr);
-    gl.uniform2f(sLoc.uResolution, width, height);
-    gl.uniform2f(sLoc.uRot, rotYaw, rotPitch);
-    gl.uniform2f(sLoc.uOffset, offX, offY);
-    gl.uniform1f(sLoc.uScale, scale);
-    gl.uniform2f(sLoc.uPointer, ptrX, ptrY);
-    gl.uniform2f(sLoc.uPointerVel, ptrVelX, ptrVelY);
-    gl.uniform1f(sLoc.uPointerActive, ptrActive);
-    gl.uniform1f(sLoc.uIntensity, intensity);
-    gl.bindVertexArray(skullVao);
-    gl.drawArrays(gl.POINTS, 0, skullCount);
+    gl.useProgram(worldProg);
+    gl.uniform1f(wLoc.uTime, simTime);
+    gl.uniform1f(wLoc.uDpr, dpr);
+    gl.uniform2f(wLoc.uResolution, width, height);
+    gl.uniform2f(wLoc.uWorldRot, worldYaw, worldPitch);
+    gl.uniform2f(wLoc.uSkullRot, skullYaw, skullPitch);
+    gl.uniform2f(wLoc.uCamShift, camShiftX, camShiftY);
+    gl.uniform2f(wLoc.uOffset, offX, offY);
+    gl.uniform1f(wLoc.uScale, scale);
+    gl.uniform2f(wLoc.uPointer, ptrX, ptrY);
+    gl.uniform2f(wLoc.uPointerVel, ptrVelX, ptrVelY);
+    gl.uniform1f(wLoc.uPointerActive, ptrActive);
+    gl.uniform1f(wLoc.uIntensity, intensity);
+    gl.bindVertexArray(worldVao);
+    gl.drawArrays(gl.POINTS, 0, worldCount);
     gl.bindVertexArray(null);
   }
 
