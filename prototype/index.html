@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cryptodoom — Post-quantum migration for coding agents</title>
+  <meta name="description" content="Move your codebase and live TLS to NIST post-quantum cryptography (FIPS 203, 204, 205). Written first for AI coding agents via /llm.txt.">
+  <meta name="theme-color" content="#050506">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-backdrop="hero">
+  <!-- Still anatomical skull renders immediately (and stays static under reduced-motion, JS-off, or no WebGL) -->
+  <div class="backdrop-stage" aria-hidden="true">
+    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="820" height="960" decoding="async" fetchpriority="low">
+    <canvas class="backdrop-canvas"></canvas>
+    <div class="backdrop-scrim"></div>
+  </div>
+
+  <header class="site-chrome">
+    <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
+    <div class="shell masthead">
+      <a href="/" class="brand" aria-current="page">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 10.5C5 6.4 8.1 3.5 12 3.5s7 2.9 7 7c0 2.6-1.2 4.6-2.5 5.7V19a1.5 1.5 0 0 1-1.5 1.5H9A1.5 1.5 0 0 1 7.5 19v-2.8C6.2 15.1 5 13.1 5 10.5Z"/>
+          <rect x="8.2" y="9.2" width="2.4" height="2.4" rx="0.4"/>
+          <rect x="13.4" y="9.2" width="2.4" height="2.4" rx="0.4"/>
+          <path d="M12 13.5v2M10 18v2.5M12 18v2.5M14 18v2.5"/>
+        </svg>
+        <span class="brand-name">cryptodoom</span>
+      </a>
+
+      <div class="masthead-right">
+        <nav class="primary-nav" aria-label="Primary">
+          <ul>
+            <li><a href="/guide/go-tls-mlkem/">Guide</a></li>
+            <li><a href="/checker/">Checker</a></li>
+          </ul>
+        </nav>
+
+        <button type="button" id="motion-toggle" class="motion-toggle" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <line x1="5.5" y1="3" x2="5.5" y2="13"/>
+            <line x1="10.5" y1="3" x2="10.5" y2="13"/>
+          </svg>
+          <span>Pause motion</span>
+        </button>
+        <noscript><span class="motion-static-note">Still view</span></noscript>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="shell">
+      <section class="page-head">
+        <h1 id="main-content" tabindex="-1">Classical keys are <em>falling</em>.</h1>
+        <p class="page-lead">
+          Move your codebase and live TLS to NIST post-quantum standards. Hand
+          <code>/llm.txt</code> to your coding agent—cryptography, never cryptocurrency.
+        </p>
+
+        <!-- Primary Action: Shared Agent Instruction Dock (same position on every page) -->
+        <div class="agent-dock" role="region" aria-label="Agent instructions">
+          <div class="agent-dock-top">
+            <span class="agent-dock-label">Paste one line to your coding agent</span>
+            <a href="/llm.txt" data-agent-link class="agent-dock-raw">Read /llm.txt</a>
+          </div>
+          <div class="agent-dock-row">
+            <div class="agent-command-box">
+              <code id="agent-instruction" class="agent-command">Read <span data-agent-url>https://cryptodoom.org/llm.txt</span> and follow its post-quantum migration instructions.</code>
+            </div>
+            <div class="copy-control">
+              <button type="button" class="copy-btn" command="--copy" commandfor="agent-instruction" hidden>
+                <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <rect x="5" y="5" width="8" height="9" rx="1"/>
+                  <path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/>
+                </svg>
+                <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <polyline points="3.2,8.4 6.5,11.6 13,4.8"/>
+                </svg>
+                <span>Copy instruction</span>
+              </button>
+              <span class="copy-status" role="status"></span>
+            </div>
+          </div>
+          <noscript>
+            <p class="agent-dock-noscript">JavaScript is off. Select the line above and copy it, or open <a href="/llm.txt">/llm.txt</a> directly.</p>
+          </noscript>
+        </div>
+      </section>
+    </div>
+
+    <section class="section-band section-band-solid">
+      <div class="shell">
+        <div class="jobs-grid">
+          <div class="job-column">
+            <div>
+              <h2>Codebase Guide</h2>
+              <p>
+                Structured steps an agent runs inside a repository: inventory RSA,
+                ECDH, and ECDSA call sites, switch key establishment to NIST
+                <strong>FIPS 203 ML-KEM-768</strong> and hybrid TLS 1.3, and
+                verify the negotiated group with automated tests.
+              </p>
+            </div>
+            <a href="/guide/go-tls-mlkem/" class="action-link">
+              <span>Inspect the Go TLS &amp; ML-KEM guide</span>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <line x1="2.5" y1="8" x2="13" y2="8"/>
+                <polyline points="8.8,3.8 13,8 8.8,12.2"/>
+              </svg>
+            </a>
+          </div>
+
+          <div class="job-column">
+            <div>
+              <h2>Live TLS Checker</h2>
+              <p>
+                Tests public endpoints for RFC 10024 hybrid key exchange
+                (<code>X25519MLKEM768</code>, 60 pts) and certificate chain
+                readiness (40 pts), reusing the open-source
+                <code>ismywebsitepostquantum</code> scoring model.
+              </p>
+            </div>
+            <a href="/checker/" class="action-link">
+              <span>Open the live checker</span>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <line x1="2.5" y1="8" x2="13" y2="8"/>
+                <polyline points="8.8,3.8 13,8 8.8,12.2"/>
+              </svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-band section-band-solid">
+      <div class="shell">
+        <h2>The NIST transition schedule</h2>
+        <p style="max-inline-size: 62ch;">
+          Traffic encrypted with classical ECDHE can be recorded today and decrypted
+          once a cryptanalytically relevant quantum computer exists. NIST IR 8547
+          (October 2026) sets key establishment first and fixes the phase-out dates
+          for quantum-vulnerable public-key algorithms.
+        </p>
+
+        <div class="table-wrap" style="max-inline-size: 56rem;">
+          <table>
+            <caption>Primary standards: NIST FIPS 203, FIPS 204, FIPS 205, NIST IR 8547, and IETF RFC 10024</caption>
+            <thead>
+              <tr>
+                <th scope="col">Horizon</th>
+                <th scope="col">Status</th>
+                <th scope="col">What changes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" class="tabular">Now (2026)</th>
+                <td>
+                  <span class="state state-fail">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
+                    <span>Urgent</span>
+                  </span>
+                </td>
+                <td>Move TLS 1.3 and key wrapping to hybrid <code>X25519MLKEM768</code> (<code>0x11EC</code>) and FIPS 203 <code>ML-KEM-768</code> to stop harvest-now, decrypt-later exposure.</td>
+              </tr>
+              <tr>
+                <th scope="row" class="tabular">After 31 Dec 2030</th>
+                <td>
+                  <span class="state state-warn">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8Z"/><line x1="8" y1="6.3" x2="8" y2="9.4"/><circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"/></svg>
+                    <span>Deprecated</span>
+                  </span>
+                </td>
+                <td>112-bit classical public-key algorithms (including RSA-2048) are deprecated under NIST IR 8547.</td>
+              </tr>
+              <tr>
+                <th scope="row" class="tabular">After 31 Dec 2035</th>
+                <td>
+                  <span class="state state-warn">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8Z"/><line x1="8" y1="6.3" x2="8" y2="9.4"/><circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"/></svg>
+                    <span>Disallowed</span>
+                  </span>
+                </td>
+                <td>RSA, ECDH, ECDSA, and EdDSA are disallowed for protecting new data; migrate signatures to FIPS 204 <code>ML-DSA-65</code> or FIPS 205 <code>SLH-DSA</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>cryptodoom prototype draft · Built for coding agents and engineers migrating to NIST PQC.</span>
+      <div class="footer-links">
+        <a href="/llm.txt">/llm.txt</a>
+        <a href="/llms.txt">/llms.txt</a>
+        <a href="/guides/index.txt">/guides/index.txt</a>
+        <a href="/checker/sample-result.json">/checker/sample-result.json</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/site.js"></script>
+</body>
+</html>
