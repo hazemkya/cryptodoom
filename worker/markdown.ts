@@ -13,11 +13,11 @@ export function formatReportMarkdown(r: ProbeReport): string {
   const lines: string[] = [
     `# Post-Quantum Readiness Check: ${cleanInline(r.host)}`,
     "",
-    `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100) — ${cleanInline(r.status_label, 60)}`,
+    `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100), ${cleanInline(r.status_label, 60)}`,
     `- **Verdict:** ${cleanInline(r.verdict, 320)}`,
     `- **Checked at:** ${cleanInline(r.checked_at, 40)} (${r.duration_ms} ms)`,
-    `- **Traffic encryption:** ${r.breakdown.traffic_encryption.score} / ${r.breakdown.traffic_encryption.max} — ${cleanInline(r.breakdown.traffic_encryption.detail, 320)}`,
-    `- **Certificate chain:** ${r.breakdown.certificate_chain.score} / ${r.breakdown.certificate_chain.max} — ${cleanInline(r.breakdown.certificate_chain.detail, 320)}`,
+    `- **Traffic encryption:** ${r.breakdown.traffic_encryption.score} / ${r.breakdown.traffic_encryption.max}. ${cleanInline(r.breakdown.traffic_encryption.detail, 320)}`,
+    `- **Certificate chain:** ${r.breakdown.certificate_chain.score} / ${r.breakdown.certificate_chain.max}. ${cleanInline(r.breakdown.certificate_chain.detail, 320)}`,
     "",
     "## TLS 1.3 & Protocol Summary",
     "",
@@ -28,7 +28,7 @@ export function formatReportMarkdown(r: ProbeReport): string {
   ];
 
   if (r.tls.cdn_edge_only && r.tls.edge_provider) {
-    lines.push(`- **CDN edge caveat:** ${cleanInline(r.tls.edge_provider, 60)} edge detected — origin & internal services require separate verification.`);
+    lines.push(`- **CDN edge caveat:** ${cleanInline(r.tls.edge_provider, 60)} edge detected. Verify origin and internal services separately.`);
   }
 
   if (r.http3?.advertised) {
