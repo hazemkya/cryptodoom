@@ -51,9 +51,11 @@ someone else's product.
 
 ## Commands
 
-The project is not scaffolded yet, so there are no install, start, or check
-commands. Add them here once scaffolded, listing only commands that have been
-run and work.
+- Install JS dependencies: `pnpm install`
+- Run all tests and typechecks: `pnpm test` (`go test -race ./...`, `pnpm test:worker`, `pnpm test:ui`, `pnpm typecheck`)
+- Run local Go CLI against a host: `go run ./cmd/cryptodoom check <host> [--allow-private] [--ssh] [--json]`
+- Run local Cloudflare dev server: `pnpm dev`
+- Deploy Worker + Go 1.27 Container to Cloudflare (`cryptodoom.hazem.sa`): `pnpm run deploy`
 
 ## Verification
 

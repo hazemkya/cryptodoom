@@ -1,0 +1,334 @@
+import { getRandom } from "@cloudflare/containers";
+import { Hono } from "hono";
+import { z } from "zod";
+import { ProbeContainer } from "./container.ts";
+import { formatReportMarkdown } from "./markdown.ts";
+import { buildMcpHandler } from "./mcp.ts";
+import type { Env, ProbeReport } from "./types.ts";
+import { prefersMarkdown, problemResponse, validatePublicHost } from "./validation.ts";
+
+const CACHE_TTL_SECONDS = 300; // 5-minute edge cache per (host, include_ssh)
+const CONTAINER_POOL_SIZE = 2;
+
+const postCheckSchema = z.object({
+  host: z.string(),
+  include_ssh: z.boolean().optional(),
+  ssh: z.boolean().optional(),
+  refresh: z.boolean().optional(),
+  format: z.enum(["json", "md", "markdown"]).optional(),
+});
+
+const app = new Hono<{ Bindings: Env }>();
+
+// Baseline security headers on every Worker-served response.
+app.use("*", async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("X-Frame-Options", "DENY");
+});
+
+app.onError((err, c) => {
+  if (new URL(c.req.url).pathname.startsWith("/api/")) {
+    return problemResponse(500, "internal-error", "Internal Server Error", err.message || "Unexpected error.");
+  }
+  return new Response("Internal Server Error", { status: 500 });
+});
+
+app.get("/health", (c) =>
+  c.json({
+    status: "ok",
+    service: "cryptodoom",
+    engine: "go1.27-container",
+  }),
+);
+
+type WaitUntilCtx = { waitUntil(promise: Promise<unknown>): void };
+
+async function executeCheck(
+  env: Env,
+  ctx: WaitUntilCtx,
+  origin: string,
+  clientIP: string,
+  opts: { host: string; includeSSH: boolean; refresh: boolean },
+): Promise<
+  | { ok: true; report: ProbeReport; cached: boolean }
+  | { ok: false; status: number; slug: string; title: string; detail: string; retryAfter?: string }
+> {
+  // Use the Worker's real origin so Cloudflare's zone-scoped caches.default persists entries reliably.
+  const cacheKeyUrl = `${origin}/__cache/v1/check?host=${encodeURIComponent(opts.host)}&ssh=${opts.includeSSH ? "1" : "0"}`;
+  const cacheReq = new Request(cacheKeyUrl, { method: "GET" });
+  const edgeCache = caches.default;
+
+  if (!opts.refresh) {
+    const hit = await edgeCache.match(cacheReq);
+    if (hit) {
+      const report = (await hit.json()) as ProbeReport;
+      return { ok: true, report, cached: true };
+    }
+  }
+
+  // Enforce per-IP limit FIRST so a rate-limited IP cannot burn per-host tokens for legitimate users.
+  const ipLimit = await env.CHECK_IP_LIMITER.limit({ key: clientIP });
+  if (!ipLimit.success) {
+    return {
+      ok: false,
+      status: 429,
+      slug: "rate-limited",
+      title: "Too Many Requests",
+      detail: "Per-IP scan rate limit exceeded (30 checks per minute). Retry in 60 seconds or use the local cryptodoom CLI.",
+      retryAfter: "60",
+    };
+  }
+
+  const hostLimit = await env.CHECK_HOST_LIMITER.limit({ key: opts.host });
+  if (!hostLimit.success) {
+    return {
+      ok: false,
+      status: 429,
+      slug: "target-rate-limited",
+      title: "Target Rate Limit Exceeded",
+      detail: `Too many uncached scans for ${opts.host} (10 per minute). Omit refresh=true to read the cached result.`,
+      retryAfter: "60",
+    };
+  }
+
+  const container = await getRandom(env.PROBE_CONTAINER, CONTAINER_POOL_SIZE);
+  let upstream: Response;
+  try {
+    upstream = await container.fetch("http://probe/probe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        host: opts.host,
+        include_ssh: opts.includeSSH,
+      }),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      slug: "probe-unavailable",
+      title: "Probe Engine Unavailable",
+      detail: err instanceof Error ? err.message : "Failed to contact probe container.",
+    };
+  }
+
+  if (!upstream.ok) {
+    const contentType = upstream.headers.get("content-type") ?? "";
+    const retryAfter = upstream.headers.get("retry-after") ?? undefined;
+    if (contentType.includes("json")) {
+      try {
+        const prob = (await upstream.json()) as { type?: string; title?: string; detail?: string };
+        const slugMatch = typeof prob.type === "string" ? prob.type.match(/\/problems\/([a-z0-9-]+)$/) : null;
+        return {
+          ok: false,
+          status: upstream.status >= 400 && upstream.status < 500 ? upstream.status : upstream.status === 503 ? 503 : 502,
+          slug: slugMatch?.[1] ?? "probe-error",
+          title: prob.title ?? "Probe Error",
+          detail: prob.detail ?? `Probe returned HTTP ${upstream.status}`,
+          retryAfter,
+        };
+      } catch {
+        // fall through to generic error
+      }
+    } else {
+      await upstream.body?.cancel();
+    }
+    return {
+      ok: false,
+      status: upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502,
+      slug: "probe-error",
+      title: "Probe Error",
+      detail: `Probe container returned HTTP ${upstream.status}.`,
+      retryAfter,
+    };
+  }
+
+  let report: ProbeReport;
+  try {
+    report = (await upstream.json()) as ProbeReport;
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      slug: "probe-invalid-json",
+      title: "Invalid Probe Response",
+      detail: "Probe container returned malformed JSON.",
+    };
+  }
+
+  // Store successful reachable results in Cloudflare edge cache for 5 minutes.
+  if (report.tls?.reachable) {
+    const toCache = new Response(JSON.stringify(report), {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": `public, max-age=${CACHE_TTL_SECONDS}`,
+      },
+    });
+    ctx.waitUntil(edgeCache.put(cacheReq, toCache));
+  }
+
+  return { ok: true, report, cached: false };
+}
+
+function getClientIP(req: Request): string {
+  return req.headers.get("CF-Connecting-IP") ?? req.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ?? "unknown";
+}
+
+async function handleCheckRequest(
+  c: {
+    req: { raw: Request; url: string; query(name: string): string | undefined };
+    env: Env;
+    executionCtx: WaitUntilCtx;
+  },
+  rawHost: string | undefined,
+  includeSSH: boolean,
+  refresh: boolean,
+  formatParam: string | undefined,
+): Promise<Response> {
+  const valid = validatePublicHost(rawHost);
+  if (!valid.ok) {
+    return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
+  }
+
+  const origin = new URL(c.req.url).origin;
+  const result = await executeCheck(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
+    host: valid.host,
+    includeSSH,
+    refresh,
+  });
+
+  if (!result.ok) {
+    return problemResponse(
+      result.status,
+      result.slug,
+      result.title,
+      result.detail,
+      result.retryAfter ? { "Retry-After": result.retryAfter } : undefined,
+    );
+  }
+
+  // Never let browser or proxy caches store refresh=true requests or unreachable error reports.
+  const cacheControl =
+    refresh || !result.report.tls?.reachable ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`;
+
+  const wantMd = formatParam === "md" || formatParam === "markdown" || prefersMarkdown(c.req.raw.headers.get("Accept"));
+  if (wantMd) {
+    return new Response(formatReportMarkdown(result.report), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Cache-Control": cacheControl,
+        "X-Cryptodoom-Cache": result.cached ? "HIT" : "MISS",
+        Vary: "Accept",
+      },
+    });
+  }
+
+  return new Response(JSON.stringify(result.report), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": cacheControl,
+      "X-Cryptodoom-Cache": result.cached ? "HIT" : "MISS",
+      Vary: "Accept",
+    },
+  });
+}
+
+// GET & POST /api/v1/check (+ /api/check alias)
+for (const path of ["/api/v1/check", "/api/check"]) {
+  app.get(path, async (c) => {
+    const rawHost = c.req.query("host");
+    const sshParam = (c.req.query("ssh") ?? c.req.query("include_ssh") ?? "").toLowerCase();
+    const includeSSH = sshParam === "1" || sshParam === "true";
+    const refreshParam = (c.req.query("refresh") ?? "").toLowerCase();
+    const refresh = refreshParam === "1" || refreshParam === "true";
+    const format = c.req.query("format")?.toLowerCase();
+    return handleCheckRequest(c, rawHost, includeSSH, refresh, format);
+  });
+
+  app.post(path, async (c) => {
+    let rawJson: unknown;
+    try {
+      rawJson = await c.req.json();
+    } catch {
+      return problemResponse(400, "invalid-json", "Invalid JSON", 'Send a JSON body like {"host":"example.com"}.');
+    }
+    const parsed = postCheckSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return problemResponse(
+        400,
+        "invalid-body",
+        "Invalid Request Body",
+        'Expected JSON object {"host": string, "include_ssh"?: boolean, "refresh"?: boolean, "format"?: "json"|"md"}.',
+      );
+    }
+    const body = parsed.data;
+    return handleCheckRequest(
+      c,
+      body.host,
+      Boolean(body.include_ssh ?? body.ssh),
+      Boolean(body.refresh),
+      body.format,
+    );
+  });
+
+  app.all(path, () =>
+    problemResponse(405, "method-not-allowed", "Method Not Allowed", "Use GET or POST on this endpoint.", {
+      Allow: "GET, POST",
+    }),
+  );
+}
+
+app.all("/api/*", () =>
+  problemResponse(404, "not-found", "Not Found", "Unknown API route. Use GET or POST /api/v1/check?host=<domain>."),
+);
+
+// Stateless Remote MCP endpoint (/mcp) for AI coding agents.
+app.all("/mcp", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const clientIP = getClientIP(c.req.raw);
+  const handler = buildMcpHandler(c.env, origin, async (opts) => {
+    const res = await executeCheck(c.env, c.executionCtx, origin, clientIP, opts);
+    if (!res.ok) {
+      return { ok: false, status: res.status, detail: res.detail };
+    }
+    return { ok: true, report: res.report, cached: res.cached };
+  });
+  return handler(c.req.raw, c.env, c.executionCtx as unknown as ExecutionContext);
+});
+
+// Agent-friendly Markdown content negotiation on HTML pages.
+const MARKDOWN_ROUTES: Record<string, string> = {
+  "/": "/llms.txt",
+  "/guide": "/guides/index.txt",
+  "/guide/": "/guides/index.txt",
+  "/guide/go-tls-mlkem": "/guides/go-tls-mlkem.md",
+  "/guide/go-tls-mlkem/": "/guides/go-tls-mlkem.md",
+};
+
+app.get("*", async (c) => {
+  const url = new URL(c.req.url);
+  const mdPath = MARKDOWN_ROUTES[url.pathname];
+  if (mdPath && prefersMarkdown(c.req.raw.headers.get("Accept"))) {
+    const asset = await c.env.ASSETS.fetch(new Request(`${url.origin}${mdPath}`));
+    if (asset.ok) {
+      const headers = new Headers(asset.headers);
+      headers.set("Content-Type", "text/markdown; charset=utf-8");
+      headers.set("Vary", "Accept");
+      return new Response(asset.body, { status: 200, headers });
+    }
+  }
+  const res = await c.env.ASSETS.fetch(c.req.raw);
+  if (mdPath) {
+    const headers = new Headers(res.headers);
+    headers.append("Vary", "Accept");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  }
+  return res;
+});
+
+export { ProbeContainer };
+export default app;
