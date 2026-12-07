@@ -504,6 +504,9 @@ uniform float uTime;
 uniform vec2 uResolution;
 uniform vec2 uCamShift;
 uniform float uIntensity;
+uniform float uPulse;
+uniform vec3 uPulseColor;
+uniform vec2 uPulseOrigin;
 out vec4 fragColor;
 
 void main() {
@@ -519,8 +522,9 @@ void main() {
   float rayA = sin((ux * 1.9 + v * 0.85) * 2.6 + 0.5 + drift) * 0.5 + 0.5;
   float rayB = sin((ux * 1.3 - v * 0.72) * 3.4 - 1.1 - drift * 0.75) * 0.5 + 0.5;
   float rayC = sin((ux * 3.1 + v * 1.15) * 2.0 + 2.4 + drift * 0.5) * 0.5 + 0.5;
+  float rayB2 = rayB * rayB;
   float topFalloff = smoothstep(-0.62, 1.0, v);
-  float shafts = (pow(rayA, 3.2) * 0.088 + pow(rayB, 4.0) * 0.064 + pow(rayC, 5.5) * 0.044) * topFalloff;
+  float shafts = (pow(max(rayA, 1e-4), 3.2) * 0.088 + (rayB2 * rayB2) * 0.064 + pow(max(rayC, 1e-4), 5.5) * 0.044) * topFalloff;
   col += vec3(0.96, 0.93, 0.89) * shafts * uIntensity;
 
   // Crimson ember chasm glow rising slowly from below the fractured floor
@@ -529,8 +533,18 @@ void main() {
   col += vec3(0.16, 0.026, 0.022) * floorGlow * uIntensity;
 
   // Core vault depth haze separating skull & flanking monoliths from deep black
-  float coreHaze = exp(-((ux * ux) * 0.52 + pow(v - 0.12, 2.0) * 1.35)) * 0.068;
+  float dy = v - 0.12;
+  float coreHaze = exp(-((ux * ux) * 0.52 + (dy * dy) * 1.35)) * 0.068;
   col += vec3(0.96, 0.91, 0.89) * coreHaze * uIntensity;
+
+  // Single decaying semantic verdict or touch-tap ripple wave
+  if (uPulse > 0.002) {
+    vec2 pDelta = vec2((ux - uPulseOrigin.x * aspect) * 0.78, v - uPulseOrigin.y);
+    float waveR = length(pDelta);
+    float rw = (waveR - (1.0 - uPulse) * 1.65) * 3.8;
+    float ring = exp(-(rw * rw));
+    col += uPulseColor * (ring * 0.16 + coreHaze * 1.2) * uPulse * uIntensity;
+  }
 
   fragColor = vec4(col, 1.0);
 }
@@ -734,17 +748,17 @@ void main() {
     vec3 n2 = vec3(n1.x, n1.y * cp - n1.z * sp, n1.y * sp + n1.z * cp);
 
     float keyLight = max(0.0, dot(n2, normalize(vec3(-0.36, 0.48, 0.80))));
-    float rimLight = pow(clamp(1.0 - max(0.0, n2.z), 0.0, 1.0), 1.9) * max(0.0, n2.x * 0.86 + n2.y * 0.22 + 0.26);
+    float rimLight = pow(max(1.0 - max(0.0, n2.z), 1e-4), 1.9) * max(0.0, n2.x * 0.86 + n2.y * 0.22 + 0.26);
     float fillLight = max(0.0, dot(n2, normalize(vec3(0.22, -0.30, 0.65)))) * 0.16;
-    float aoCurve = pow(ao, 1.6);
+    float aoCurve = pow(max(ao, 1e-4), 1.6);
     float lattice = 0.90 + 0.10 * cos(aPos.x * 48.0) * cos(aPos.y * 48.0);
-    float lum = clamp((0.02 + pow(keyLight, 1.08) * 1.18 + rimLight * 0.74 + fillLight) * aoCurve * lattice, 0.01, 1.25);
+    float lum = clamp((0.02 + pow(max(keyLight, 1e-4), 1.08) * 1.18 + rimLight * 0.74 + fillLight) * aoCurve * lattice, 0.01, 1.25);
 
     float frontVis = smoothstep(-0.26, 0.06, n2.z);
     col = mix(vec3(0.06, 0.06, 0.075), vec3(0.99, 0.97, 0.93), clamp(lum, 0.0, 1.0));
     col = mix(col, vec3(1.0, 0.23, 0.18), clamp(ember, 0.0, 1.0));
 
-    float fallFade = (role > 0.5 && role < 2.5) ? pow(1.0 - fallT, 1.08) : 1.0;
+    float fallFade = (role > 0.5 && role < 2.5) ? pow(max(1.0 - fallT, 1e-4), 1.08) : 1.0;
     alpha = mix(0.64, 0.99, clamp(lum * 1.15 + ember, 0.0, 1.0)) * fallFade * frontVis;
     if (role > 0.5 && role < 1.5) alpha *= 0.90;
     sizePx = mix(2.3, 4.3, clamp(lum, 0.0, 1.0)) * mix(1.0, 0.66, fallT) + ember * 1.1;
@@ -786,7 +800,7 @@ void main() {
 
     float ember = smoothstep(0.32, 0.0, fallT) * step(0.42, m1);
     col = mix(vec3(0.93, 0.91, 0.86), vec3(1.0, 0.23, 0.18), ember);
-    alpha = pow(1.0 - fallT, 1.15) * depthAtten * 0.78;
+    alpha = pow(max(1.0 - fallT, 1e-4), 1.15) * depthAtten * 0.78;
     sizePx = mix(2.7, 1.4, fallT) + ember * 0.6;
     soft = 0.42;
 
@@ -1019,6 +1033,9 @@ export async function mountOssuary(canvas, options = {}) {
     uResolution: gl.getUniformLocation(atmosProg, 'uResolution'),
     uCamShift: gl.getUniformLocation(atmosProg, 'uCamShift'),
     uIntensity: gl.getUniformLocation(atmosProg, 'uIntensity'),
+    uPulse: gl.getUniformLocation(atmosProg, 'uPulse'),
+    uPulseColor: gl.getUniformLocation(atmosProg, 'uPulseColor'),
+    uPulseOrigin: gl.getUniformLocation(atmosProg, 'uPulseOrigin'),
   };
   const lLoc = {
     uTime: gl.getUniformLocation(linesProg, 'uTime'),
@@ -1066,10 +1083,16 @@ export async function mountOssuary(canvas, options = {}) {
   let ptrVelX = 0.0, ptrVelY = 0.0;
   let ptrActive = 0.0;
   let targetActive = 0.0;
+  let touchWake = 0.0;
 
   let camShiftX = 0.0, camShiftY = 0.0;
   let worldYaw = 0.0, worldPitch = 0.0;
   let skullYaw = -0.10, skullPitch = 0.05;
+
+  let smoothHeroScroll = 0.0;
+  let smoothDocScroll = 0.0;
+  let scrollVel = 0.0;
+  let lastScrollY = window.scrollY || 0;
 
   let simTime = 0.0;
   let lastFrameTs = 0.0;
@@ -1078,21 +1101,61 @@ export async function mountOssuary(canvas, options = {}) {
   let visibleInViewport = true;
   let tabHidden = document.hidden;
   let contextLost = false;
+  let scanBoost = 0.0;
+  let targetScanBoost = 0.0;
+  let pulseEnergy = 0.0;
+  let pulseColor = [0.96, 0.93, 0.89];
+  let pulseOrigin = [0.0, 0.08];
+
+  const coarseQuery = window.matchMedia?.('(pointer: coarse)');
+
+  function eventToNdc(e) {
+    const rect = canvas.getBoundingClientRect();
+    return [
+      ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
+      -(((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 - 1),
+    ];
+  }
+
+  function onPointerDown(e) {
+    if (e.pointerType === 'mouse') return;
+    const [nx, ny] = eventToNdc(e);
+    targetPtrX = ptrX = prevPtrX = nx;
+    targetPtrY = ptrY = prevPtrY = ny;
+    touchWake = 1.0;
+    if (pulseEnergy < 0.48) {
+      pulseColor = [1.0, 0.30, 0.22];
+      pulseOrigin = [nx, ny];
+      pulseEnergy = 0.54;
+    }
+  }
 
   function onPointerMove(e) {
-    const rect = canvas.getBoundingClientRect();
-    targetPtrX = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
-    targetPtrY = -(((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 - 1);
-    targetActive = e.pointerType === 'touch' ? 0.65 : 1.0;
+    const [nx, ny] = eventToNdc(e);
+    targetPtrX = nx;
+    targetPtrY = ny;
+    if (e.pointerType === 'mouse') {
+      targetActive = 1.0;
+    } else {
+      touchWake = Math.max(touchWake, 0.88);
+    }
   }
 
   function onPointerLeave() {
     targetActive = 0.0;
   }
 
+  function onPageShow() {
+    resize();
+    syncLoop();
+  }
+
+  window.addEventListener('pointerdown', onPointerDown, { passive: true });
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   document.addEventListener('pointerleave', onPointerLeave, { passive: true });
   window.addEventListener('resize', resize, { passive: true });
+  window.addEventListener('pageshow', onPageShow, { passive: true });
+  window.visualViewport?.addEventListener('resize', resize, { passive: true });
 
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
@@ -1115,7 +1178,14 @@ export async function mountOssuary(canvas, options = {}) {
 
   function renderFrame(dt) {
     if (contextLost) return;
-    simTime += dt * (mode === 'receded' ? 0.50 : 1.0);
+    scanBoost += (targetScanBoost - scanBoost) * (1 - Math.exp(-dt * 4.0));
+    pulseEnergy *= Math.exp(-dt * 3.4);
+    if (pulseEnergy < 0.002) pulseEnergy = 0.0;
+    touchWake *= Math.exp(-dt * 1.35);
+    if (touchWake < 0.004) touchWake = 0.0;
+
+    const baseRate = mode === 'receded' ? 0.55 : 1.0;
+    simTime += dt * baseRate * (1.0 + scanBoost * 0.55 + pulseEnergy * 0.35);
 
     const smooth = 1 - Math.exp(-dt * 8.5);
     ptrX += (targetPtrX - ptrX) * smooth;
@@ -1125,54 +1195,69 @@ export async function mountOssuary(canvas, options = {}) {
     prevPtrX = ptrX;
     prevPtrY = ptrY;
     ptrActive += (targetActive - ptrActive) * (1 - Math.exp(-dt * 4.5));
+    const effectiveActive = Math.max(ptrActive, touchWake);
 
     const cssW = width / dpr;
     const cssH = Math.max(height / dpr, 1);
+    const isCoarse = Boolean(coarseQuery?.matches) || cssW < 760;
+
+    const curScrollY = window.scrollY || 0;
+    const maxDocScroll = Math.max(document.documentElement.scrollHeight - cssH, 1);
+    const rawDocScroll = clamp(curScrollY / maxDocScroll, 0, 1);
+    const rawHeroScroll = clamp(curScrollY / Math.max(cssH * 0.75, 1), 0, 1);
+    const scrollSmooth = 1 - Math.exp(-dt * 7.5);
+    smoothHeroScroll += (rawHeroScroll - smoothHeroScroll) * scrollSmooth;
+    smoothDocScroll += (rawDocScroll - smoothDocScroll) * scrollSmooth;
+    const instVel = clamp((curScrollY - lastScrollY) / cssH, -0.35, 0.35);
+    lastScrollY = curScrollY;
+    scrollVel = scrollVel * Math.exp(-dt * 6.5) + instVel * 0.38;
 
     let offX = 0.0, offY = 0.07, scale = 1.04, intensity = 1.0;
     if (mode === 'receded') {
       offX = cssW < 760 ? 0.0 : 0.34;
-      offY = 0.04;
-      scale = cssW < 760 ? 0.62 : 0.88;
-      intensity = cssW < 760 ? 0.14 : 0.24;
+      offY = 0.04 + (smoothDocScroll - 0.5) * 0.08;
+      scale = cssW < 760 ? 0.68 : 0.88;
+      intensity = cssW < 760 ? 0.17 : 0.24;
     } else {
-      const scrollRatio = clamp(window.scrollY / (cssH * 0.85), 0, 1);
       if (cssW < 640) {
         offX = 0.0;
-        offY = 0.06;
-        scale = 0.68;
-        intensity = mix(1.0, 0.20, scrollRatio);
+        offY = mix(0.16, 0.05, smoothHeroScroll) + (smoothDocScroll - 0.5) * 0.04;
+        scale = mix(0.74, 0.84, smoothHeroScroll);
+        intensity = mix(1.0, 0.44, smoothHeroScroll);
       } else if (cssW < 1024) {
         offX = 0.0;
-        offY = 0.07;
-        scale = 0.90;
-        intensity = mix(1.0, 0.22, scrollRatio);
+        offY = mix(0.07, 0.03, smoothHeroScroll) + (smoothDocScroll - 0.5) * 0.05;
+        scale = mix(0.90, 0.98, smoothHeroScroll);
+        intensity = mix(1.0, 0.48, smoothHeroScroll);
       } else {
         offX = 0.0;
-        offY = 0.07;
-        scale = 1.04;
-        intensity = mix(1.0, 0.22, scrollRatio);
+        offY = mix(0.07, 0.03, smoothHeroScroll) + (smoothDocScroll - 0.5) * 0.05;
+        scale = mix(1.04, 1.16, smoothHeroScroll);
+        intensity = mix(1.0, 0.50, smoothHeroScroll);
       }
     }
 
-    // Whole-environment 3D camera shift & orbit responding to pointer
-    const idleCamX = Math.sin(simTime * 0.19) * 0.06;
-    const idleCamY = Math.cos(simTime * 0.15) * 0.03;
-    const desiredCamX = mix(idleCamX, clamp(ptrX * 0.28, -0.30, 0.30), ptrActive * 0.92);
-    const desiredCamY = mix(idleCamY, clamp(ptrY * 0.15, -0.16, 0.16), ptrActive * 0.92);
+    // Whole-environment 3D camera shift & orbit responding to pointer, scroll, and mobile ambient drift
+    const idleMul = isCoarse ? 2.1 : 1.15;
+    const idleCamX = Math.sin(simTime * 0.25) * 0.062 * idleMul;
+    const idleCamY = Math.cos(simTime * 0.19) * 0.030 * idleMul + scrollVel * 0.12;
+    const desiredCamX = mix(idleCamX, clamp(ptrX * 0.28, -0.30, 0.30), effectiveActive * 0.92);
+    const desiredCamY = mix(idleCamY, clamp(ptrY * 0.15, -0.16, 0.16), effectiveActive * 0.92);
     const camSmooth = 1 - Math.exp(-dt * 3.8);
     camShiftX += (desiredCamX - camShiftX) * camSmooth;
     camShiftY += (desiredCamY - camShiftY) * camSmooth;
 
-    const desiredWorldYaw = mix(Math.sin(simTime * 0.17) * 0.035, clamp(ptrX * 0.13, -0.14, 0.14), ptrActive * 0.90);
-    const desiredWorldPitch = mix(Math.cos(simTime * 0.14) * 0.02, clamp(-ptrY * 0.07, -0.08, 0.08), ptrActive * 0.90);
+    const scrollYaw = mode === 'receded' ? (smoothDocScroll - 0.5) * 0.11 : (smoothDocScroll - 0.35) * 0.14;
+    const scrollPitch = (mode === 'hero' ? smoothDocScroll * 0.11 : (smoothDocScroll - 0.5) * 0.05) + scrollVel * 0.14;
+    const desiredWorldYaw = mix(Math.sin(simTime * 0.22) * 0.036 * idleMul + scrollYaw, clamp(ptrX * 0.13, -0.14, 0.14), effectiveActive * 0.90);
+    const desiredWorldPitch = mix(Math.cos(simTime * 0.18) * 0.020 * idleMul + scrollPitch, clamp(-ptrY * 0.07, -0.08, 0.08), effectiveActive * 0.90);
     worldYaw += (desiredWorldYaw - worldYaw) * camSmooth;
     worldPitch += (desiredWorldPitch - worldPitch) * camSmooth;
 
-    const idleSkullYaw = -0.10 + Math.sin(simTime * 0.24) * 0.065;
-    const idleSkullPitch = 0.05 + Math.cos(simTime * 0.19) * 0.03;
-    const desiredSkullYaw = mix(idleSkullYaw, clamp((ptrX - offX) * 0.34, -0.36, 0.36), ptrActive * 0.88);
-    const desiredSkullPitch = mix(idleSkullPitch, clamp(-(ptrY - offY) * 0.22 + 0.04, -0.20, 0.22), ptrActive * 0.88);
+    const idleSkullYaw = -0.08 + Math.sin(simTime * 0.29) * 0.075 * idleMul + (mode === 'hero' ? (smoothDocScroll - 0.35) * 0.12 : 0.0);
+    const idleSkullPitch = 0.04 + Math.cos(simTime * 0.23) * 0.032 * idleMul + (mode === 'hero' ? smoothDocScroll * 0.09 : 0.0) + scrollVel * 0.16;
+    const desiredSkullYaw = mix(idleSkullYaw, clamp((ptrX - offX) * 0.34, -0.36, 0.36), effectiveActive * 0.88);
+    const desiredSkullPitch = mix(idleSkullPitch, clamp(-(ptrY - offY) * 0.22 + 0.04, -0.20, 0.22), effectiveActive * 0.88);
     const skullSmooth = 1 - Math.exp(-dt * 4.4);
     skullYaw += (desiredSkullYaw - skullYaw) * skullSmooth;
     skullPitch += (desiredSkullPitch - skullPitch) * skullSmooth;
@@ -1188,6 +1273,9 @@ export async function mountOssuary(canvas, options = {}) {
     gl.uniform2f(aLoc.uResolution, width, height);
     gl.uniform2f(aLoc.uCamShift, camShiftX, camShiftY);
     gl.uniform1f(aLoc.uIntensity, intensity);
+    gl.uniform1f(aLoc.uPulse, pulseEnergy);
+    gl.uniform3f(aLoc.uPulseColor, pulseColor[0], pulseColor[1], pulseColor[2]);
+    gl.uniform2f(aLoc.uPulseOrigin, pulseOrigin[0], pulseOrigin[1]);
     gl.bindVertexArray(atmosVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1204,7 +1292,7 @@ export async function mountOssuary(canvas, options = {}) {
     gl.uniform2f(lLoc.uOffset, offX, offY);
     gl.uniform1f(lLoc.uScale, scale);
     gl.uniform2f(lLoc.uPointer, ptrX, ptrY);
-    gl.uniform1f(lLoc.uPointerActive, ptrActive);
+    gl.uniform1f(lLoc.uPointerActive, effectiveActive);
     gl.uniform1f(lLoc.uIntensity, intensity);
     gl.bindVertexArray(linesVao);
     gl.drawArrays(gl.LINES, 0, lines.vertexCount);
@@ -1223,7 +1311,7 @@ export async function mountOssuary(canvas, options = {}) {
     gl.uniform1f(wLoc.uScale, scale);
     gl.uniform2f(wLoc.uPointer, ptrX, ptrY);
     gl.uniform2f(wLoc.uPointerVel, ptrVelX, ptrVelY);
-    gl.uniform1f(wLoc.uPointerActive, ptrActive);
+    gl.uniform1f(wLoc.uPointerActive, effectiveActive);
     gl.uniform1f(wLoc.uIntensity, intensity);
     gl.bindVertexArray(worldVao);
     gl.drawArrays(gl.POINTS, 0, worldCount);
@@ -1272,12 +1360,26 @@ export async function mountOssuary(canvas, options = {}) {
     isPaused() {
       return userPaused;
     },
+    setScanning(active) {
+      targetScanBoost = active ? 1.0 : 0.0;
+    },
+    pulse(tone) {
+      if (tone === 'pass') pulseColor = [0.29, 0.87, 0.50];
+      else if (tone === 'warn') pulseColor = [0.97, 0.72, 0.33];
+      else if (tone === 'fail') pulseColor = [1.0, 0.42, 0.38];
+      else pulseColor = [0.96, 0.93, 0.89];
+      pulseOrigin = [0.0, 0.08];
+      pulseEnergy = 1.0;
+    },
     destroy() {
       stopLoop();
       observer.disconnect();
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('pageshow', onPageShow);
+      window.visualViewport?.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibility);
     },
   };

@@ -58,12 +58,13 @@ cryptodoom runs our own Go 1.27 probe engine on Cloudflare Containers (reusing t
 #### Calling the live Checker API, Remote MCP server, or local CLI
 
 - **HTTP API (JSON or Markdown):**
-  - `GET https://cryptodoom.hazem.sa/api/v1/check?host=<domain>` (optional `&ssh=true` for opt-in port 22 pre-auth KEX, `&refresh=true` to bypass the 5-minute edge cache, `&format=md` or `Accept: text/markdown` for Markdown output).
+  - `GET https://cryptodoom.hazem.sa/api/v1/check?host=<domain>` (optional `&ssh=true` for same-host port 22 pre-auth KEX, `&refresh=true` to bypass the 5-minute edge cache, `&format=md` or `Accept: text/markdown` for Markdown output).
   - `POST https://cryptodoom.hazem.sa/api/v1/check` with JSON body `{"host":"example.com","include_ssh":false}`.
+  - **Standalone SSH endpoint:** `GET https://cryptodoom.hazem.sa/api/v1/ssh?target=<host-or-ip>` (accepts public hostnames, public IPv4/IPv6, `host:port`, or `ssh://user@host:port` on ports `22`, `443`, or `1024-65535`; also supports `POST /api/v1/ssh` with `{"target":"ssh.example.com:2222"}`, `&refresh=true`, and `&format=md`).
   - Errors follow RFC 9457 (`application/problem+json`). Hosted scans enforce dial-time SSRF protection (blocking private/loopback/metadata IPs and reserved suffixes) and per-IP/per-target rate limits.
 - **Remote MCP server (Streamable HTTP):**
   - Endpoint: `https://cryptodoom.hazem.sa/mcp`
-  - Tools: `check_domain` (`host`, optional `include_ssh`, `refresh`), `list_guides`, and `get_guide` (`path`).
+  - Tools: `check_domain` (`host`, optional `include_ssh`, `refresh`), `check_ssh` (`target`, optional `port`, `refresh`), `list_guides`, and `get_guide` (`path`).
 - **Local CLI (private origins, internal services, staging):**
   - Run the exact same Go 1.27 engine locally: `go run ./cmd/cryptodoom check <host> --allow-private [--port 443] [--ssh] [--json]`.
 
@@ -114,7 +115,8 @@ Machine-readable catalog, inventory procedure, and stack migration guides (Go, N
 Live multi-protocol HTTP API, Remote MCP server, and schema reference.
 
 - [Live checker API](/api/v1/check?host=cryptodoom.hazem.sa): Live Go 1.27 readiness probe (JSON or `Accept: text/markdown`)
-- [Remote MCP server](/mcp): Stateless Streamable HTTP MCP endpoint (`check_domain`, `list_guides`, `get_guide`)
+- [Standalone SSH checker API](/api/v1/ssh?target=github.com): Live Go 1.27 pre-auth SSH post-quantum probe for public hostnames, IPs, and ports `22`, `443`, or `1024-65535`
+- [Remote MCP server](/mcp): Stateless Streamable HTTP MCP endpoint (`check_domain`, `check_ssh`, `list_guides`, `get_guide`)
 - [Sample checker schema](/checker/sample-result.json): Static example fixture (`"prototype_sample": true`) documenting legacy/failing fields
 
 ## Web Pages

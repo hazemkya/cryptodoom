@@ -12,6 +12,7 @@ export interface Env {
 }
 
 export interface ScorePart {
+  label?: string;
   score: number;
   max: number;
   detail: string;
@@ -32,6 +33,7 @@ export interface Finding {
 
 export interface ProbeReport {
   schema_version: string;
+  mode?: "web" | "ssh";
   host: string;
   port: number;
   checked_at: string;

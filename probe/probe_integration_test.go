@@ -279,4 +279,27 @@ func TestProbeLocalMockSSHServer(t *testing.T) {
 	if len(res.AdvertisedKEX) == 0 {
 		t.Fatalf("expected kexTapConn to capture server advertised KEX algorithms")
 	}
+
+	// Standalone CheckSSH must score the mock RFC 10042 ML-KEM SSH server cleanly as Grade A (96/100).
+	rep, err := CheckSSH(context.Background(), Request{
+		Mode:         "ssh",
+		Host:         "127.0.0.1",
+		Port:         port,
+		AllowPrivate: true,
+	})
+	if err != nil {
+		t.Fatalf("CheckSSH failed: %v", err)
+	}
+	if rep.Mode != "ssh" || rep.Port != port {
+		t.Fatalf("expected mode=ssh port=%d, got mode=%q port=%d", port, rep.Mode, rep.Port)
+	}
+	if rep.Grade != "A" || rep.Score != 96 || rep.Tone != "pass" {
+		t.Fatalf("expected Grade A (96/100, pass), got Grade %s (%d/100, %s): %+v", rep.Grade, rep.Score, rep.Tone, rep.Findings)
+	}
+	if rep.Breakdown.TrafficEncryption.Label != "Key exchange" || rep.Breakdown.CertificateChain.Label != "Host keys and hygiene" {
+		t.Fatalf("unexpected SSH breakdown labels: %+v", rep.Breakdown)
+	}
+	if len(rep.OpenSSLVerifyCommands) < 2 {
+		t.Fatalf("expected OpenSSH verification commands, got %+v", rep.OpenSSLVerifyCommands)
+	}
 }

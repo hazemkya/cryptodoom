@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -260,6 +261,376 @@ func isPQSSHKEX(kex string) bool {
 		strings.HasPrefix(kex, "sntrup761")
 }
 
+func isMLKEMSSHKEX(kex string) bool {
+	return kex == ssh.KeyExchangeMLKEM768X25519 ||
+		strings.HasPrefix(kex, "mlkem768") ||
+		strings.HasPrefix(kex, "mlkem1024")
+}
+
 func isPQSSHHostKey(algo string) bool {
-	return strings.HasPrefix(algo, "ssh-mldsa")
+	return strings.HasPrefix(algo, "ssh-mldsa") && !strings.HasSuffix(algo, "@openssh.com")
+}
+
+// CheckSSH executes a standalone, SSRF-protected pre-auth SSH post-quantum check
+// against a hostname, public IPv4/IPv6 address, or host:port and returns a scored Report.
+func CheckSSH(ctx context.Context, req Request) (*Report, error) {
+	start := time.Now()
+	now := start.UTC()
+
+	host, port, err := CleanSSHTarget(req.Host, req.Port, req.AllowPrivate)
+	if err != nil {
+		return nil, err
+	}
+
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = 14 * time.Second
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var allowedPorts []uint16
+	if !req.AllowPrivate {
+		allowedPorts = []uint16{uint16(port)}
+	}
+	guard := newNetGuard(req.AllowPrivate, allowedPorts...)
+
+	ips, resolveErr := guard.resolveSafeIPs(runCtx, host, uint16(port))
+	if resolveErr != nil && isBlockedOrInvalid(resolveErr) {
+		return nil, resolveErr
+	}
+
+	ipStrings := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		ipStrings = append(ipStrings, ip.String())
+	}
+
+	targetDisplay := host
+	if port != 22 {
+		targetDisplay = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+
+	report := &Report{
+		SchemaVersion: SchemaVersion,
+		Mode:          "ssh",
+		Host:          host,
+		Port:          port,
+		CheckedAt:     now.Format(time.RFC3339),
+		ResolvedIPs:   ipStrings,
+		OpenSSLVerifyCommands: []string{
+			fmt.Sprintf("ssh -vvv -o BatchMode=yes -o PreferredAuthentications=none -o KexAlgorithms=mlkem768x25519-sha256 -p %d %s 2>&1 | grep -E 'kex: algorithm|host key algorithm'", port, host),
+			fmt.Sprintf("ssh -vvv -o BatchMode=yes -o PreferredAuthentications=none -o KexAlgorithms=curve25519-sha256 -p %d %s 2>&1 | grep -E 'kex: algorithm'", port, host),
+		},
+	}
+
+	if resolveErr != nil {
+		report.SSH = &SSHResult{
+			Checked: true,
+			Error:   resolveErr.Error(),
+		}
+		report.DurationMs = time.Since(start).Milliseconds()
+		scoreSSHReport(report, targetDisplay)
+		return report, nil
+	}
+
+	sshRes := probeSSH(runCtx, guard, host, port)
+	report.SSH = sshRes
+	report.DurationMs = time.Since(start).Milliseconds()
+	scoreSSHReport(report, targetDisplay)
+	return report, nil
+}
+
+func scoreSSHReport(r *Report, targetDisplay string) {
+	s := r.SSH
+	if s == nil {
+		s = &SSHResult{Checked: true, Error: "SSH probe did not run"}
+		r.SSH = s
+	}
+
+	var (
+		kexScore     int
+		hostKeyScore int
+		capF         bool
+		kexNotes     []string
+		hostKeyNotes []string
+		findings     []Finding
+		fixActions   []string
+	)
+
+	if !s.Reachable {
+		r.Score = 0
+		r.Grade = "F"
+		r.Status = "unreachable"
+		r.StatusLabel = "Unreachable"
+		r.Tone = "fail"
+		r.Verdict = fmt.Sprintf("Could not complete an SSH handshake on %s (%s).", targetDisplay, nonEmpty(s.Error, "connection failed"))
+		r.FixGoal = fmt.Sprintf("verify SSH reachability on %s and configure OpenSSH 10.6 with RFC 10042 mlkem768x25519-sha256", targetDisplay)
+		r.Breakdown = ScoreBreakdown{
+			TrafficEncryption: ScorePart{
+				Label:  "Key exchange",
+				Score:  0,
+				Max:    60,
+				Detail: fmt.Sprintf("SSH port %d unreachable (%s).", r.Port, nonEmpty(s.Error, "connection failed")),
+			},
+			CertificateChain: ScorePart{
+				Label:  "Host keys and hygiene",
+				Score:  0,
+				Max:    40,
+				Detail: "Host keys could not be inspected because SSH did not complete key exchange.",
+			},
+		}
+		r.Findings = []Finding{{
+			ID:       "ssh-unreachable",
+			Severity: "fail",
+			Label:    "Unreachable",
+			Impact:   "0 / 100",
+			Title:    fmt.Sprintf("SSH port %d did not respond on %s", r.Port, r.Host),
+			Detail:   nonEmpty(s.Error, "Connection timed out or was refused. Confirm the host/IP and port, or run the local cryptodoom CLI with --allow-private for private/VPN SSH hosts."),
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "SSH migration guide",
+		}}
+		r.ComplianceProfiles = buildSSHComplianceProfiles(r)
+		return
+	}
+
+	// --- Pillar 1: SSH Key Exchange (60 points) ---
+	switch {
+	case isMLKEMSSHKEX(s.NegotiatedKEX):
+		kexScore = 50
+		kexNotes = append(kexNotes, fmt.Sprintf("Negotiated %s (RFC 10042 hybrid ML-KEM)", s.NegotiatedKEX))
+	case s.IsPQKEX:
+		kexScore = 42
+		kexNotes = append(kexNotes, fmt.Sprintf("Negotiated pre-NIST hybrid %s", s.NegotiatedKEX))
+		findings = append(findings, Finding{
+			ID:       "ssh-prenist-sntrup",
+			Severity: "warn",
+			Label:    "Warning",
+			Impact:   "-8 pts",
+			Title:    fmt.Sprintf("SSH negotiated pre-NIST hybrid %s instead of ML-KEM", s.NegotiatedKEX),
+			Detail:   "Streamlined NTRU Prime is not a NIST FIPS 203 standard. Upgrade to OpenSSH 10.0+ (10.6 recommended) so RFC 10042 mlkem768x25519-sha256 is negotiated by default.",
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "SSH migration guide",
+		})
+		fixActions = append(fixActions, "upgrade SSH to negotiate RFC 10042 mlkem768x25519-sha256")
+	default:
+		kexScore = 10
+		kexNotes = append(kexNotes, fmt.Sprintf("Classical KEX only (%s)", nonEmpty(s.NegotiatedKEX, "unknown")))
+		findings = append(findings, Finding{
+			ID:       "ssh-classical-kex",
+			Severity: "fail",
+			Label:    "Vulnerable",
+			Impact:   "-40 pts",
+			Title:    fmt.Sprintf("SSH negotiated classical key exchange (%s)", nonEmpty(s.NegotiatedKEX, "unknown")),
+			Detail:   "Recorded SSH sessions using classical-only key exchange can be decrypted later. Upgrade to OpenSSH 10.6 (or Go x/crypto/ssh v0.42+) to enable RFC 10042 mlkem768x25519-sha256 by default.",
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "SSH migration guide",
+		})
+		fixActions = append(fixActions, "enable RFC 10042 mlkem768x25519-sha256 SSH key exchange")
+	}
+
+	if s.ClassicalFallbackOK {
+		kexScore += 10
+		kexNotes = append(kexNotes, "classical fallback OK")
+	} else {
+		kexNotes = append(kexNotes, "classical KEX fallback failed")
+		findings = append(findings, Finding{
+			ID:       "ssh-classical-fallback-failed",
+			Severity: "warn",
+			Label:    "Warning",
+			Impact:   "-10 pts",
+			Title:    "Classical SSH key-exchange fallback failed",
+			Detail:   "Older SSH clients without post-quantum support could not negotiate curve25519-sha256 or standard ECDH/DH fallback.",
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "SSH migration guide",
+		})
+		fixActions = append(fixActions, "keep classical curve25519-sha256 KEX fallback enabled")
+	}
+
+	var weakKEX, weakHostKeys []string
+	for _, alg := range s.WeakAlgorithms {
+		if strings.Contains(alg, "diffie-hellman") {
+			weakKEX = append(weakKEX, alg)
+		} else {
+			weakHostKeys = append(weakHostKeys, alg)
+		}
+	}
+
+	if len(weakKEX) > 0 {
+		kexScore = max(0, kexScore-12)
+		kexNotes = append(kexNotes, "weak SHA-1 KEX advertised")
+		findings = append(findings, Finding{
+			ID:       "ssh-weak-kex",
+			Severity: "fail",
+			Label:    "Weak KEX",
+			Impact:   "-12 pts",
+			Title:    fmt.Sprintf("Weak SHA-1 SSH key exchange advertised (%s)", strings.Join(weakKEX, ", ")),
+			Detail:   "Remove SHA-1 Diffie-Hellman groups from KexAlgorithms in sshd_config.",
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "SSH hardening steps",
+		})
+		fixActions = append(fixActions, "remove weak SHA-1 SSH key exchange algorithms")
+	}
+
+	// --- Pillar 2: Host Keys & Hygiene (40 points) ---
+	switch {
+	case s.IsPQHostKey:
+		hostKeyScore = 40
+		hostKeyNotes = append(hostKeyNotes, fmt.Sprintf("Post-quantum host key (%s)", s.HostKeyAlgorithm))
+	case s.HostKeyAlgorithm == "ssh-dss" || s.HostKeyAlgorithm == "ssh-rsa":
+		hostKeyScore = 12
+		if s.HostKeyAlgorithm == "ssh-dss" {
+			capF = true
+		}
+		hostKeyNotes = append(hostKeyNotes, fmt.Sprintf("Weak negotiated host key (%s)", s.HostKeyAlgorithm))
+	default:
+		hostKeyScore = 36
+		hostKeyNotes = append(hostKeyNotes, fmt.Sprintf("Modern classical host key (%s)", nonEmpty(s.HostKeyAlgorithm, "unknown")))
+		findings = append(findings, Finding{
+			ID:       "ssh-classical-hostkey-interim",
+			Severity: "info",
+			Label:    "Interim",
+			Impact:   "36 / 40",
+			Title:    fmt.Sprintf("Host key uses classical %s (acceptable interim posture)", nonEmpty(s.HostKeyAlgorithm, "unknown")),
+			Detail:   "Hybrid PQ key exchange protects session confidentiality today. Plan OpenSSH 10.6 ssh-mldsa44-ed25519 host keys ahead of the 2030 signature transition.",
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "OpenSSH 10.6 guide",
+		})
+	}
+
+	if len(s.LegacyExperimentalDrafts) > 0 {
+		hostKeyScore = max(0, hostKeyScore-10)
+		hostKeyNotes = append(hostKeyNotes, "deprecated @openssh.com ML-DSA drafts advertised")
+		findings = append(findings, Finding{
+			ID:       "ssh-experimental-mldsa",
+			Severity: "warn",
+			Label:    "Warning",
+			Impact:   "-10 pts",
+			Title:    "Deprecated OpenSSH 10.4 and 10.5 experimental @openssh.com ML-DSA algorithm advertised",
+			Detail:   "Found " + strings.Join(s.LegacyExperimentalDrafts, ", ") + ". OpenSSH 10.6 standardized ssh-mldsa44-ed25519 and drops the experimental @openssh.com names.",
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "OpenSSH 10.6 guide",
+		})
+		fixActions = append(fixActions, "replace deprecated @openssh.com experimental ML-DSA host keys with ssh-mldsa44-ed25519")
+	}
+
+	if len(weakHostKeys) > 0 {
+		hostKeyScore = max(0, hostKeyScore-12)
+		for _, k := range weakHostKeys {
+			if k == "ssh-dss" {
+				capF = true
+			}
+		}
+		hostKeyNotes = append(hostKeyNotes, fmt.Sprintf("weak host key algorithms advertised (%s)", strings.Join(weakHostKeys, ", ")))
+		findings = append(findings, Finding{
+			ID:       "ssh-weak-hostkeys",
+			Severity: "warn",
+			Label:    "Warning",
+			Impact:   "-12 pts",
+			Title:    fmt.Sprintf("Legacy weak host key algorithm advertised (%s)", strings.Join(weakHostKeys, ", ")),
+			Detail:   "Disable SHA-1 ssh-rsa and DSA ssh-dss host key algorithms in sshd_config; prefer ssh-ed25519, rsa-sha2-512, and OpenSSH 10.6 ssh-mldsa44-ed25519.",
+			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
+			FixLabel: "SSH hardening steps",
+		})
+		fixActions = append(fixActions, "disable weak ssh-rsa and ssh-dss host key algorithms")
+	}
+
+	total := kexScore + hostKeyScore
+	grade := computeGrade(total, s.IsPQHostKey, capF)
+
+	r.Score = total
+	r.Grade = grade
+	r.Breakdown = ScoreBreakdown{
+		TrafficEncryption: ScorePart{
+			Label:  "Key exchange",
+			Score:  kexScore,
+			Max:    60,
+			Detail: strings.Join(kexNotes, "; ") + ".",
+		},
+		CertificateChain: ScorePart{
+			Label:  "Host keys and hygiene",
+			Score:  hostKeyScore,
+			Max:    40,
+			Detail: strings.Join(hostKeyNotes, "; ") + ".",
+		},
+	}
+	r.Findings = findings
+
+	switch {
+	case grade == "A+" || grade == "A":
+		r.Status = "ready"
+		r.StatusLabel = "Ready"
+		r.Tone = "pass"
+		r.Verdict = fmt.Sprintf("SSH on %s negotiates %s with %s host key and classical fallback.", targetDisplay, s.NegotiatedKEX, nonEmpty(s.HostKeyAlgorithm, "modern"))
+	case grade == "B" || grade == "C":
+		r.Status = "partial"
+		r.StatusLabel = "Partial"
+		r.Tone = "warn"
+		r.Verdict = fmt.Sprintf("SSH on %s negotiates %s, but legacy or experimental algorithms reduced the score to %d/100.", targetDisplay, nonEmpty(s.NegotiatedKEX, "classical KEX"), total)
+	case !s.IsPQKEX:
+		r.Status = "vulnerable"
+		r.StatusLabel = "Vulnerable"
+		r.Tone = "fail"
+		r.Verdict = fmt.Sprintf("SSH on %s negotiates classical %s only. Recorded sessions can be decrypted later.", targetDisplay, nonEmpty(s.NegotiatedKEX, "key exchange"))
+	default:
+		r.Status = "vulnerable"
+		r.StatusLabel = "Hygiene failure"
+		r.Tone = "fail"
+		r.Verdict = fmt.Sprintf("SSH on %s negotiates %s, but weak host key or KEX hygiene capped the score at %d/100.", targetDisplay, s.NegotiatedKEX, total)
+	}
+
+	if len(fixActions) > 0 {
+		r.FixGoal = strings.Join(fixActions, " and ")
+	} else {
+		r.FixGoal = "audit internal SSH bastions, user keys, and OpenSSH 10.6 ssh-mldsa44-ed25519 host key rollout (RFC 10042 key exchange already passes)"
+	}
+
+	r.ComplianceProfiles = buildSSHComplianceProfiles(r)
+}
+
+func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
+	s := r.SSH
+	profiles := make(map[string]ComplianceVerdict, 3)
+
+	if s == nil || !s.Reachable {
+		msg := "SSH target was unreachable. Verify host, port, and firewall rules, or run the local cryptodoom CLI for private/VPN SSH hosts."
+		profiles["commercial_nist"] = ComplianceVerdict{Status: "action_required", Summary: msg}
+		profiles["eu_uk_au"] = ComplianceVerdict{Status: "action_required", Summary: msg}
+		profiles["us_cnsa2"] = ComplianceVerdict{Status: "action_required", Summary: msg}
+		return profiles
+	}
+
+	cleanHygiene := len(s.WeakAlgorithms) == 0 && len(s.LegacyExperimentalDrafts) == 0 && s.ClassicalFallbackOK
+	if isMLKEMSSHKEX(s.NegotiatedKEX) && cleanHygiene {
+		profiles["commercial_nist"] = ComplianceVerdict{
+			Status:  "aligned",
+			Summary: "Negotiates RFC 10042 hybrid ML-KEM-768 SSH key exchange with clean hygiene; plan OpenSSH 10.6 ssh-mldsa44-ed25519 host keys ahead of 2030.",
+		}
+		profiles["eu_uk_au"] = ComplianceVerdict{
+			Status:  "aligned",
+			Summary: "Hybrid ML-KEM-768 SSH key exchange satisfies BSI/ANSSI hybrid transport requirements; plan host key migration before 2030.",
+		}
+	} else {
+		profiles["commercial_nist"] = ComplianceVerdict{
+			Status:  "action_required",
+			Summary: "Upgrade to OpenSSH 10.6 for RFC 10042 mlkem768x25519-sha256 key exchange and remove weak SHA-1 or deprecated @openssh.com algorithms.",
+		}
+		profiles["eu_uk_au"] = ComplianceVerdict{
+			Status:  "action_required",
+			Summary: "Enable standardized hybrid ML-KEM SSH key exchange (RFC 10042) and remove weak algorithms ahead of EU/UK/AU 2027-2030 milestones.",
+		}
+	}
+
+	if strings.HasPrefix(s.NegotiatedKEX, "mlkem1024") && s.IsPQHostKey && len(s.WeakAlgorithms) == 0 {
+		profiles["us_cnsa2"] = ComplianceVerdict{
+			Status:  "aligned",
+			Summary: "ML-KEM-1024 KEX and ML-DSA host key align with CNSA 2.0 Category 5 direction.",
+		}
+	} else {
+		profiles["us_cnsa2"] = ComplianceVerdict{
+			Status:  "interim",
+			Summary: "CNSA 2.0 NSS acquisitions require Category 5 (ML-KEM-1024 / ML-DSA-87) starting 1 Jan 2027; commercial OpenSSH defaults use Category 3 mlkem768x25519-sha256.",
+		}
+	}
+
+	return profiles
 }

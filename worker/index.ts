@@ -5,15 +5,23 @@ import { ProbeContainer } from "./container.ts";
 import { formatReportMarkdown } from "./markdown.ts";
 import { buildMcpHandler } from "./mcp.ts";
 import type { Env, ProbeReport } from "./types.ts";
-import { prefersMarkdown, problemResponse, validatePublicHost } from "./validation.ts";
+import { prefersMarkdown, problemResponse, validatePublicHost, validatePublicSSHTarget } from "./validation.ts";
 
-const CACHE_TTL_SECONDS = 300; // 5-minute edge cache per (host, include_ssh)
+const CACHE_TTL_SECONDS = 300; // 5-minute edge cache per target
 const CONTAINER_POOL_SIZE = 2;
 
 const postCheckSchema = z.object({
   host: z.string(),
   include_ssh: z.boolean().optional(),
   ssh: z.boolean().optional(),
+  refresh: z.boolean().optional(),
+  format: z.enum(["json", "md", "markdown"]).optional(),
+});
+
+const postSSHSchema = z.object({
+  target: z.string().optional(),
+  host: z.string().optional(),
+  port: z.union([z.number().int(), z.string()]).optional(),
   refresh: z.boolean().optional(),
   format: z.enum(["json", "md", "markdown"]).optional(),
 });
@@ -45,18 +53,25 @@ app.get("/health", (c) =>
 
 type WaitUntilCtx = { waitUntil(promise: Promise<unknown>): void };
 
-async function executeCheck(
+type ProbeOptions =
+  | { mode: "web"; host: string; includeSSH: boolean; refresh: boolean }
+  | { mode: "ssh"; host: string; port: number; refresh: boolean };
+
+async function executeProbe(
   env: Env,
   ctx: WaitUntilCtx,
   origin: string,
   clientIP: string,
-  opts: { host: string; includeSSH: boolean; refresh: boolean },
+  opts: ProbeOptions,
 ): Promise<
   | { ok: true; report: ProbeReport; cached: boolean }
   | { ok: false; status: number; slug: string; title: string; detail: string; retryAfter?: string }
 > {
   // Use the Worker's real origin so Cloudflare's zone-scoped caches.default persists entries reliably.
-  const cacheKeyUrl = `${origin}/__cache/v2/check?host=${encodeURIComponent(opts.host)}&ssh=${opts.includeSSH ? "1" : "0"}`;
+  const cacheKeyUrl =
+    opts.mode === "ssh"
+      ? `${origin}/__cache/v2/ssh?host=${encodeURIComponent(opts.host)}&port=${opts.port}`
+      : `${origin}/__cache/v2/check?host=${encodeURIComponent(opts.host)}&ssh=${opts.includeSSH ? "1" : "0"}`;
   const cacheReq = new Request(cacheKeyUrl, { method: "GET" });
   const edgeCache = caches.default;
 
@@ -81,7 +96,8 @@ async function executeCheck(
     };
   }
 
-  const hostLimit = await env.CHECK_HOST_LIMITER.limit({ key: opts.host });
+  const targetKey = opts.mode === "ssh" ? `ssh:${opts.host}:${opts.port}` : opts.host;
+  const hostLimit = await env.CHECK_HOST_LIMITER.limit({ key: targetKey });
   if (!hostLimit.success) {
     return {
       ok: false,
@@ -94,15 +110,16 @@ async function executeCheck(
   }
 
   const container = await getRandom(env.PROBE_CONTAINER, CONTAINER_POOL_SIZE);
+  const probePayload =
+    opts.mode === "ssh"
+      ? { mode: "ssh", host: opts.host, port: opts.port }
+      : { host: opts.host, include_ssh: opts.includeSSH };
   let upstream: Response;
   try {
     upstream = await container.fetch("http://probe/probe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        host: opts.host,
-        include_ssh: opts.includeSSH,
-      }),
+      body: JSON.stringify(probePayload),
     });
   } catch (err) {
     return {
@@ -159,7 +176,8 @@ async function executeCheck(
   }
 
   // Store successful reachable results in Cloudflare edge cache for 5 minutes.
-  if (report.tls?.reachable) {
+  const reachable = opts.mode === "ssh" ? Boolean(report.ssh?.reachable) : Boolean(report.tls?.reachable);
+  if (reachable) {
     const toCache = new Response(JSON.stringify(report), {
       headers: {
         "Content-Type": "application/json; charset=utf-8",
@@ -174,6 +192,41 @@ async function executeCheck(
 
 function getClientIP(req: Request): string {
   return req.headers.get("CF-Connecting-IP") ?? req.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ?? "unknown";
+}
+
+function formatProbeResponse(
+  rawReq: Request,
+  report: ProbeReport,
+  cached: boolean,
+  refresh: boolean,
+  formatParam: string | undefined,
+): Response {
+  const reachable = report.mode === "ssh" ? Boolean(report.ssh?.reachable) : Boolean(report.tls?.reachable);
+  // Never let browser or proxy caches store refresh=true requests or unreachable error reports.
+  const cacheControl = refresh || !reachable ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`;
+
+  const wantMd = formatParam === "md" || formatParam === "markdown" || prefersMarkdown(rawReq.headers.get("Accept"));
+  if (wantMd) {
+    return new Response(formatReportMarkdown(report), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Cache-Control": cacheControl,
+        "X-Cryptodoom-Cache": cached ? "HIT" : "MISS",
+        Vary: "Accept",
+      },
+    });
+  }
+
+  return new Response(JSON.stringify(report), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": cacheControl,
+      "X-Cryptodoom-Cache": cached ? "HIT" : "MISS",
+      Vary: "Accept",
+    },
+  });
 }
 
 async function handleCheckRequest(
@@ -193,7 +246,8 @@ async function handleCheckRequest(
   }
 
   const origin = new URL(c.req.url).origin;
-  const result = await executeCheck(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
+  const result = await executeProbe(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
+    mode: "web",
     host: valid.host,
     includeSSH,
     refresh,
@@ -209,32 +263,44 @@ async function handleCheckRequest(
     );
   }
 
-  // Never let browser or proxy caches store refresh=true requests or unreachable error reports.
-  const cacheControl =
-    refresh || !result.report.tls?.reachable ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`;
+  return formatProbeResponse(c.req.raw, result.report, result.cached, refresh, formatParam);
+}
 
-  const wantMd = formatParam === "md" || formatParam === "markdown" || prefersMarkdown(c.req.raw.headers.get("Accept"));
-  if (wantMd) {
-    return new Response(formatReportMarkdown(result.report), {
-      status: 200,
-      headers: {
-        "Content-Type": "text/markdown; charset=utf-8",
-        "Cache-Control": cacheControl,
-        "X-Cryptodoom-Cache": result.cached ? "HIT" : "MISS",
-        Vary: "Accept",
-      },
-    });
+async function handleSSHRequest(
+  c: {
+    req: { raw: Request; url: string; query(name: string): string | undefined };
+    env: Env;
+    executionCtx: WaitUntilCtx;
+  },
+  rawTarget: string | undefined,
+  rawPort: number | string | undefined,
+  refresh: boolean,
+  formatParam: string | undefined,
+): Promise<Response> {
+  const valid = validatePublicSSHTarget(rawTarget, rawPort);
+  if (!valid.ok) {
+    return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  return new Response(JSON.stringify(result.report), {
-    status: 200,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": cacheControl,
-      "X-Cryptodoom-Cache": result.cached ? "HIT" : "MISS",
-      Vary: "Accept",
-    },
+  const origin = new URL(c.req.url).origin;
+  const result = await executeProbe(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
+    mode: "ssh",
+    host: valid.host,
+    port: valid.port,
+    refresh,
   });
+
+  if (!result.ok) {
+    return problemResponse(
+      result.status,
+      result.slug,
+      result.title,
+      result.detail,
+      result.retryAfter ? { "Retry-After": result.retryAfter } : undefined,
+    );
+  }
+
+  return formatProbeResponse(c.req.raw, result.report, result.cached, refresh, formatParam);
 }
 
 // GET & POST /api/v1/check (+ /api/check alias)
@@ -282,21 +348,87 @@ for (const path of ["/api/v1/check", "/api/check"]) {
   );
 }
 
+// GET & POST /api/v1/ssh (+ /api/ssh alias)
+for (const path of ["/api/v1/ssh", "/api/ssh"]) {
+  app.get(path, async (c) => {
+    const rawTarget = c.req.query("target") ?? c.req.query("host");
+    const rawPort = c.req.query("port");
+    const refreshParam = (c.req.query("refresh") ?? "").toLowerCase();
+    const refresh = refreshParam === "1" || refreshParam === "true";
+    const format = c.req.query("format")?.toLowerCase();
+    return handleSSHRequest(c, rawTarget, rawPort, refresh, format);
+  });
+
+  app.post(path, async (c) => {
+    let rawJson: unknown;
+    try {
+      rawJson = await c.req.json();
+    } catch {
+      return problemResponse(400, "invalid-json", "Invalid JSON", 'Send a JSON body like {"target":"github.com"}.');
+    }
+    const parsed = postSSHSchema.safeParse(rawJson);
+    if (!parsed.success || (!parsed.data.target && !parsed.data.host)) {
+      return problemResponse(
+        400,
+        "invalid-body",
+        "Invalid Request Body",
+        'Expected JSON object {"target": string, "port"?: number, "refresh"?: boolean, "format"?: "json"|"md"}.',
+      );
+    }
+    const body = parsed.data;
+    return handleSSHRequest(
+      c,
+      body.target ?? body.host,
+      body.port,
+      Boolean(body.refresh),
+      body.format,
+    );
+  });
+
+  app.all(path, () =>
+    problemResponse(405, "method-not-allowed", "Method Not Allowed", "Use GET or POST on this endpoint.", {
+      Allow: "GET, POST",
+    }),
+  );
+}
+
 app.all("/api/*", () =>
-  problemResponse(404, "not-found", "Not Found", "Unknown API route. Use GET or POST /api/v1/check?host=<domain>."),
+  problemResponse(
+    404,
+    "not-found",
+    "Not Found",
+    "Unknown API route. Use GET or POST /api/v1/check?host=<domain> or /api/v1/ssh?target=<host-or-ip>.",
+  ),
 );
 
 // Stateless Remote MCP endpoint (/mcp) for AI coding agents.
 app.all("/mcp", async (c) => {
   const origin = new URL(c.req.url).origin;
   const clientIP = getClientIP(c.req.raw);
-  const handler = buildMcpHandler(c.env, origin, async (opts) => {
-    const res = await executeCheck(c.env, c.executionCtx, origin, clientIP, opts);
-    if (!res.ok) {
-      return { ok: false, status: res.status, detail: res.detail };
-    }
-    return { ok: true, report: res.report, cached: res.cached };
-  });
+  const handler = buildMcpHandler(
+    c.env,
+    origin,
+    async (opts) => {
+      const res = await executeProbe(c.env, c.executionCtx, origin, clientIP, {
+        mode: "web",
+        ...opts,
+      });
+      if (!res.ok) {
+        return { ok: false, status: res.status, detail: res.detail };
+      }
+      return { ok: true, report: res.report, cached: res.cached };
+    },
+    async (opts) => {
+      const res = await executeProbe(c.env, c.executionCtx, origin, clientIP, {
+        mode: "ssh",
+        ...opts,
+      });
+      if (!res.ok) {
+        return { ok: false, status: res.status, detail: res.detail };
+      }
+      return { ok: true, report: res.report, cached: res.cached };
+    },
+  );
   return handler(c.req.raw, c.env, c.executionCtx as unknown as ExecutionContext);
 });
 
