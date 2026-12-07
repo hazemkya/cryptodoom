@@ -8,14 +8,22 @@
   <meta name="theme-color" content="#020203">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
+  <link rel="preload" href="/assets/fonts/quicksand-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="/js/ossuary-gl.js">
+  <link rel="preload" href="/assets/skull-points.v1.bin" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)">
   <link rel="stylesheet" href="/css/site.css">
+  <link rel="expect" href="#checker-skeleton" blocking="render">
+  <noscript><style>.js-only{display:none!important}</style></noscript>
+  <script type="module" src="/js/site.js"></script>
   <script type="speculationrules">
   {"prefetch":[{"urls":["/","/checker/","/guide/","/guide/go-tls-mlkem/"],"eagerness":"moderate"}]}
   </script>
 </head>
 <body data-backdrop="hero" data-page="checker" data-checker-state="idle" data-checked-host="" data-refreshing="false">
   <div class="backdrop-stage" aria-hidden="true">
-    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" fetchpriority="high" decoding="async">
+    <noscript>
+      <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async">
+    </noscript>
     <canvas class="backdrop-canvas"></canvas>
     <div class="backdrop-scrim"></div>
   </div>
@@ -175,6 +183,60 @@
           </div>
         </div>
       </div>
+      <script>
+        (function () {
+          var p = new URLSearchParams(location.search);
+          var m = (p.get('mode') || '').toLowerCase();
+          var t = (p.get('target') || '').trim();
+          var h = (p.get('host') || '').trim();
+          var port = (p.get('port') || '').trim();
+          var isSSH = m === 'ssh' || Boolean(t);
+          var rawTarget = isSSH ? (t || h) : h;
+          var title = document.getElementById('main-content');
+          var sub = document.getElementById('checker-idle-sub');
+          var input = document.getElementById('scan-host');
+          var label = document.getElementById('scan-host-label');
+
+          if (isSSH) {
+            document.body.dataset.checkMode = 'ssh';
+            document.querySelectorAll('.mode-btn[data-check-mode]').forEach(function (b) {
+              b.setAttribute('aria-pressed', b.dataset.checkMode === 'ssh' ? 'true' : 'false');
+            });
+            document.querySelectorAll('.preset-btn[data-preset]').forEach(function (b) {
+              b.hidden = (b.dataset.presetMode || 'web') !== 'ssh';
+            });
+            if (label) label.textContent = 'Scan an SSH hostname, IP, or host:port';
+            if (input) {
+              input.placeholder = 'hostname, IP, or host:port...';
+              input.setAttribute('inputmode', 'text');
+            }
+            if (!rawTarget) {
+              if (title) title.textContent = 'Check an SSH host';
+              if (sub) sub.textContent = 'Test a public SSH hostname, IP, or host:port for hybrid ML-KEM key exchange.';
+            }
+          }
+
+          if (rawTarget) {
+            var display = isSSH && port && rawTarget.indexOf(':') === -1 ? rawTarget + ':' + port : rawTarget;
+            document.body.dataset.checkerState = 'scanning';
+            if (title) title.textContent = display;
+            if (input) input.value = display;
+            if (sub) sub.hidden = true;
+            var prog = document.getElementById('check-in-progress');
+            var skel = document.getElementById('checker-skeleton');
+            if (prog) prog.hidden = false;
+            if (skel) skel.hidden = false;
+            if (isSSH) {
+              var phase = document.getElementById('probe-phase-label');
+              if (phase) phase.textContent = 'Connecting to SSH port and reading server banner';
+              var steps = ['TCP and SSH banner', 'Pre-auth ML-KEM KEX', 'Classical fallback and host keys', 'Score'];
+              document.querySelectorAll('#probe-steps li').forEach(function (li, idx) {
+                if (steps[idx]) li.textContent = steps[idx];
+              });
+            }
+          }
+        })();
+      </script>
     </div>
 
     <div id="check-result" class="below-fold checker-below" hidden>
@@ -327,7 +389,7 @@
                 <div class="code-block-head">
                   <span id="verify-head-label" class="code-head-label">Independent local check with OpenSSL 3.5+</span>
                   <span class="code-copy-wrap">
-                    <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy local verification command" hidden>
+                    <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy local verification command">
                       <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                       <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
                       <span data-copy-label>Copy</span>
@@ -360,7 +422,7 @@
         <a href="/checker/" aria-current="page">Checker</a>
         <a href="/guide/">Guides</a>
         <a href="/llms.txt">llms.txt</a>
-        <button type="button" id="motion-toggle" class="footer-motion-toggle" hidden>
+        <button type="button" id="motion-toggle" class="footer-motion-toggle js-only">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><line x1="5.5" y1="3" x2="5.5" y2="13"/><line x1="10.5" y1="3" x2="10.5" y2="13"/></svg>
           <span>Pause motion</span>
         </button>
@@ -385,7 +447,7 @@
       </div>
 
       <div class="dialog-copy-row">
-        <button type="button" class="copy-btn" command="--copy" commandfor="fix-prompt-text" autofocus hidden>
+        <button type="button" class="copy-btn js-only" command="--copy" commandfor="fix-prompt-text" autofocus>
           <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
           <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
           <span data-copy-label>Copy prompt</span>
@@ -432,7 +494,5 @@
       </p>
     </div>
   </dialog>
-
-  <script type="module" src="/js/site.js"></script>
 </body>
 </html>

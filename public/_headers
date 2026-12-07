@@ -1,0 +1,23 @@
+/assets/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+
+/assets/brands/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+
+/assets/skull-points.v1.bin
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+
+/assets/skull-still.webp
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+
+/css/*
+  Cache-Control: public, max-age=60, stale-while-revalidate=86400
+  X-Content-Type-Options: nosniff
+
+/js/*
+  Cache-Control: public, max-age=60, stale-while-revalidate=86400
+  X-Content-Type-Options: nosniff
