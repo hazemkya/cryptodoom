@@ -304,7 +304,7 @@ func scoreReport(r *Report) {
 	case r.Certificates.HasP256CA:
 		certScore = 0
 		certCapGradeF = true
-		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s) — fails post-March 2027 Chrome & Edge trust rules.", strings.Join(r.Certificates.P256CASubjects, ", "))
+		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s). Fails post-March 2027 Chrome and Edge trust rules.", strings.Join(r.Certificates.P256CASubjects, ", "))
 		findings = append(findings, Finding{
 			ID:       "cert-p256-ca-cutoff",
 			Severity: "fail",
@@ -398,7 +398,7 @@ func scoreReport(r *Report) {
 			Severity: "info",
 			Label:    "Edge only",
 			Impact:   "Caveat",
-			Title:    fmt.Sprintf("%s CDN edge detected — origin & internal services not verified", r.TLS.EdgeProvider),
+			Title:    fmt.Sprintf("%s CDN edge detected, origin and internal services not verified", r.TLS.EdgeProvider),
 			Detail:   r.TLS.EdgeCaveat,
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Audit origin & codebase",
@@ -435,7 +435,7 @@ func scoreReport(r *Report) {
 			Severity: "warn",
 			Label:    "Warning",
 			Impact:   "Email MX",
-			Title:    "DANE TLSA records found on MX — audit pins before rotating CAs",
+			Title:    "DANE TLSA records found on MX, audit pins before rotating CAs",
 			Detail:   "Rotating mail server certificates without updating published DANE TLSA records can break inbound email delivery.",
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Pin audit checklist",
@@ -447,7 +447,7 @@ func scoreReport(r *Report) {
 			Severity: "warn",
 			Label:    "Warning",
 			Impact:   "DANE TLSA",
-			Title:    "DANE TLSA record published for port 443 — update pins before CA rotation",
+			Title:    "DANE TLSA record published for port 443, update pins before CA rotation",
 			Detail:   "Update or stage TLSA records before rotating away from ECDSA P-256 or RSA-2048 CA chains.",
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Pin audit checklist",
@@ -460,7 +460,7 @@ func scoreReport(r *Report) {
 				Severity: "warn",
 				Label:    "Warning",
 				Impact:   "SSH",
-				Title:    "Deprecated OpenSSH 10.4–10.5 experimental @openssh.com ML-DSA algorithm advertised",
+				Title:    "Deprecated OpenSSH 10.4 and 10.5 experimental @openssh.com ML-DSA algorithm advertised",
 				Detail:   "Found " + strings.Join(r.SSH.LegacyExperimentalDrafts, ", ") + ". OpenSSH 10.6 standardized ssh-mldsa44-ed25519 and drops the experimental @openssh.com names.",
 				FixHref:  "/llms.txt",
 				FixLabel: "OpenSSH 10.6 guidance",
@@ -537,7 +537,7 @@ func scoreReport(r *Report) {
 		r.Tone = "pass"
 		r.Verdict = fmt.Sprintf("Negotiates %s (%s) with a clean interim chain and classical fallback.", r.TLS.NegotiatedGroup, r.TLS.NegotiatedGroupID)
 		if r.TLS.CDNEdgeOnly {
-			r.Verdict += fmt.Sprintf(" (%s edge only — verify origin & internal services.)", r.TLS.EdgeProvider)
+			r.Verdict += fmt.Sprintf(" %s edge only; verify origin and internal services separately.", r.TLS.EdgeProvider)
 		}
 	case grade == "B" || grade == "C":
 		r.Status = "partial"

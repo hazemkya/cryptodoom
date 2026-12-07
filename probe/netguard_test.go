@@ -143,3 +143,71 @@ func TestSanitizeProbeErrAndFormatting(t *testing.T) {
 		t.Fatalf("expected bracketed IPv6 URL host on 443, got %q", u)
 	}
 }
+
+func TestCleanSSHTarget(t *testing.T) {
+	valid := []struct {
+		raw      string
+		port     int
+		wantHost string
+		wantPort int
+	}{
+		{"github.com", 0, "github.com", 22},
+		{"ssh://git@github.com:443", 0, "github.com", 443},
+		{"ubuntu@bastion.example.com:2222", 0, "bastion.example.com", 2222},
+		{"1.1.1.1", 0, "1.1.1.1", 22},
+		{"1.1.1.1:2222", 0, "1.1.1.1", 2222},
+		{"[2606:4700:4700::1111]:2222", 0, "2606:4700:4700::1111", 2222},
+		{"2606:4700:4700::1111", 0, "2606:4700:4700::1111", 22},
+		{"github.com", 2200, "github.com", 2200},
+	}
+	for _, tc := range valid {
+		h, p, err := CleanSSHTarget(tc.raw, tc.port, false)
+		if err != nil {
+			t.Errorf("CleanSSHTarget(%q, %d, false) unexpected error: %v", tc.raw, tc.port, err)
+			continue
+		}
+		if h != tc.wantHost || p != tc.wantPort {
+			t.Errorf("CleanSSHTarget(%q, %d, false) = (%q, %d), want (%q, %d)", tc.raw, tc.port, h, p, tc.wantHost, tc.wantPort)
+		}
+	}
+
+	blocked := []string{
+		"127.0.0.1",
+		"10.0.0.1:2222",
+		"169.254.169.254",
+		"192.168.1.10",
+		"100.64.0.1",
+		"[::1]:22",
+		"fe80::1",
+		"fc00::1",
+		"localhost",
+		"bastion.local",
+		"svc.internal",
+	}
+	for _, raw := range blocked {
+		_, _, err := CleanSSHTarget(raw, 0, false)
+		if !errors.Is(err, ErrBlockedTarget) {
+			t.Errorf("CleanSSHTarget(%q, 0, false) err = %v, want ErrBlockedTarget", raw, err)
+		}
+	}
+
+	invalid := []struct {
+		raw  string
+		port int
+	}{
+		{"", 0},
+		{"github.com:80", 0},
+		{"github.com:25", 0},
+		{"1.1.1.1:808", 0},
+		{"github.com", 23},
+		{"github.com:70000", 0},
+		{"singlelabel", 0},
+		{"999.1.1.1", 0},
+	}
+	for _, tc := range invalid {
+		_, _, err := CleanSSHTarget(tc.raw, tc.port, false)
+		if !errors.Is(err, ErrInvalidHost) {
+			t.Errorf("CleanSSHTarget(%q, %d, false) err = %v, want ErrInvalidHost", tc.raw, tc.port, err)
+		}
+	}
+}

@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Migration Guides | cryptodoom</title>
+  <title>Migration guides | cryptodoom</title>
   <meta name="description" content="Post-quantum cryptography migration guides for coding agents and software engineers.">
   <meta name="theme-color" content="#020203">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
   <link rel="stylesheet" href="/css/site.css">
+  <script type="speculationrules">
+  {"prefetch":[{"urls":["/","/checker/","/guide/","/guide/go-tls-mlkem/"],"eagerness":"moderate"}]}
+  </script>
 </head>
 <body data-backdrop="receded" data-page="guides-index">
   <div class="backdrop-stage" aria-hidden="true">
@@ -20,19 +23,14 @@
   <header class="corner-chrome">
     <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
 
-    <div class="corner-left">
-      <a href="/" class="home-pill" aria-label="cryptodoom home">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
-        <span class="home-pill-label">cryptodoom</span>
-      </a>
-      <search class="corner-scan">
-        <form class="scan-form" action="/checker/" method="get">
-          <label for="scan-host" class="visually-hidden">Scan a website</label>
-          <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Scan a website..." required>
-          <button type="submit" class="scan-submit">Scan</button>
-        </form>
-      </search>
-    </div>
+    <nav class="corner-left" aria-label="Primary">
+      <div class="nav-pill">
+        <a href="/" class="nav-brand">cryptodoom</a>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <a href="/checker/" class="nav-link">Checker</a>
+        <a href="/guide/" class="nav-link" aria-current="page">Guides</a>
+      </div>
+    </nav>
 
     <div class="corner-right">
       <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
@@ -51,70 +49,193 @@
   <main>
     <div class="shell">
       <section class="page-head">
-        <h1 id="main-content" tabindex="-1">Migration Guides</h1>
-        <p class="page-lead">Step-by-step instructions paired with plain-text specs for coding agents.</p>
+        <h1 id="main-content" tabindex="-1">Migration guides</h1>
+        <p class="page-lead">
+          Code migration steps and plain-text specs written for coding agents.
+        </p>
+        <div class="page-meta-row">
+          <span>9 guides</span>
+          <span>Go, Node.js, Python, and OpenSSL runtime verified in CI</span>
+          <span><a href="/guides/index.txt" class="mono">/guides/index.txt</a></span>
+        </div>
       </section>
 
       <section class="section-band">
-        <div class="table-wrap" style="max-inline-size: 50rem;">
-          <table>
-            <caption>Available migration guides (Go, Node.js, Python, and OpenSSL guides verified by CI runtime tests)</caption>
-            <thead>
-              <tr>
-                <th scope="col">Guide</th>
-                <th scope="col">Status</th>
-                <th scope="col">Machine text</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row"><a href="/guide/go-tls-mlkem/#inventory">Cryptographic Inventory Procedure</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/inventory.md">/guides/inventory.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guide/go-tls-mlkem/">Go TLS 1.3 &amp; ML-KEM-768</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/go-tls-mlkem.md">/guides/go-tls-mlkem.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guides/openssl-tls-mlkem.md">OpenSSL 3.5+ &amp; Reverse Proxies</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/openssl-tls-mlkem.md">/guides/openssl-tls-mlkem.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guides/ssh-openssh-and-libs-pqc.md">SSH (OpenSSH 10.6+ &amp; Libraries)</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/ssh-openssh-and-libs-pqc.md">/guides/ssh-openssh-and-libs-pqc.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guides/envelope-hybrid-kem.md">Envelope Hybrid KEMs (SP 800-227, HPKE, X-Wing)</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/envelope-hybrid-kem.md">/guides/envelope-hybrid-kem.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guides/signatures-mldsa-slhdsa.md">Digital Signatures (ML-DSA, SLH-DSA, RFC 9964)</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/signatures-mldsa-slhdsa.md">/guides/signatures-mldsa-slhdsa.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guides/nodejs-tls-mlkem.md">Node.js 22.20+ / 24.5+ TLS &amp; Crypto</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/nodejs-tls-mlkem.md">/guides/nodejs-tls-mlkem.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guides/python-cryptography-pqc.md">Python cryptography v48–v51+ &amp; TLS</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/python-cryptography-pqc.md">/guides/python-cryptography-pqc.md</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="/guides/rust-rustls-mlkem.md">Rust rustls 0.23.48+ &amp; PQ Crypto</a></th>
-                <td><span class="state state-pass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg><span>Available</span></span></td>
-                <td><a href="/guides/rust-rustls-mlkem.md">/guides/rust-rustls-mlkem.md</a></td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="filter-bar" role="group" aria-label="Filter guides by topic">
+          <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">
+            <span>All</span>
+            <span class="filter-count">9</span>
+          </button>
+          <button type="button" class="filter-btn" data-filter="tls" aria-pressed="false">
+            <span>TLS and transport</span>
+            <span class="filter-count">6</span>
+          </button>
+          <button type="button" class="filter-btn" data-filter="crypto" aria-pressed="false">
+            <span>Application crypto</span>
+            <span class="filter-count">2</span>
+          </button>
+          <button type="button" class="filter-btn" data-filter="inventory" aria-pressed="false">
+            <span>Inventory</span>
+            <span class="filter-count">1</span>
+          </button>
         </div>
+
+        <p id="guide-filter-status" class="visually-hidden" role="status" aria-live="polite"></p>
+
+        <ul class="guide-ledger">
+          <li class="guide-row" data-category="inventory">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guide/go-tls-mlkem/#inventory" class="guide-row-title">Cryptographic inventory</a>
+                <span class="guide-format-tag">Start first</span>
+              </div>
+              <p class="guide-row-scope">
+                Find classical public-key imports, pinned TLS curves, key serialization, and certificate pins before editing code.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/inventory.md" data-fix-title="Cryptographic inventory">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/inventory.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/inventory.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="tls">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guide/go-tls-mlkem/" class="guide-row-title">Go TLS 1.3 and ML-KEM-768</a>
+                <span class="guide-format-tag is-web">Web guide</span>
+              </div>
+              <p class="guide-row-scope">
+                Go 1.24 to 1.27+ unpinned <code>crypto/tls</code> defaults, <code>crypto/mlkem</code>, <code>crypto/hpke</code>, and <code>crypto/mldsa</code>.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/go-tls-mlkem.md" data-fix-title="Go TLS 1.3 and ML-KEM-768">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/go-tls-mlkem.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/go-tls-mlkem.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="tls">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/openssl-tls-mlkem.md" class="guide-row-title">OpenSSL 3.5+ and reverse proxies</a>
+                <span class="guide-format-tag">Markdown</span>
+              </div>
+              <p class="guide-row-scope">
+                OpenSSL 3.5+ and 4.x, nginx, HAProxy, Envoy, Caddy, and Traefik hybrid TLS with TLS 1.2 ECDHE fallback.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/openssl-tls-mlkem.md" data-fix-title="OpenSSL 3.5+ and reverse proxies">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/openssl-tls-mlkem.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/openssl-tls-mlkem.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="tls">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/ssh-openssh-and-libs-pqc.md" class="guide-row-title">SSH with OpenSSH 10.6+ and libraries</a>
+                <span class="guide-format-tag">Markdown</span>
+              </div>
+              <p class="guide-row-scope">
+                RFC 10042 <code>mlkem768x25519-sha256</code>, <code>ssh-mldsa44-ed25519</code>, Go <code>x/crypto/ssh</code>, AsyncSSH, SSH.NET, and MINA SSHD.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/ssh-openssh-and-libs-pqc.md" data-fix-title="SSH with OpenSSH 10.6+">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/ssh-openssh-and-libs-pqc.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/ssh-openssh-and-libs-pqc.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="crypto">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/envelope-hybrid-kem.md" class="guide-row-title">Envelope hybrid KEMs</a>
+                <span class="guide-format-tag">Markdown</span>
+              </div>
+              <p class="guide-row-scope">
+                NIST SP 800-227 combiners, Go 1.26+ <code>crypto/hpke</code>, X-Wing, FIPS 203 implicit rejection, and AEAD wrapping.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/envelope-hybrid-kem.md" data-fix-title="Envelope hybrid KEMs">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/envelope-hybrid-kem.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/envelope-hybrid-kem.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="crypto">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/signatures-mldsa-slhdsa.md" class="guide-row-title">Digital signatures with ML-DSA and SLH-DSA</a>
+                <span class="guide-format-tag">Markdown</span>
+              </div>
+              <p class="guide-row-scope">
+                FIPS 204 ML-DSA, FIPS 205 SLH-DSA, RFC 9964 JOSE and COSE <code>"kty": "AKP"</code>, dual verification, and negative tests.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/signatures-mldsa-slhdsa.md" data-fix-title="Digital signatures">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/signatures-mldsa-slhdsa.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/signatures-mldsa-slhdsa.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="tls">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/nodejs-tls-mlkem.md" class="guide-row-title">Node.js 22.20+ and 24.5+ TLS and crypto</a>
+                <span class="guide-format-tag">Markdown</span>
+              </div>
+              <p class="guide-row-scope">
+                Bundled OpenSSL 3.5+ TLS defaults and native Node 24.6+ ML-DSA and ML-KEM APIs.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/nodejs-tls-mlkem.md" data-fix-title="Node.js TLS and crypto">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/nodejs-tls-mlkem.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/nodejs-tls-mlkem.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="tls">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/python-cryptography-pqc.md" class="guide-row-title">Python cryptography v48 to v51+ and TLS</a>
+                <span class="guide-format-tag">Markdown</span>
+              </div>
+              <p class="guide-row-scope">
+                ML-KEM encapsulation, ML-DSA signatures, X.509 ML-DSA certificates, and Python <code>ssl</code> OpenSSL 3.5+ defaults.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/python-cryptography-pqc.md" data-fix-title="Python cryptography and TLS">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/python-cryptography-pqc.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/python-cryptography-pqc.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="tls">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/rust-rustls-mlkem.md" class="guide-row-title">Rust rustls 0.23.48+ and post-quantum crypto</a>
+                <span class="guide-format-tag">Markdown</span>
+              </div>
+              <p class="guide-row-scope">
+                <code>rustls</code> with <code>aws_lc_rs</code> enabling <code>X25519MLKEM768</code> by default and application post-quantum crates.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn" data-fix-guide="/guides/rust-rustls-mlkem.md" data-fix-title="Rust rustls and post-quantum crypto">Fix prompt</button>
+              <button type="button" class="quiet-btn" data-copy-path="/guides/rust-rustls-mlkem.md" hidden><span data-copy-label>Copy URL</span></button>
+              <a href="/guides/rust-rustls-mlkem.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+        </ul>
       </section>
     </div>
   </main>
@@ -125,6 +246,8 @@
       <div class="footer-links">
         <a href="/">Home</a>
         <a href="/checker/">Checker</a>
+        <a href="/guide/" aria-current="page">Guides</a>
+        <a href="/llms.txt">llms.txt</a>
         <button type="button" id="motion-toggle" class="footer-motion-toggle" hidden>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><line x1="5.5" y1="3" x2="5.5" y2="13"/><line x1="10.5" y1="3" x2="10.5" y2="13"/></svg>
           <span>Pause motion</span>
@@ -150,7 +273,7 @@
         <button type="button" class="copy-btn" command="--copy" commandfor="fix-prompt-text" autofocus hidden>
           <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
           <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-          <span>Copy prompt</span>
+          <span data-copy-label>Copy prompt</span>
         </button>
         <span class="copy-status" role="status"></span>
         <noscript><span class="motion-static-note">Select the prompt above to copy.</span></noscript>
@@ -186,9 +309,9 @@
         </li>
       </ul>
       <p class="dialog-note">
-        App links fill the input box without sending—check your project folder
-        before pressing Enter (Claude Code starts in your home folder). If an
-        app is not installed, the link does nothing; use <strong>Copy prompt</strong>.
+        App links fill the prompt box without sending. Check your project folder
+        before pressing Enter; Claude Code opens in your home folder. If an app
+        is not installed, use Copy prompt.
       </p>
     </div>
   </dialog>

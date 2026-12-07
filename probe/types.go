@@ -5,8 +5,9 @@ import "time"
 // SchemaVersion identifies the wire JSON schema emitted by the checker API and CLI.
 const SchemaVersion = "1.0"
 
-// Request configures a single multi-protocol readiness check.
+// Request configures a single multi-protocol or standalone SSH readiness check.
 type Request struct {
+	Mode          string        `json:"mode,omitempty"` // "" or "web" for HTTPS/domain audit; "ssh" for standalone SSH check
 	Host          string        `json:"host"`
 	Port          int           `json:"port,omitempty"`
 	IncludeSSH    bool          `json:"include_ssh,omitempty"`
@@ -26,6 +27,7 @@ func (r Request) wantDNSSEC() bool { return r.IncludeDNSSEC == nil || *r.Include
 // Report is the complete, deterministic post-quantum readiness result for a host.
 type Report struct {
 	SchemaVersion         string                       `json:"schema_version"`
+	Mode                  string                       `json:"mode,omitempty"`
 	Host                  string                       `json:"host"`
 	Port                  int                          `json:"port"`
 	CheckedAt             string                       `json:"checked_at"`
@@ -57,6 +59,7 @@ type ScoreBreakdown struct {
 }
 
 type ScorePart struct {
+	Label  string `json:"label,omitempty"`
 	Score  int    `json:"score"`
 	Max    int    `json:"max"`
 	Detail string `json:"detail"`

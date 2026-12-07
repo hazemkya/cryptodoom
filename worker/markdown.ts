@@ -10,14 +10,18 @@ function cleanInline(s: string | undefined, maxLen = 240): string {
  * and MCP tool outputs.
  */
 export function formatReportMarkdown(r: ProbeReport): string {
+  if (r.mode === "ssh") {
+    return formatSSHReportMarkdown(r);
+  }
+
   const lines: string[] = [
     `# Post-Quantum Readiness Check: ${cleanInline(r.host)}`,
     "",
-    `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100) — ${cleanInline(r.status_label, 60)}`,
+    `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100), ${cleanInline(r.status_label, 60)}`,
     `- **Verdict:** ${cleanInline(r.verdict, 320)}`,
     `- **Checked at:** ${cleanInline(r.checked_at, 40)} (${r.duration_ms} ms)`,
-    `- **Traffic encryption:** ${r.breakdown.traffic_encryption.score} / ${r.breakdown.traffic_encryption.max} — ${cleanInline(r.breakdown.traffic_encryption.detail, 320)}`,
-    `- **Certificate chain:** ${r.breakdown.certificate_chain.score} / ${r.breakdown.certificate_chain.max} — ${cleanInline(r.breakdown.certificate_chain.detail, 320)}`,
+    `- **Traffic encryption:** ${r.breakdown.traffic_encryption.score} / ${r.breakdown.traffic_encryption.max}. ${cleanInline(r.breakdown.traffic_encryption.detail, 320)}`,
+    `- **Certificate chain:** ${r.breakdown.certificate_chain.score} / ${r.breakdown.certificate_chain.max}. ${cleanInline(r.breakdown.certificate_chain.detail, 320)}`,
     "",
     "## TLS 1.3 & Protocol Summary",
     "",
@@ -28,7 +32,7 @@ export function formatReportMarkdown(r: ProbeReport): string {
   ];
 
   if (r.tls.cdn_edge_only && r.tls.edge_provider) {
-    lines.push(`- **CDN edge caveat:** ${cleanInline(r.tls.edge_provider, 60)} edge detected — origin & internal services require separate verification.`);
+    lines.push(`- **CDN edge caveat:** ${cleanInline(r.tls.edge_provider, 60)} edge detected. Verify origin and internal services separately.`);
   }
 
   if (r.http3?.advertised) {
@@ -74,6 +78,65 @@ export function formatReportMarkdown(r: ProbeReport): string {
     "## Recommended Agent Action",
     "",
     `Read https://cryptodoom.hazem.sa/llms.txt and ${cleanInline(r.fix_goal, 300)} on ${cleanInline(r.host, 253)}.`,
+  );
+
+  return lines.join("\n") + "\n";
+}
+
+function formatSSHReportMarkdown(r: ProbeReport): string {
+  const targetDisplay = r.port && r.port !== 22 ? `${cleanInline(r.host)}:${r.port}` : cleanInline(r.host);
+  const s = r.ssh;
+  const kexLabel = cleanInline(r.breakdown.traffic_encryption.label, 40) || "Key exchange";
+  const hostKeyLabel = cleanInline(r.breakdown.certificate_chain.label, 40) || "Host keys and hygiene";
+
+  const lines: string[] = [
+    `# Post-Quantum SSH Check: ${targetDisplay}`,
+    "",
+    `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100), ${cleanInline(r.status_label, 60)}`,
+    `- **Verdict:** ${cleanInline(r.verdict, 320)}`,
+    `- **Checked at:** ${cleanInline(r.checked_at, 40)} (${r.duration_ms} ms)`,
+    `- **${kexLabel}:** ${r.breakdown.traffic_encryption.score} / ${r.breakdown.traffic_encryption.max}. ${cleanInline(r.breakdown.traffic_encryption.detail, 320)}`,
+    `- **${hostKeyLabel}:** ${r.breakdown.certificate_chain.score} / ${r.breakdown.certificate_chain.max}. ${cleanInline(r.breakdown.certificate_chain.detail, 320)}`,
+    "",
+    "## SSH Handshake Summary",
+    "",
+    `- **Target:** ${cleanInline(r.host)} (port ${r.port || 22})`,
+    `- **Reachable:** ${s?.reachable ? "yes" : "no"}${s?.error ? ` (${cleanInline(s.error, 160)})` : ""}`,
+    `- **Banner:** ${cleanInline(s?.banner, 120) || "n/a"}`,
+    `- **Negotiated KEX:** ${cleanInline(s?.negotiated_kex, 80) || "none"} (pq=${Boolean(s?.is_pq_kex)})`,
+    `- **Host key algorithm:** ${cleanInline(s?.host_key_algorithm, 80) || "none"} (pq=${Boolean(s?.is_pq_host_key)})`,
+    `- **Classical KEX fallback:** ${s?.classical_fallback_ok ? "OK" : "FAILED"}`,
+  ];
+
+  if (s?.advertised_kex && s.advertised_kex.length > 0) {
+    lines.push(`- **Advertised KEX:** ${s.advertised_kex.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
+  if (s?.advertised_host_keys && s.advertised_host_keys.length > 0) {
+    lines.push(`- **Advertised host keys:** ${s.advertised_host_keys.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
+  if (s?.weak_algorithms && s.weak_algorithms.length > 0) {
+    lines.push(`- **Weak algorithms:** ${s.weak_algorithms.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
+  if (s?.legacy_experimental_drafts && s.legacy_experimental_drafts.length > 0) {
+    lines.push(`- **Deprecated experimental drafts:** ${s.legacy_experimental_drafts.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
+
+  if (r.findings.length > 0) {
+    lines.push("", "## Findings", "");
+    for (const f of r.findings) {
+      lines.push(`- **[${cleanInline(f.label, 32).toUpperCase()} | ${cleanInline(f.impact, 32)}] ${cleanInline(f.title, 180)}:** ${cleanInline(f.detail, 400)}`);
+    }
+  }
+
+  if (r.openssl_verify_commands.length > 0) {
+    lines.push("", "## Independent OpenSSH 10.0+ Verification", "", "```sh", ...r.openssl_verify_commands.map((cmd) => cleanInline(cmd, 240)), "```");
+  }
+
+  lines.push(
+    "",
+    "## Recommended Agent Action",
+    "",
+    `Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/ssh-openssh-and-libs-pqc.md, then ${cleanInline(r.fix_goal, 300)} on ${targetDisplay}.`,
   );
 
   return lines.join("\n") + "\n";

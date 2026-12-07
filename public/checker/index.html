@@ -3,14 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Post-Quantum Checker | cryptodoom</title>
-  <meta name="description" content="Score any public domain for TLS 1.3 hybrid post-quantum key exchange (X25519MLKEM768), classical fallback, certificate chain health, HTTP/3, Email MX, OIDC/JWKS, DNSSEC, and opt-in SSH.">
+  <title>Post-quantum checker | cryptodoom</title>
+  <meta name="description" content="Score any public domain for TLS 1.3 hybrid post-quantum key exchange (X25519MLKEM768), classical fallback, certificate chain health, HTTP/3, email MX, OIDC, DNSSEC, or check a standalone SSH host or IP.">
   <meta name="theme-color" content="#020203">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
   <link rel="stylesheet" href="/css/site.css">
+  <script type="speculationrules">
+  {"prefetch":[{"urls":["/","/checker/","/guide/","/guide/go-tls-mlkem/"],"eagerness":"moderate"}]}
+  </script>
 </head>
-<body data-backdrop="hero" data-page="checker" data-checker-state="idle" data-checked-host="">
+<body data-backdrop="hero" data-page="checker" data-checker-state="idle" data-checked-host="" data-refreshing="false">
   <div class="backdrop-stage" aria-hidden="true">
     <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" fetchpriority="high" decoding="async">
     <canvas class="backdrop-canvas"></canvas>
@@ -20,12 +23,14 @@
   <header class="corner-chrome">
     <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
 
-    <div class="corner-left">
-      <a href="/" class="home-pill" aria-label="cryptodoom home">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
-        <span class="home-pill-label">cryptodoom</span>
-      </a>
-    </div>
+    <nav class="corner-left" aria-label="Primary">
+      <div class="nav-pill">
+        <a href="/" class="nav-brand">cryptodoom</a>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <a href="/checker/" class="nav-link" aria-current="page">Checker</a>
+        <a href="/guide/" class="nav-link">Guides</a>
+      </div>
+    </nav>
 
     <div class="corner-right">
       <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
@@ -42,7 +47,6 @@
   </header>
 
   <main>
-    <!-- Centered on-theme stage over the collapsing 3D skull backdrop -->
     <section class="checker-stage">
       <div class="shell checker-stage-inner">
         <div id="checker-status-slot" class="score-status-slot" hidden>
@@ -55,9 +59,19 @@
           Score live TLS, certificates, and post-quantum readiness.
         </p>
 
-        <div id="check-in-progress" class="probe-inline" hidden>
-          <progress aria-label="Probe running" class="probe-spinner"></progress>
-          <span id="probe-host-name">Probing…</span>
+        <div id="check-in-progress" class="probe-telemetry" aria-live="polite" hidden>
+          <div class="probe-live-row">
+            <span class="live-dot is-pulsing" aria-hidden="true"></span>
+            <span id="probe-phase-label">Handshaking TLS 1.3 with X25519MLKEM768</span>
+            <span id="probe-elapsed" class="probe-elapsed tabular">0.0s</span>
+          </div>
+          <progress id="probe-progress-bar" aria-label="Probe progress" class="probe-bar" max="100" value="18"></progress>
+          <ol id="probe-steps" class="probe-steps">
+            <li data-step-state="active">TLS 1.3 and ML-KEM</li>
+            <li data-step-state="pending">Fallback and cert chain</li>
+            <li data-step-state="pending">HTTP/3, MX, and DNSSEC</li>
+            <li data-step-state="pending">Score</li>
+          </ol>
         </div>
 
         <div id="checker-error" class="checker-error-inline" role="alert" hidden>
@@ -66,14 +80,17 @@
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
               <span id="checker-error-title">Check failed</span>
             </span>
-            <button type="button" id="retry-probe" class="quiet-action-btn">Retry</button>
+            <button type="button" id="retry-probe" class="quiet-btn">Retry</button>
           </div>
           <p id="checker-error-detail"></p>
         </div>
 
         <div id="score-readout" class="score-readout" data-tone="pass" hidden>
           <div class="score-figure">
-            <span data-res-grade class="score-grade" aria-label="Grade"></span>
+            <div class="score-grade-wrap">
+              <span class="score-impact-ring" aria-hidden="true"></span>
+              <span data-res-grade class="score-grade" aria-label="Grade"></span>
+            </div>
             <span class="score-divider" aria-hidden="true"></span>
             <div class="score-numeric">
               <span data-res-total class="score-points tabular"></span>
@@ -82,28 +99,41 @@
           </div>
           <p data-res-verdict class="score-verdict"></p>
           <div class="score-actions">
-            <button type="button" id="replay-probe" class="quiet-action-btn">Re-scan</button>
-            <a id="result-json-link" href="/checker/sample-result.json" class="quiet-action-link mono">JSON</a>
-            <a id="result-md-link" href="/llms.txt" class="quiet-action-link mono">Markdown</a>
+            <button type="button" id="result-fix-btn" class="primary-pill-btn">Fix with agent</button>
+            <button type="button" id="replay-probe" class="quiet-btn">
+              <svg class="refresh-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.36"/><polyline points="13,2.5 13,5.6 9.9,5.6"/></svg>
+              <span>Re-scan</span>
+            </button>
+            <a id="result-json-link" href="/checker/sample-result.json" class="quiet-btn mono">JSON</a>
+            <a id="result-md-link" href="/llms.txt" class="quiet-btn mono">Markdown</a>
           </div>
         </div>
 
         <search class="checker-search">
+          <div class="mode-switch" role="group" aria-label="Check target type">
+            <button type="button" class="mode-btn" data-check-mode="web" aria-pressed="true">Web (HTTPS)</button>
+            <button type="button" class="mode-btn" data-check-mode="ssh" aria-pressed="false">SSH host</button>
+          </div>
+
           <form class="scan-form checker-scan-form" action="/checker/" method="get">
-            <label for="scan-host" class="visually-hidden">Scan a domain</label>
-            <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="scan-input" placeholder="Enter a domain..." required>
+            <label for="scan-host" id="scan-host-label" class="visually-hidden">Scan a domain</label>
+            <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" list="example-hosts" class="scan-input" placeholder="Enter a domain..." required>
+            <datalist id="example-hosts">
+              <option value="cloudflare.com"></option>
+              <option value="github.com"></option>
+              <option value="letsencrypt.org"></option>
+            </datalist>
             <button type="submit" class="scan-submit checker-scan-submit">Scan</button>
           </form>
 
-          <div class="checker-quick-row" aria-label="Live examples and options">
+          <div class="checker-quick-row" aria-label="Live examples">
             <span class="checker-quick-label">Try</span>
-            <button type="button" class="preset-btn" data-preset="letsencrypt.org">letsencrypt.org</button>
-            <button type="button" class="preset-btn" data-preset="cloudflare.com">cloudflare.com</button>
-            <button type="button" class="preset-btn" data-preset="github.com">github.com</button>
-            <label class="ssh-optin" for="include-ssh">
-              <input type="checkbox" id="include-ssh" name="ssh">
-              <span>SSH :22</span>
-            </label>
+            <button type="button" class="preset-btn" data-preset="cloudflare.com" data-preset-mode="web">cloudflare.com</button>
+            <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="web">github.com</button>
+            <button type="button" class="preset-btn" data-preset="letsencrypt.org" data-preset-mode="web">letsencrypt.org</button>
+            <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="ssh" hidden>github.com</button>
+            <button type="button" class="preset-btn" data-preset="gitlab.com" data-preset-mode="ssh" hidden>gitlab.com</button>
+            <button type="button" class="preset-btn" data-preset="ssh.github.com:443" data-preset-mode="ssh" hidden>ssh.github.com:443</button>
           </div>
         </search>
 
@@ -111,25 +141,65 @@
       </div>
     </section>
 
-    <!-- Obsidian ground below the score stage: score breakdown, findings, and collapsed technical drawers -->
+    <div id="checker-skeleton" class="below-fold checker-skeleton" aria-hidden="true" hidden>
+      <div class="shell checker-report">
+        <div class="score-pillars">
+          <div class="score-pillar">
+            <div class="score-pillar-head">
+              <span class="skel-line skel-w-sm"></span>
+              <span class="skel-line skel-w-xs"></span>
+            </div>
+            <div class="skel-bar"></div>
+            <span class="skel-line skel-w-lg"></span>
+          </div>
+          <div class="score-pillar">
+            <div class="score-pillar-head">
+              <span class="skel-line skel-w-sm"></span>
+              <span class="skel-line skel-w-xs"></span>
+            </div>
+            <div class="skel-bar"></div>
+            <span class="skel-line skel-w-lg"></span>
+          </div>
+        </div>
+        <div class="checker-findings-section">
+          <span class="skel-line skel-w-xs" style="margin-block-end: 1.25rem;"></span>
+          <div class="finding-row">
+            <span class="skel-line skel-w-sm" style="margin-block-end: 0.65rem;"></span>
+            <span class="skel-line skel-w-md" style="margin-block-end: 0.5rem;"></span>
+            <span class="skel-line skel-w-lg"></span>
+          </div>
+          <div class="finding-row">
+            <span class="skel-line skel-w-sm" style="margin-block-end: 0.65rem;"></span>
+            <span class="skel-line skel-w-md" style="margin-block-end: 0.5rem;"></span>
+            <span class="skel-line skel-w-lg"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="check-result" class="below-fold checker-below" hidden>
+      <div class="refresh-beam" aria-hidden="true"></div>
       <div class="shell checker-report">
         <section class="score-pillars" aria-label="Score breakdown">
           <div class="score-pillar">
             <div class="score-pillar-head">
-              <span class="score-pillar-name">Traffic encryption</span>
+              <span data-res-traffic-label class="score-pillar-name">Traffic encryption</span>
               <span data-res-traffic class="score-pillar-val tabular"></span>
             </div>
-            <progress id="traffic-meter" class="score-meter" max="60" value="0" aria-label="Traffic encryption score"></progress>
+            <div id="traffic-meter" class="score-meter" role="progressbar" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0" aria-label="Traffic encryption score">
+              <span class="score-meter-fill"></span>
+            </div>
             <p data-res-traffic-detail class="score-pillar-detail"></p>
           </div>
 
           <div class="score-pillar">
             <div class="score-pillar-head">
-              <span class="score-pillar-name">Certificate chain</span>
+              <span data-res-cert-label class="score-pillar-name">Certificate chain</span>
               <span data-res-cert class="score-pillar-val tabular"></span>
             </div>
-            <progress id="cert-meter" class="score-meter" max="40" value="0" aria-label="Certificate chain score"></progress>
+            <div id="cert-meter" class="score-meter" role="progressbar" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0" aria-label="Certificate chain score">
+              <span class="score-meter-fill"></span>
+            </div>
             <p data-res-cert-detail class="score-pillar-detail"></p>
           </div>
         </section>
@@ -139,15 +209,15 @@
           <ul class="findings-ledger"></ul>
         </section>
 
-        <section class="checker-details-group" aria-label="Technical details and local verification">
+        <section class="checker-details-group" aria-label="Technical details, compliance, and local verification">
           <details class="disclosure" id="details-technical">
             <summary>
               <span>Technical details</span>
               <span id="tech-summary-hint" class="disclosure-hint mono"></span>
             </summary>
             <div class="disclosure-body checker-disclosure-body">
-              <div class="flat-table-wrap">
-                <table>
+              <div id="tls-details-wrap" class="flat-table-wrap">
+                <table class="responsive-table">
                   <caption>Observed TLS handshake</caption>
                   <thead>
                     <tr>
@@ -158,38 +228,76 @@
                   <tbody>
                     <tr>
                       <th scope="row">Protocol</th>
-                      <td><code data-res-protocol></code></td>
+                      <td data-label="Value"><code data-res-protocol></code></td>
                     </tr>
                     <tr>
                       <th scope="row">Cipher suite</th>
-                      <td><code data-res-cipher></code></td>
+                      <td data-label="Value"><code data-res-cipher></code></td>
                     </tr>
                     <tr>
                       <th scope="row">Offered PQ group</th>
-                      <td><code data-res-offered></code></td>
+                      <td data-label="Value"><code data-res-offered></code></td>
                     </tr>
                     <tr>
                       <th scope="row">Negotiated group</th>
-                      <td data-res-negotiated></td>
+                      <td data-label="Value" data-res-negotiated></td>
                     </tr>
                     <tr>
                       <th scope="row">Classical TLS 1.3 fallback</th>
-                      <td data-res-fallback></td>
+                      <td data-label="Value" data-res-fallback></td>
                     </tr>
                     <tr>
                       <th scope="row">Legacy hygiene</th>
-                      <td data-res-hygiene></td>
+                      <td data-label="Value" data-res-hygiene></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div id="ssh-details-wrap" class="flat-table-wrap" hidden>
+                <table class="responsive-table">
+                  <caption>Observed SSH handshake</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Parameter</th>
+                      <th scope="col">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <th scope="row">Target</th>
+                      <td data-label="Value"><code data-ssh-target></code></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Banner</th>
+                      <td data-label="Value"><code data-ssh-banner></code></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Negotiated KEX</th>
+                      <td data-label="Value" data-ssh-kex></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Host key</th>
+                      <td data-label="Value" data-ssh-hostkey></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Classical KEX fallback</th>
+                      <td data-label="Value" data-ssh-fallback></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Algorithm hygiene</th>
+                      <td data-label="Value" data-ssh-hygiene></td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
               <div id="protocol-summary-wrap" class="flat-table-wrap" hidden>
-                <table>
-                  <caption>Multi-protocol surface</caption>
+                <table class="responsive-table">
+                  <caption>Other checked protocols</caption>
                   <thead>
                     <tr>
-                      <th scope="col">Surface</th>
+                      <th scope="col">Protocol</th>
                       <th scope="col">Observed posture</th>
                     </tr>
                   </thead>
@@ -199,20 +307,30 @@
             </div>
           </details>
 
+          <details class="disclosure" id="details-compliance" hidden>
+            <summary>
+              <span>Compliance profiles</span>
+              <span id="compliance-summary-hint" class="disclosure-hint mono"></span>
+            </summary>
+            <div class="disclosure-body checker-disclosure-body">
+              <ul id="compliance-list" class="compliance-list"></ul>
+            </div>
+          </details>
+
           <details class="disclosure" id="details-verify">
             <summary>
               <span>Verify locally</span>
-              <span class="disclosure-hint mono">OpenSSL 3.5+ &amp; CLI</span>
+              <span id="verify-summary-hint" class="disclosure-hint mono">OpenSSL 3.5+ and CLI</span>
             </summary>
             <div class="disclosure-body checker-disclosure-body">
               <div class="code-block">
                 <div class="code-block-head">
-                  <span class="mono" style="color: var(--ink-secondary);">Independent local check (OpenSSL 3.5+)</span>
+                  <span id="verify-head-label" class="code-head-label">Independent local check with OpenSSL 3.5+</span>
                   <span class="code-copy-wrap">
-                    <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy OpenSSL check command" hidden>
+                    <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy local verification command" hidden>
                       <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                       <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-                      <span>Copy</span>
+                      <span data-copy-label>Copy</span>
                     </button>
                     <span class="code-copy-status" role="status"></span>
                   </span>
@@ -220,10 +338,12 @@
                 <pre tabindex="0"><code id="checker-verify-cmd"></code></pre>
               </div>
               <p class="verify-scope-note">
-                Hosted probes check public domains from Go 1.27 on Cloudflare Containers
-                (API: <code>GET /api/v1/check?host=&lt;domain&gt;</code> · MCP: <code>/mcp</code>).
-                For private origins or internal services, run <code>cmd/cryptodoom</code>
-                locally with <code>--allow-private</code>.
+                Hosted probes check public targets from Go 1.27 on Cloudflare
+                Containers via <code>GET /api/v1/check?host=&lt;domain&gt;</code>,
+                <code>GET /api/v1/ssh?target=&lt;host-or-ip&gt;</code>, and MCP
+                at <code>/mcp</code>. For private origins or VPN SSH hosts, run
+                <code>cmd/cryptodoom</code> locally with
+                <code>--allow-private</code>.
               </p>
             </div>
           </details>
@@ -237,6 +357,7 @@
       <span>cryptodoom · Cryptography, never cryptocurrency.</span>
       <div class="footer-links">
         <a href="/">Home</a>
+        <a href="/checker/" aria-current="page">Checker</a>
         <a href="/guide/">Guides</a>
         <a href="/llms.txt">llms.txt</a>
         <button type="button" id="motion-toggle" class="footer-motion-toggle" hidden>
@@ -248,7 +369,6 @@
     </div>
   </footer>
 
-  <!-- Shared Fix it modal dialog -->
   <dialog id="fix-dialog" class="fix-dialog" closedby="any" aria-labelledby="fix-dialog-title">
     <div class="dialog-inner">
       <div class="dialog-head">
@@ -268,7 +388,7 @@
         <button type="button" class="copy-btn" command="--copy" commandfor="fix-prompt-text" autofocus hidden>
           <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
           <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-          <span>Copy prompt</span>
+          <span data-copy-label>Copy prompt</span>
         </button>
         <span class="copy-status" role="status"></span>
         <noscript><span class="motion-static-note">Select the prompt above to copy.</span></noscript>
@@ -306,9 +426,9 @@
       </ul>
 
       <p class="dialog-note">
-        App links fill the input box without sending—check your project folder
-        before pressing Enter (Claude Code starts in your home folder). If an
-        app is not installed, the link does nothing; use <strong>Copy prompt</strong>.
+        App links fill the prompt box without sending. Check your project folder
+        before pressing Enter; Claude Code opens in your home folder. If an app
+        is not installed, use Copy prompt.
       </p>
     </div>
   </dialog>
