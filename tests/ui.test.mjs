@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import zlib from "node:zlib";
 import { decodeSkullPoints } from "../public/js/ossuary-gl.js";
-import { buildDeepLinks, buildFixPrompt, cleanHostname, cleanSSHTarget } from "../public/js/site.js";
+import { buildFixPrompt, cleanHostname, cleanSSHTarget } from "../public/js/site.js";
 
 test("cleanHostname validates public domains and blocks injection / SSRF targets", () => {
   assert.equal(cleanHostname("https://Cloudflare.COM:443/path?x=1"), "cloudflare.com");
@@ -53,7 +53,7 @@ test("cleanSSHTarget parses public hostnames, IPs, and ports while rejecting pri
   assert.match(sshPrompt, /bastion\.example\.com:2222/);
 });
 
-test("static HTML pages have exactly one h1 and match JS Fix it prompts & deep links byte-for-byte", () => {
+test("static HTML pages have exactly one h1, direct-copy Fix it controls, and no modal popups", () => {
   const pages = [
     { file: "public/index.html", page: "landing", host: "" },
     { file: "public/guide/index.html", page: "guides-index", host: "" },
@@ -66,20 +66,35 @@ test("static HTML pages have exactly one h1 and match JS Fix it prompts & deep l
     const h1Count = (html.match(/<h1[\s>]/g) || []).length;
     assert.equal(h1Count, 1, `${file}: expected exactly 1 <h1>, got ${h1Count}`);
     assert.equal(html.includes("cryptodoom.org"), false, `${file}: stale cryptodoom.org reference found`);
+    assert.equal(html.includes("<dialog"), false, `${file}: unexpected modal <dialog> found`);
+    assert.equal(html.includes('command="show-modal"'), false, `${file}: unexpected show-modal trigger found`);
 
     const expectedPrompt = buildFixPrompt({ page, host });
-    const expectedLinks = buildDeepLinks(expectedPrompt);
 
-    const promptMatch = html.match(/id="fix-prompt-text"[^>]*>([^<]+)</);
-    assert.ok(promptMatch, `${file}: missing #fix-prompt-text`);
-    assert.equal(promptMatch[1], expectedPrompt, `${file}: static prompt diverged from site.js`);
+    const triggerMatch = html.match(/<button\b([^>]*\bid="fix-it-trigger"[^>]*)>([\s\S]*?)<\/button>\s*<span\b[^>]*role="status"[^>]*><\/span>/);
+    assert.ok(triggerMatch, `${file}: missing #fix-it-trigger copy button with adjacent role="status"`);
+    const [, triggerAttrs, triggerBody] = triggerMatch;
+    const copyTextMatch = triggerAttrs.match(/data-copy-text="([^"]+)"/);
+    assert.ok(copyTextMatch, `${file}: #fix-it-trigger missing data-copy-text`);
+    assert.equal(copyTextMatch[1], expectedPrompt, `${file}: #fix-it-trigger data-copy-text diverged from site.js`);
+    assert.match(triggerBody, /class="fix-marks"[\s\S]*class="icon-copy"/, `${file}: expected .icon-copy on the right of .fix-marks`);
+    assert.match(triggerBody, /class="icon-check"/, `${file}: missing .icon-check inside #fix-it-trigger`);
+  }
 
-    const claudeMatch = html.match(/data-app-link="claude" href="([^"]+)"/);
-    const chatgptMatch = html.match(/data-app-link="chatgpt" href="([^"]+)"/);
-    const grokMatch = html.match(/data-app-link="grok-build" href="([^"]+)"/);
-    assert.equal(claudeMatch?.[1], expectedLinks.claude, `${file}: claude deep link diverged`);
-    assert.equal(chatgptMatch?.[1], expectedLinks.chatgpt, `${file}: chatgpt deep link diverged`);
-    assert.equal(grokMatch?.[1], expectedLinks.grokBuild, `${file}: grok-build deep link diverged`);
+  const checkerHtml = fs.readFileSync("public/checker/index.html", "utf8");
+  const resultBtnMatch = checkerHtml.match(/<button\b([^>]*\bid="result-fix-btn"[^>]*)>([\s\S]*?)<\/button>\s*<span\b[^>]*role="status"[^>]*><\/span>/);
+  assert.ok(resultBtnMatch, "public/checker/index.html: missing direct-copy #result-fix-btn with adjacent role=\"status\"");
+  assert.equal(resultBtnMatch[1].match(/data-copy-text="([^"]+)"/)?.[1], buildFixPrompt({ page: "checker", host: "" }));
+  assert.match(resultBtnMatch[2], /class="icon-copy"/, "public/checker/index.html: #result-fix-btn missing .icon-copy");
+
+  const guidesHtml = fs.readFileSync("public/guide/index.html", "utf8");
+  assert.equal(guidesHtml.includes("data-fix-guide"), false, "public/guide/index.html: stale data-fix-guide found");
+  const guideCopyButtons = [...guidesHtml.matchAll(/<button\b[^>]*data-copy-guide="([^"]+)"[^>]*>([\s\S]*?)<\/button>\s*<span\b[^>]*role="status"[^>]*><\/span>/g)];
+  assert.equal(guideCopyButtons.length, 9, `expected 9 direct-copy guide prompt buttons, got ${guideCopyButtons.length}`);
+  for (const [, guidePath, body] of guideCopyButtons) {
+    assert.ok(fs.existsSync(`public${guidePath}`), `missing guide file public${guidePath}`);
+    assert.match(buildFixPrompt({ guidePath }), new RegExp(guidePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(body, /class="icon-copy"/, `guide button for ${guidePath} missing .icon-copy`);
   }
 });
 

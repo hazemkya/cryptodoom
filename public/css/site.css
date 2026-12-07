@@ -78,7 +78,6 @@
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --radius-pill: 999px;
-  --radius-dialog: 24px;
   --radius-panel: 18px;
   --radius-item: 13px;
   --radius-code: 6px;
@@ -230,17 +229,10 @@ code, pre, .mono {
     .mode-btn,
     .preset-btn,
     .filter-btn,
-    .copy-btn,
     .code-copy-btn,
-    .dialog-close,
     .footer-motion-toggle
   ):active:not(:disabled) {
     transform: scale(0.97);
-    transition-duration: var(--dur-press);
-  }
-
-  .app-link:active {
-    transform: scale(0.99);
     transition-duration: var(--dur-press);
   }
 }
@@ -471,13 +463,14 @@ main {
   flex-shrink: 0;
 }
 
-/* Floating top-right Fix it pill */
+/* Floating top-right Fix it direct-copy pill */
 .fix-it-btn {
-  display: inline-flex;
+  display: inline-grid;
   align-items: center;
-  gap: 0.55rem;
+  justify-items: center;
+  min-inline-size: 2.55rem;
   min-block-size: 2.55rem;
-  padding: 0.42rem 0.95rem;
+  padding: 0.42rem 0.9rem 0.42rem 0.95rem;
   background: var(--ink);
   color: var(--bg);
   border: 1px solid var(--ink);
@@ -486,16 +479,92 @@ main {
   font-size: 0.875rem;
   font-weight: 700;
   line-height: 1;
+  text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.50);
   transition:
     background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
 }
 
 .fix-it-btn:hover {
   background: #FFFFFF;
+  border-color: #FFFFFF;
+}
+
+.fix-it-btn[hidden] {
+  display: none;
+}
+
+.fix-it-content {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.fix-it-feedback {
+  opacity: 0;
+  pointer-events: none;
+  gap: 0.4rem;
+}
+
+.fix-it-btn .icon-copy,
+.fix-it-btn .icon-check,
+.fix-it-btn .icon-fail {
+  inline-size: 0.92rem;
+  block-size: 0.92rem;
+  flex-shrink: 0;
+}
+
+.fix-it-btn .icon-copy {
+  opacity: 0.72;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.fix-it-btn:hover .icon-copy,
+.fix-it-btn:focus-visible .icon-copy {
+  opacity: 1;
+}
+
+.fix-it-btn .icon-fail {
+  display: none;
+}
+
+.fix-it-btn[data-copied],
+.fix-it-btn[data-copied]:hover {
+  background: var(--pass);
+  border-color: var(--pass);
+  color: var(--bg);
+}
+
+.fix-it-btn[data-failed],
+.fix-it-btn[data-failed]:hover {
+  background: var(--fail);
+  border-color: var(--fail);
+  color: var(--bg);
+}
+
+.fix-it-btn:is([data-copied], [data-failed]) .fix-it-idle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fix-it-btn:is([data-copied], [data-failed]) .fix-it-feedback {
+  opacity: 1;
+}
+
+.fix-it-btn[data-failed] .icon-check {
+  display: none;
+}
+
+.fix-it-btn[data-failed] .icon-fail {
+  display: inline-block;
 }
 
 .fix-marks {
@@ -537,10 +606,19 @@ main {
     margin-inline: 0.06rem;
   }
   .fix-it-btn {
+    min-inline-size: 2.35rem;
     min-block-size: 2.35rem;
     padding: 0.34rem 0.68rem;
-    gap: 0.36rem;
     font-size: 0.8rem;
+  }
+  .fix-it-content {
+    gap: 0.36rem;
+  }
+  .fix-it-btn .icon-copy,
+  .fix-it-btn .icon-check,
+  .fix-it-btn .icon-fail {
+    inline-size: 0.82rem;
+    block-size: 0.82rem;
   }
   .fix-marks {
     gap: 0.2rem;
@@ -553,6 +631,12 @@ main {
     inline-size: 1.26rem;
     block-size: 1.26rem;
     margin: -0.22rem -0.18rem;
+  }
+}
+
+@media (max-width: 430px) {
+  .corner-chrome:has(.corner-left) .fix-marks {
+    display: none;
   }
 }
 
@@ -699,6 +783,40 @@ main {
   border-color: #FFFFFF;
 }
 
+.primary-pill-btn[hidden] {
+  display: none;
+}
+
+.primary-pill-btn svg {
+  inline-size: 0.86rem;
+  block-size: 0.86rem;
+  flex-shrink: 0;
+}
+
+.primary-pill-btn .icon-copy {
+  opacity: 0.78;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.primary-pill-btn:hover .icon-copy,
+.primary-pill-btn:focus-visible .icon-copy {
+  opacity: 1;
+}
+
+.primary-pill-btn[data-copied],
+.primary-pill-btn[data-copied]:hover {
+  background: var(--pass);
+  border-color: var(--pass);
+  color: var(--bg);
+}
+
+.primary-pill-btn[data-failed],
+.primary-pill-btn[data-failed]:hover {
+  background: var(--fail);
+  border-color: var(--fail);
+  color: var(--bg);
+}
+
 .quiet-btn {
   display: inline-flex;
   align-items: center;
@@ -747,9 +865,25 @@ main {
   flex-shrink: 0;
 }
 
+.primary-pill-btn .icon-check,
+.quiet-btn .icon-check {
+  display: none;
+}
+
+.primary-pill-btn[data-copied] .icon-copy,
+.quiet-btn[data-copied] .icon-copy {
+  display: none;
+}
+
+.primary-pill-btn[data-copied] .icon-check,
+.quiet-btn[data-copied] .icon-check {
+  display: inline-block;
+}
+
 .quiet-btn[data-copied] {
   color: var(--pass);
   border-color: var(--pass-border);
+  background: var(--pass-bg);
 }
 
 .quiet-btn[data-failed] {
@@ -1627,14 +1761,18 @@ td {
 }
 
 .code-copy-btn[data-copied] .icon-check polyline,
-.copy-btn[data-copied] .icon-check polyline {
+.primary-pill-btn[data-copied] .icon-check polyline,
+.quiet-btn[data-copied] .icon-check polyline,
+.fix-it-btn[data-copied] .icon-check polyline {
   stroke-dasharray: 20;
   stroke-dashoffset: 0;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .code-copy-btn[data-copied] .icon-check polyline,
-  .copy-btn[data-copied] .icon-check polyline {
+  .primary-pill-btn[data-copied] .icon-check polyline,
+  .quiet-btn[data-copied] .icon-check polyline,
+  .fix-it-btn[data-copied] .icon-check polyline {
     animation: check-draw 190ms var(--ease-out) both;
   }
 }
@@ -2641,311 +2779,6 @@ body.is-motion-paused .skel-bar {
 }
 
 /* ==========================================================================
-   Native Fix It Modal <dialog> (MWG Top-Layer @starting-style + Exit Fallback)
-   ========================================================================== */
-dialog.fix-dialog {
-  padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-dialog);
-  background: var(--surface);
-  color: var(--ink);
-  inline-size: min(31rem, calc(100vw - 2rem));
-  max-block-size: calc(100svh - 2rem);
-  overflow-y: auto;
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.88);
-
-  opacity: 0;
-  transition-property: opacity, transform, display, overlay;
-  transition-duration: 140ms;
-  transition-timing-function: var(--ease-exit);
-  transition-behavior: allow-discrete;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  dialog.fix-dialog {
-    transform: translateY(8px) scale(0.97);
-  }
-}
-
-dialog.fix-dialog:modal {
-  overscroll-behavior: contain;
-}
-
-dialog.fix-dialog::backdrop {
-  background-color: rgba(2, 2, 3, 0);
-  backdrop-filter: blur(0px);
-  overflow: hidden;
-  overscroll-behavior: contain;
-  transition-property: background-color, backdrop-filter, display, overlay;
-  transition-duration: 140ms;
-  transition-timing-function: var(--ease-exit);
-  transition-behavior: allow-discrete;
-}
-
-dialog.fix-dialog[open]:where(:not([data-closing])) {
-  opacity: 1;
-  transition-duration: 240ms;
-  transition-timing-function: var(--ease-out);
-
-  @starting-style {
-    opacity: 0;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    transform: translateY(0) scale(1);
-
-    @starting-style {
-      transform: translateY(10px) scale(0.965);
-    }
-  }
-}
-
-dialog.fix-dialog[open]:where(:not([data-closing]))::backdrop {
-  background-color: rgba(2, 2, 3, 0.74);
-  backdrop-filter: blur(6px);
-  transition-duration: 240ms;
-  transition-timing-function: var(--ease-out);
-
-  @starting-style {
-    background-color: rgba(2, 2, 3, 0);
-    backdrop-filter: blur(0px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  dialog.fix-dialog,
-  dialog.fix-dialog[open]:where(:not([data-closing])) {
-    transition-duration: 100ms;
-    transition-property: opacity, display, overlay;
-  }
-  dialog.fix-dialog::backdrop,
-  dialog.fix-dialog[open]:where(:not([data-closing]))::backdrop {
-    backdrop-filter: none;
-    transition-duration: 100ms;
-    transition-property: background-color, display, overlay;
-  }
-}
-
-.dialog-inner {
-  padding: 1.45rem 1.5rem 1.5rem;
-}
-
-.dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-block-end: 0.72rem;
-}
-
-.dialog-title {
-  margin: 0;
-  font-family: var(--font-rounded);
-  font-weight: 700;
-  font-size: 1.5rem;
-  line-height: 1.15;
-  letter-spacing: -0.03em;
-  color: var(--ink);
-}
-
-.dialog-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 2.25rem;
-  block-size: 2.25rem;
-  background: rgba(244, 241, 234, 0.06);
-  color: var(--ink-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition:
-    color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out);
-}
-
-.dialog-close:hover {
-  color: var(--ink);
-  border-color: var(--border-strong);
-  background: rgba(244, 241, 234, 0.12);
-}
-
-.dialog-close svg {
-  inline-size: 0.9rem;
-  block-size: 0.9rem;
-}
-
-.dialog-context {
-  margin: 0 0 0.75rem;
-  font-size: 0.9rem;
-  color: var(--ink-secondary);
-}
-
-.dialog-prompt-box {
-  background: var(--surface-code);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-item);
-  padding: 0.9rem 1rem;
-  margin-block-end: 0.85rem;
-}
-
-.dialog-prompt {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 0.835rem;
-  line-height: 1.52;
-  color: var(--ink);
-  user-select: all;
-  overflow-wrap: anywhere;
-}
-
-.dialog-copy-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-block-end: 1.25rem;
-}
-
-.copy-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  min-block-size: 2.65rem;
-  padding: 0.52rem 1.2rem;
-  background: var(--ink);
-  color: var(--bg);
-  border: 1px solid var(--ink);
-  border-radius: var(--radius-pill);
-  font-family: var(--font-rounded);
-  font-size: 0.92rem;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out);
-}
-
-.copy-btn:hover { background: #FFFFFF; }
-.copy-btn[hidden] { display: none; }
-.copy-btn svg { inline-size: 0.94rem; block-size: 0.94rem; flex-shrink: 0; }
-.copy-btn .icon-check { display: none; }
-.copy-btn[data-copied] .icon-copy { display: none; }
-.copy-btn[data-copied] .icon-check { display: inline-block; }
-.copy-btn[data-copied] { background: var(--pass); border-color: var(--pass); color: var(--bg); }
-.copy-btn[data-failed] { background: var(--fail); border-color: var(--fail); color: var(--bg); }
-
-.copy-status {
-  font-size: 0.8125rem;
-  font-weight: 700;
-  color: var(--pass);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-
-.copy-btn[data-copied] + .copy-status,
-.copy-btn[data-failed] + .copy-status {
-  opacity: 1;
-}
-
-.copy-btn[data-failed] + .copy-status {
-  color: var(--fail);
-}
-
-.dialog-section-label {
-  margin: 0 0 0.55rem;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  color: var(--ink-muted);
-}
-
-.app-links {
-  list-style: none;
-  margin: 0 0 1.05rem;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.app-link {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  min-block-size: 2.9rem;
-  padding: 0.52rem 1rem;
-  background: var(--surface-raised);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-item);
-  text-decoration: none;
-  color: var(--ink);
-  font-size: 0.92rem;
-  font-weight: 700;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out);
-}
-
-.app-link:hover {
-  border-color: var(--ink);
-  background: #1D1D24;
-}
-
-.app-link-id {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.app-mark {
-  display: block;
-  inline-size: 1.15rem;
-  block-size: 1.15rem;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.app-mark.mark-openai {
-  inline-size: 1.82rem;
-  block-size: 1.82rem;
-  margin: -0.34rem;
-}
-
-.app-arrow {
-  inline-size: 0.88rem;
-  block-size: 0.88rem;
-  color: var(--ink-muted);
-  flex-shrink: 0;
-  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-
-.app-link:hover .app-arrow {
-  color: var(--ink);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .app-link:hover .app-arrow {
-    transform: translate(2px, -2px);
-  }
-}
-
-.dialog-note {
-  margin: 0;
-  padding-block-start: 0.85rem;
-  border-block-start: 1px solid var(--border);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--ink-muted);
-}
-
-/* ==========================================================================
    Unified Footer & Quiet WCAG 2.2.2 Motion Pause Control
    ========================================================================== */
 .site-footer {
@@ -3034,9 +2867,6 @@ body[data-page="landing"] .site-footer {
   .nav-pill,
   .scan-form,
   .fix-it-btn,
-  dialog.fix-dialog,
-  .app-link,
-  .copy-btn,
   .primary-pill-btn,
   .quiet-btn,
   .filter-btn,
