@@ -3,7 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { formatReportMarkdown } from "./markdown.ts";
 import type { Env, ProbeReport } from "./types.ts";
-import { normalizeGuidePath, validatePublicHost } from "./validation.ts";
+import { normalizeGuidePath, validatePublicHost, validatePublicSSHTarget } from "./validation.ts";
 
 export interface CheckRunner {
   (opts: { host: string; includeSSH: boolean; refresh: boolean }): Promise<
@@ -12,7 +12,19 @@ export interface CheckRunner {
   >;
 }
 
-export function buildMcpHandler(env: Env, origin: string, runCheck: CheckRunner) {
+export interface SSHCheckRunner {
+  (opts: { host: string; port: number; refresh: boolean }): Promise<
+    | { ok: true; report: ProbeReport; cached: boolean }
+    | { ok: false; status: number; detail: string }
+  >;
+}
+
+export function buildMcpHandler(
+  env: Env,
+  origin: string,
+  runCheck: CheckRunner,
+  runSSHCheck?: SSHCheckRunner,
+) {
   return createMcpHandler(
     () => {
       const server = new McpServer({
@@ -69,6 +81,60 @@ export function buildMcpHandler(env: Env, origin: string, runCheck: CheckRunner)
           };
         },
       );
+
+      if (runSSHCheck) {
+        server.registerTool(
+          "check_ssh",
+          {
+            description:
+              "Check a standalone public SSH host, IP address, or host:port for post-quantum readiness (RFC 10042 mlkem768x25519-sha256 key exchange, classical KEX fallback, host key algorithms, deprecated OpenSSH 10.4-10.5 @openssh.com drafts, and weak SHA-1/DSA algorithms). Supports ports 22, 443, and 1024-65535.",
+            inputSchema: z.object({
+              target: z
+                .string()
+                .describe("Public SSH hostname, public IPv4/IPv6, host:port, or ssh:// URL (for example github.com or ssh.example.com:2222)."),
+              port: z
+                .number()
+                .int()
+                .optional()
+                .describe("Optional SSH port override (22, 443, or 1024-65535). Defaults to 22 or the port embedded in target."),
+              refresh: z
+                .boolean()
+                .optional()
+                .default(false)
+                .describe("Bypass the 5-minute edge cache and run a fresh SSH handshake."),
+            }),
+          },
+          async ({ target, port, refresh }) => {
+            const valid = validatePublicSSHTarget(target, port);
+            if (!valid.ok) {
+              return {
+                isError: true,
+                content: [{ type: "text", text: `${valid.title}: ${valid.detail}` }],
+              };
+            }
+
+            const res = await runSSHCheck({
+              host: valid.host,
+              port: valid.port,
+              refresh: Boolean(refresh),
+            });
+            if (!res.ok) {
+              return {
+                isError: true,
+                content: [{ type: "text", text: `SSH probe error (${res.status}): ${res.detail}` }],
+              };
+            }
+
+            const md = formatReportMarkdown(res.report);
+            return {
+              content: [
+                { type: "text", text: md },
+                { type: "text", text: JSON.stringify(res.report, null, 2) },
+              ],
+            };
+          },
+        );
+      }
 
       server.registerTool(
         "list_guides",

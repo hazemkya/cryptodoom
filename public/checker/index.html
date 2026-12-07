@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Post-quantum checker | cryptodoom</title>
-  <meta name="description" content="Score any public domain for TLS 1.3 hybrid post-quantum key exchange (X25519MLKEM768), classical fallback, certificate chain health, HTTP/3, email MX, OIDC, DNSSEC, and opt-in SSH.">
+  <meta name="description" content="Score any public domain for TLS 1.3 hybrid post-quantum key exchange (X25519MLKEM768), classical fallback, certificate chain health, HTTP/3, email MX, OIDC, DNSSEC, or check a standalone SSH host or IP.">
   <meta name="theme-color" content="#020203">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
@@ -104,18 +104,19 @@
               <svg class="refresh-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.36"/><polyline points="13,2.5 13,5.6 9.9,5.6"/></svg>
               <span>Re-scan</span>
             </button>
-            <label class="ssh-optin" for="include-ssh-result">
-              <input type="checkbox" id="include-ssh-result">
-              <span>SSH :22</span>
-            </label>
             <a id="result-json-link" href="/checker/sample-result.json" class="quiet-btn mono">JSON</a>
             <a id="result-md-link" href="/llms.txt" class="quiet-btn mono">Markdown</a>
           </div>
         </div>
 
         <search class="checker-search">
+          <div class="mode-switch" role="group" aria-label="Check target type">
+            <button type="button" class="mode-btn" data-check-mode="web" aria-pressed="true">Web (HTTPS)</button>
+            <button type="button" class="mode-btn" data-check-mode="ssh" aria-pressed="false">SSH host</button>
+          </div>
+
           <form class="scan-form checker-scan-form" action="/checker/" method="get">
-            <label for="scan-host" class="visually-hidden">Scan a domain</label>
+            <label for="scan-host" id="scan-host-label" class="visually-hidden">Scan a domain</label>
             <input id="scan-host" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" list="example-hosts" class="scan-input" placeholder="Enter a domain..." required>
             <datalist id="example-hosts">
               <option value="cloudflare.com"></option>
@@ -125,15 +126,14 @@
             <button type="submit" class="scan-submit checker-scan-submit">Scan</button>
           </form>
 
-          <div class="checker-quick-row" aria-label="Live examples and options">
+          <div class="checker-quick-row" aria-label="Live examples">
             <span class="checker-quick-label">Try</span>
-            <button type="button" class="preset-btn" data-preset="cloudflare.com">cloudflare.com</button>
-            <button type="button" class="preset-btn" data-preset="github.com">github.com</button>
-            <button type="button" class="preset-btn" data-preset="letsencrypt.org">letsencrypt.org</button>
-            <label class="ssh-optin" for="include-ssh">
-              <input type="checkbox" id="include-ssh" name="ssh">
-              <span>SSH :22</span>
-            </label>
+            <button type="button" class="preset-btn" data-preset="cloudflare.com" data-preset-mode="web">cloudflare.com</button>
+            <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="web">github.com</button>
+            <button type="button" class="preset-btn" data-preset="letsencrypt.org" data-preset-mode="web">letsencrypt.org</button>
+            <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="ssh" hidden>github.com</button>
+            <button type="button" class="preset-btn" data-preset="gitlab.com" data-preset-mode="ssh" hidden>gitlab.com</button>
+            <button type="button" class="preset-btn" data-preset="ssh.github.com:443" data-preset-mode="ssh" hidden>ssh.github.com:443</button>
           </div>
         </search>
 
@@ -183,7 +183,7 @@
         <section class="score-pillars" aria-label="Score breakdown">
           <div class="score-pillar">
             <div class="score-pillar-head">
-              <span class="score-pillar-name">Traffic encryption</span>
+              <span data-res-traffic-label class="score-pillar-name">Traffic encryption</span>
               <span data-res-traffic class="score-pillar-val tabular"></span>
             </div>
             <div id="traffic-meter" class="score-meter" role="progressbar" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0" aria-label="Traffic encryption score">
@@ -194,7 +194,7 @@
 
           <div class="score-pillar">
             <div class="score-pillar-head">
-              <span class="score-pillar-name">Certificate chain</span>
+              <span data-res-cert-label class="score-pillar-name">Certificate chain</span>
               <span data-res-cert class="score-pillar-val tabular"></span>
             </div>
             <div id="cert-meter" class="score-meter" role="progressbar" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0" aria-label="Certificate chain score">
@@ -216,7 +216,7 @@
               <span id="tech-summary-hint" class="disclosure-hint mono"></span>
             </summary>
             <div class="disclosure-body checker-disclosure-body">
-              <div class="flat-table-wrap">
+              <div id="tls-details-wrap" class="flat-table-wrap">
                 <table class="responsive-table">
                   <caption>Observed TLS handshake</caption>
                   <thead>
@@ -254,6 +254,44 @@
                 </table>
               </div>
 
+              <div id="ssh-details-wrap" class="flat-table-wrap" hidden>
+                <table class="responsive-table">
+                  <caption>Observed SSH handshake</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Parameter</th>
+                      <th scope="col">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <th scope="row">Target</th>
+                      <td data-label="Value"><code data-ssh-target></code></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Banner</th>
+                      <td data-label="Value"><code data-ssh-banner></code></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Negotiated KEX</th>
+                      <td data-label="Value" data-ssh-kex></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Host key</th>
+                      <td data-label="Value" data-ssh-hostkey></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Classical KEX fallback</th>
+                      <td data-label="Value" data-ssh-fallback></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Algorithm hygiene</th>
+                      <td data-label="Value" data-ssh-hygiene></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
               <div id="protocol-summary-wrap" class="flat-table-wrap" hidden>
                 <table class="responsive-table">
                   <caption>Other checked protocols</caption>
@@ -282,14 +320,14 @@
           <details class="disclosure" id="details-verify">
             <summary>
               <span>Verify locally</span>
-              <span class="disclosure-hint mono">OpenSSL 3.5+ and CLI</span>
+              <span id="verify-summary-hint" class="disclosure-hint mono">OpenSSL 3.5+ and CLI</span>
             </summary>
             <div class="disclosure-body checker-disclosure-body">
               <div class="code-block">
                 <div class="code-block-head">
-                  <span class="code-head-label">Independent local check with OpenSSL 3.5+</span>
+                  <span id="verify-head-label" class="code-head-label">Independent local check with OpenSSL 3.5+</span>
                   <span class="code-copy-wrap">
-                    <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy OpenSSL check command" hidden>
+                    <button type="button" class="code-copy-btn" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy local verification command" hidden>
                       <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                       <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
                       <span data-copy-label>Copy</span>
@@ -300,10 +338,11 @@
                 <pre tabindex="0"><code id="checker-verify-cmd"></code></pre>
               </div>
               <p class="verify-scope-note">
-                Hosted probes check public domains from Go 1.27 on Cloudflare
-                Containers via <code>GET /api/v1/check?host=&lt;domain&gt;</code>
-                and MCP at <code>/mcp</code>. For private origins or internal
-                services, run <code>cmd/cryptodoom</code> locally with
+                Hosted probes check public targets from Go 1.27 on Cloudflare
+                Containers via <code>GET /api/v1/check?host=&lt;domain&gt;</code>,
+                <code>GET /api/v1/ssh?target=&lt;host-or-ip&gt;</code>, and MCP
+                at <code>/mcp</code>. For private origins or VPN SSH hosts, run
+                <code>cmd/cryptodoom</code> locally with
                 <code>--allow-private</code>.
               </p>
             </div>

@@ -7,6 +7,7 @@ import {
   prefersMarkdown,
   problemResponse,
   validatePublicHost,
+  validatePublicSSHTarget,
 } from "./validation.ts";
 
 test("validatePublicHost accepts clean public domains and normalizes URLs/ports", () => {
@@ -158,4 +159,122 @@ test("formatReportMarkdown includes grade, protocols, findings, and cryptodoom.h
   assert.match(md, /\*\*Grade:\*\* A \(96 \/ 100\)/);
   assert.match(md, /Cloudflare edge detected/);
   assert.match(md, /https:\/\/cryptodoom\.hazem\.sa\/llms\.txt/);
+});
+
+test("validatePublicSSHTarget accepts public hostnames, IPs, ssh:// URLs, and safe ports while blocking SSRF", () => {
+  const valid: Array<[string, number | undefined, string, number]> = [
+    ["github.com", undefined, "github.com", 22],
+    ["ssh://git@ssh.github.com:443", undefined, "ssh.github.com", 443],
+    ["ubuntu@bastion.example.com:2222", undefined, "bastion.example.com", 2222],
+    ["1.1.1.1", undefined, "1.1.1.1", 22],
+    ["1.1.1.1:2222", undefined, "1.1.1.1", 2222],
+    ["[2606:4700:4700::1111]:2222", undefined, "2606:4700:4700::1111", 2222],
+    ["2606:4700:4700::1111", undefined, "2606:4700:4700::1111", 22],
+    ["github.com", 2200, "github.com", 2200],
+  ];
+  for (const [raw, port, wantHost, wantPort] of valid) {
+    const res = validatePublicSSHTarget(raw, port);
+    assert.equal(res.ok, true, `expected ok for ${raw}`);
+    if (res.ok) {
+      assert.equal(res.host, wantHost);
+      assert.equal(res.port, wantPort);
+    }
+  }
+
+  const blocked422 = [
+    "127.0.0.1",
+    "10.0.0.5:2222",
+    "169.254.169.254",
+    "172.16.0.1",
+    "192.168.1.1",
+    "100.64.0.1",
+    "[::1]:22",
+    "fe80::1",
+    "fc00::1",
+    "::ffff:127.0.0.1",
+    "localhost",
+    "bastion.local",
+  ];
+  for (const raw of blocked422) {
+    const res = validatePublicSSHTarget(raw);
+    assert.equal(res.ok, false, `expected block for ${raw}`);
+    if (!res.ok) assert.equal(res.status, 422, `expected 422 for ${raw}`);
+  }
+
+  const invalid400 = ["", "github.com:80", "github.com:25", "1.1.1.1:808", "github.com:70000", "singlelabel", "999.1.1.1"];
+  for (const raw of invalid400) {
+    const res = validatePublicSSHTarget(raw);
+    assert.equal(res.ok, false, `expected invalid for ${raw}`);
+    if (!res.ok) assert.equal(res.status, 400, `expected 400 for ${raw}`);
+  }
+});
+
+test("formatReportMarkdown formats standalone SSH reports cleanly", () => {
+  const sshReport: ProbeReport = {
+    schema_version: "1.0",
+    mode: "ssh",
+    host: "bastion.example.com",
+    port: 2222,
+    checked_at: "2026-12-07T12:00:00Z",
+    duration_ms: 180,
+    resolved_ips: ["1.1.1.1"],
+    grade: "A",
+    score: 96,
+    status: "ready",
+    status_label: "Ready",
+    tone: "pass",
+    verdict: "SSH on bastion.example.com:2222 negotiates mlkem768x25519-sha256 with ssh-ed25519 host key and classical fallback.",
+    fix_goal: "audit internal SSH bastions",
+    breakdown: {
+      traffic_encryption: { label: "Key exchange", score: 60, max: 60, detail: "Negotiated mlkem768x25519-sha256." },
+      certificate_chain: { label: "Host keys and hygiene", score: 36, max: 40, detail: "Modern classical host key." },
+    },
+    tls: {
+      reachable: false,
+      offered_pq_group: "",
+      is_pq_hybrid: false,
+      is_browser_default_pq: false,
+      pqc_level: "",
+      classical_tls13_fallback_ok: false,
+      classical_tls12_ok: false,
+      middlebox_mtu_drop: false,
+      hello_retry_request: false,
+      tls10_accepted: false,
+      tls11_accepted: false,
+      static_rsa_accepted: false,
+      draft_kyber_accepted: false,
+      cdn_edge_only: false,
+      handshake_ms: 0,
+      split_rollout_detected: false,
+    },
+    certificates: {
+      verified: false,
+      has_p256_ca: false,
+      has_pq_signature: false,
+      leaf_lifetime_days: 0,
+      days_until_expiry: 0,
+      meets_current_sc081: false,
+      meets_mar2027_sc081: false,
+      interim_strength_ok: false,
+      chrome_p256_cutoff_risk: false,
+    },
+    ssh: {
+      checked: true,
+      reachable: true,
+      banner: "SSH-2.0-OpenSSH_10.6",
+      negotiated_kex: "mlkem768x25519-sha256",
+      is_pq_kex: true,
+      classical_fallback_ok: true,
+      host_key_algorithm: "ssh-ed25519",
+      is_pq_host_key: false,
+    },
+    findings: [],
+    compliance_profiles: {},
+    openssl_verify_commands: ["ssh -vvv -p 2222 bastion.example.com"],
+  };
+
+  const md = formatReportMarkdown(sshReport);
+  assert.match(md, /# Post-Quantum SSH Check: bastion\.example\.com:2222/);
+  assert.match(md, /\*\*Negotiated KEX:\*\* mlkem768x25519-sha256/);
+  assert.match(md, /\/guides\/ssh-openssh-and-libs-pqc\.md/);
 });
