@@ -5,6 +5,16 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "analytics_engine_datasets": [
+    {
+      "binding": "USAGE",
+      "dataset": "cryptodoom_usage"
+    }
+  ],
   "routes": [
     {
       "pattern": "cryptodoom.hazem.sa",

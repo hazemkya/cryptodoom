@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "usage": "node scripts/usage.mjs",
     "typecheck": "tsc --noEmit",
     "test:worker": "node --test --experimental-strip-types worker/worker.test.ts",
     "test:ui": "node --test tests/ui.test.mjs",
