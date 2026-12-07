@@ -164,11 +164,17 @@ test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, an
     assert.ok(headMatch, `${file}: missing <head>`);
     const head = headMatch[1];
 
+    assert.match(head, /<meta name="color-scheme" content="dark">/, `${file}: missing dark color-scheme meta`);
+    assert.match(head, /<style>html,body\{background:#020203;color:#F4F1EA;margin:0\}<\/style>/, `${file}: missing inline obsidian ground style`);
     assert.match(head, /<link rel="preload" href="\/assets\/fonts\/quicksand-latin\.woff2" as="font" type="font\/woff2" crossorigin>/, `${file}: missing font preload`);
     assert.match(head, /<link rel="modulepreload" href="\/js\/ossuary-gl\.js">/, `${file}: missing ossuary-gl modulepreload`);
     assert.match(head, /<link rel="preload" href="\/assets\/skull-points\.v1\.bin" as="fetch" crossorigin media="\(prefers-reduced-motion: no-preference\)">/, `${file}: missing skull-points preload`);
     assert.match(head, /<script type="module" src="\/js\/site\.js"><\/script>/, `${file}: site.js should be in <head>`);
     assert.match(head, /<noscript><style>\.js-only\{display:none!important\}<\/style><\/noscript>/, `${file}: missing js-only noscript style`);
+    assert.ok(
+      head.indexOf('<link rel="stylesheet" href="/css/site.css">') < head.indexOf('rel="preload"'),
+      `${file}: stylesheet should appear before preloads to avoid competing on first paint`,
+    );
 
     const expectMatch = head.match(/<link rel="expect" href="#([a-z0-9-]+)" blocking="render">/);
     assert.ok(expectMatch, `${file}: missing render-blocking rel="expect"`);
@@ -178,4 +184,7 @@ test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, an
     assert.equal(withoutNoscript.includes("skull-still.webp"), false, `${file}: skull-still.webp must only appear inside <noscript>`);
     assert.equal(html.includes("skull-still.webp"), true, `${file}: noscript skull-still.webp fallback missing`);
   }
+
+  const css = fs.readFileSync("public/css/site.css", "utf8");
+  assert.equal(/noscript\s*\{[^}]*display\s*:/i.test(css), false, "site.css must never override display on <noscript> (exposes raw text when JS is enabled)");
 });
