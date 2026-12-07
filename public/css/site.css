@@ -221,6 +221,7 @@ code, pre, .mono {
     .scan-submit,
     .primary-pill-btn,
     .quiet-btn,
+    .mode-btn,
     .preset-btn,
     .filter-btn,
     .copy-btn,
@@ -615,6 +616,10 @@ main {
 
 .scan-input:focus-visible {
   outline: none;
+}
+
+.scan-input::-webkit-calendar-picker-indicator {
+  display: none !important;
 }
 
 .scan-submit {
@@ -2154,9 +2159,9 @@ progress.probe-bar::-moz-progress-bar {
   to { rotate: 1turn; }
 }
 
-/* Centered Scan Bar on Checker */
+/* Centered Scan Bar & Web/SSH Mode Toggle on Checker */
 .checker-search {
-  margin-block-start: 1.5rem;
+  margin-block-start: 1.35rem;
   inline-size: 100%;
   max-inline-size: 32rem;
   display: flex;
@@ -2164,9 +2169,57 @@ progress.probe-bar::-moz-progress-bar {
   align-items: center;
 }
 
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.16rem;
+  padding: 0.2rem;
+  margin-block-end: 0.72rem;
+  background: rgba(10, 10, 14, 0.76);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+}
+
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2rem;
+  padding: 0.24rem 0.9rem;
+  background: transparent;
+  color: var(--ink-secondary);
+  border: 0;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-rounded);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.mode-btn:hover {
+  color: var(--ink);
+}
+
+.mode-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+
 body[data-page="checker"][data-checker-state="result"] .checker-search {
-  margin-block-start: 1.25rem;
+  margin-block-start: 1.15rem;
   max-inline-size: 28rem;
+}
+
+body[data-page="checker"][data-checker-state="result"] .mode-switch {
+  margin-block-end: 0.55rem;
 }
 
 body[data-page="checker"][data-checker-state="result"] .checker-scan-form {
@@ -2241,37 +2294,8 @@ body[data-page="checker"][data-checker-state="scanning"] .checker-quick-row {
   background: var(--surface-raised);
 }
 
-.ssh-optin {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.38rem;
-  min-block-size: 1.95rem;
-  padding: 0.22rem 0.68rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: rgba(12, 12, 15, 0.66);
-  font-size: 0.79rem;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  cursor: pointer;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out);
-}
-
-.ssh-optin:hover,
-.ssh-optin:has(input:checked) {
-  color: var(--ink);
-  border-color: var(--border-strong);
-  background: var(--surface-raised);
-}
-
-.ssh-optin input {
-  inline-size: 0.9rem;
-  block-size: 0.9rem;
-  margin: 0;
-  accent-color: var(--ink);
+.preset-btn[hidden] {
+  display: none;
 }
 
 /* Optimistic In-Place Refresh State */
@@ -3005,8 +3029,8 @@ body[data-page="landing"] .site-footer {
   .filter-btn,
   .code-block,
   .checker-error-inline,
+  .mode-switch,
   .preset-btn,
-  .ssh-optin,
   .footer-motion-toggle {
     border: 1px solid CanvasText;
     box-shadow: none;

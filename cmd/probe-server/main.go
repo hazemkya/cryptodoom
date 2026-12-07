@@ -64,15 +64,22 @@ func handleProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Hard safety invariant: hosted probe server NEVER allows private/loopback/internal targets or arbitrary ports.
+	// Hard safety invariant: hosted probe server NEVER allows private/loopback/internal targets.
 	req.AllowPrivate = false
-	req.Port = 443
 	req.Timeout = 15 * time.Second
+	if req.Mode != "ssh" {
+		req.Port = 443
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 16*time.Second)
 	defer cancel()
 
-	report, err := probe.Check(ctx, req)
+	var report *probe.Report
+	if req.Mode == "ssh" {
+		report, err = probe.CheckSSH(ctx, req)
+	} else {
+		report, err = probe.Check(ctx, req)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, probe.ErrInvalidHost):

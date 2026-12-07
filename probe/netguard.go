@@ -101,6 +101,120 @@ func CleanHostname(raw string, allowPrivate bool) (string, error) {
 	return s, nil
 }
 
+// IsAllowedHostedSSHPort returns true for standard SSH port 22, SSH-over-443,
+// and unprivileged custom ports (1024..65535) to prevent low-port scanning abuse.
+func IsAllowedHostedSSHPort(port int) bool {
+	return port == 22 || port == 443 || (port >= 1024 && port <= 65535)
+}
+
+// CleanSSHTarget parses and validates an SSH target (hostname, public IPv4/IPv6,
+// optional user@, optional ssh:// scheme, and optional :port).
+// In hosted mode (allowPrivate == false), public IPv4/IPv6 literals are allowed
+// after passing SSRF checks, while private/loopback/metadata IPs and reserved
+// suffixes are blocked with ErrBlockedTarget.
+func CleanSSHTarget(raw string, explicitPort int, allowPrivate bool) (string, int, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", 0, fmt.Errorf("%w: empty SSH target", ErrInvalidHost)
+	}
+	if i := strings.Index(s, "://"); i > 0 {
+		s = s[i+3:]
+	}
+	if idx := strings.IndexAny(s, "/?#"); idx >= 0 {
+		s = s[:idx]
+	}
+	if at := strings.LastIndex(s, "@"); at >= 0 {
+		s = s[at+1:]
+	}
+	s = strings.ToLower(strings.TrimSpace(s))
+
+	parsedPort := 0
+	if strings.HasPrefix(s, "[") {
+		if h, p, err := net.SplitHostPort(s); err == nil {
+			n, perr := strconv.Atoi(p)
+			if perr != nil || n < 1 || n > 65535 {
+				return "", 0, fmt.Errorf("%w: invalid port %q", ErrInvalidHost, p)
+			}
+			s = h
+			parsedPort = n
+		} else if strings.HasSuffix(s, "]") {
+			s = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
+		} else {
+			return "", 0, fmt.Errorf("%w: malformed bracketed IPv6 target %q", ErrInvalidHost, s)
+		}
+	} else if strings.Count(s, ":") == 1 {
+		h, p, err := net.SplitHostPort(s)
+		if err != nil {
+			return "", 0, fmt.Errorf("%w: invalid host:port %q", ErrInvalidHost, s)
+		}
+		n, perr := strconv.Atoi(p)
+		if perr != nil || n < 1 || n > 65535 {
+			return "", 0, fmt.Errorf("%w: invalid port %q", ErrInvalidHost, p)
+		}
+		s = h
+		parsedPort = n
+	}
+
+	port := parsedPort
+	if explicitPort > 0 {
+		port = explicitPort
+	}
+	if port == 0 {
+		port = 22
+	}
+	if port < 1 || port > 65535 {
+		return "", 0, fmt.Errorf("%w: invalid port %d", ErrInvalidHost, port)
+	}
+	if !allowPrivate && !IsAllowedHostedSSHPort(port) {
+		return "", 0, fmt.Errorf("%w: hosted SSH checks allow port 22, 443, or 1024-65535 (got %d)", ErrInvalidHost, port)
+	}
+
+	s = strings.TrimRight(s, ".")
+	if s == "" || len(s) > 253 {
+		return "", 0, fmt.Errorf("%w: invalid target length", ErrInvalidHost)
+	}
+
+	if addr, err := netip.ParseAddr(s); err == nil {
+		addr = addr.Unmap()
+		if !allowPrivate {
+			netName := "tcp4"
+			if addr.Is6() {
+				netName = "tcp6"
+			}
+			g := newNetGuard(false, uint16(port))
+			if err := g.checkIP(addr, uint16(port), netName); err != nil {
+				return "", 0, err
+			}
+		}
+		return addr.String(), port, nil
+	}
+
+	if ipv4LikeRe.MatchString(s) {
+		return "", 0, fmt.Errorf("%w: malformed IPv4 address %q", ErrInvalidHost, s)
+	}
+
+	if allowPrivate {
+		if !strings.Contains(s, ".") {
+			if regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`).MatchString(s) {
+				return s, port, nil
+			}
+			return "", 0, fmt.Errorf("%w: %q", ErrInvalidHost, s)
+		}
+		if hostnameRe.MatchString(s) {
+			return s, port, nil
+		}
+		return "", 0, fmt.Errorf("%w: %q", ErrInvalidHost, s)
+	}
+
+	if isBlockedPublicSuffix(s) {
+		return "", 0, fmt.Errorf("%w: reserved local domain %q", ErrBlockedTarget, s)
+	}
+	if !hostnameRe.MatchString(s) {
+		return "", 0, fmt.Errorf("%w: %q", ErrInvalidHost, s)
+	}
+	return s, port, nil
+}
+
 func isBlockedPublicSuffix(host string) bool {
 	blocked := []string{
 		".localhost",

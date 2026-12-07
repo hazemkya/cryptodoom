@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { buildDeepLinks, buildFixPrompt, cleanHostname } from "../public/js/site.js";
+import { buildDeepLinks, buildFixPrompt, cleanHostname, cleanSSHTarget } from "../public/js/site.js";
 
 test("cleanHostname validates public domains and blocks injection / SSRF targets", () => {
   assert.equal(cleanHostname("https://Cloudflare.COM:443/path?x=1"), "cloudflare.com");
@@ -14,6 +14,41 @@ test("cleanHostname validates public domains and blocks injection / SSRF targets
   assert.equal(cleanHostname("svc.internal"), "");
   assert.equal(cleanHostname("printer.local"), "");
   assert.equal(cleanHostname("singlelabel"), "");
+});
+
+test("cleanSSHTarget parses public hostnames, IPs, and ports while rejecting private IPs and disallowed ports", () => {
+  assert.deepEqual(cleanSSHTarget("ssh://git@github.com:443"), {
+    ok: true,
+    host: "github.com",
+    port: 443,
+    display: "github.com:443",
+  });
+  assert.deepEqual(cleanSSHTarget("1.1.1.1:2222"), {
+    ok: true,
+    host: "1.1.1.1",
+    port: 2222,
+    display: "1.1.1.1:2222",
+  });
+  assert.deepEqual(cleanSSHTarget("[2606:4700:4700::1111]:2222"), {
+    ok: true,
+    host: "2606:4700:4700::1111",
+    port: 2222,
+    display: "[2606:4700:4700::1111]:2222",
+  });
+  assert.equal(cleanSSHTarget("10.0.0.1:22").ok, false);
+  assert.equal(cleanSSHTarget("169.254.169.254").ok, false);
+  assert.equal(cleanSSHTarget("localhost").ok, false);
+  assert.equal(cleanSSHTarget("github.com:80").ok, false);
+
+  const sshPrompt = buildFixPrompt({
+    page: "checker",
+    mode: "ssh",
+    host: "bastion.example.com",
+    port: 2222,
+    fixGoal: "enable mlkem768x25519-sha256",
+  });
+  assert.match(sshPrompt, /\/guides\/ssh-openssh-and-libs-pqc\.md/);
+  assert.match(sshPrompt, /bastion\.example\.com:2222/);
 });
 
 test("static HTML pages have exactly one h1 and match JS Fix it prompts & deep links byte-for-byte", () => {
