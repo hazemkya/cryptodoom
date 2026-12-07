@@ -10,10 +10,12 @@
  *      and close foreground bokeh embers)
  *
  * Whole-environment 3D camera parallax + gravitational shear wake on pointer
- * movement. Loaded lazily after text paint, never under prefers-reduced-motion,
- * capped at DPR <= 2, pauses off-screen/hidden, and stays strictly <= 0.65 Hz
- * (zero flashing, WCAG 2.3.1 safe).
+ * movement. Decodes precomputed skull points in ~2ms, never mounts under
+ * prefers-reduced-motion, capped at DPR <= 2, pauses off-screen/hidden, and
+ * stays strictly <= 0.65 Hz (zero flashing, WCAG 2.3.1 safe).
  */
+
+const SKULL_ASSET_URL = '/assets/skull-points.v1.bin';
 
 function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
 function mix(a, b, t) { return a + (b - a) * t; }
@@ -21,386 +23,301 @@ function smoothstep(e0, e1, x) {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
 }
-function smin(a, b, k) {
-  const h = Math.max(k - Math.abs(a - b), 0) / k;
-  return Math.min(a, b) - h * h * k * 0.25;
-}
-function smax(a, b, k) { return -smin(-a, -b, k); }
-function sdSphere(px, py, pz, cx, cy, cz, r) {
-  return Math.hypot(px - cx, py - cy, pz - cz) - r;
-}
-function sdEllipsoid(px, py, pz, cx, cy, cz, rx, ry, rz) {
-  const x = px - cx, y = py - cy, z = pz - cz;
-  const k0 = Math.hypot(x / rx, y / ry, z / rz);
-  const k1 = Math.hypot(x / (rx * rx), y / (ry * ry), z / (rz * rz));
-  return k0 < 1e-6 ? -Math.min(rx, ry, rz) : k0 * (k0 - 1.0) / k1;
-}
-function sdRoundBox(px, py, pz, cx, cy, cz, bx, by, bz, r) {
-  const qx = Math.abs(px - cx) - bx;
-  const qy = Math.abs(py - cy) - by;
-  const qz = Math.abs(pz - cz) - bz;
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - r;
-}
-function sdCapsule(px, py, pz, ax, ay, az, bx, by, bz, r) {
-  const pax = px - ax, pay = py - ay, paz = pz - az;
-  const bax = bx - ax, bay = by - ay, baz = bz - az;
-  const h = clamp((pax * bax + pay * bay + paz * baz) / (bax * bax + bay * bay + baz * baz), 0, 1);
-  return Math.hypot(pax - bax * h, pay - bay * h, paz - baz * h) - r;
-}
 
-// Anatomical 3D Human Skull SDF (matches prototype/assets/skull-still.webp)
-function skullSDF(px, py, pz) {
-  const ax = Math.abs(px);
+let skullRawPromise = null;
 
-  let d = sdEllipsoid(ax, py, pz, 0.0, 0.30, -0.09, 0.65, 0.62, 0.76);
-  d = smin(d, sdEllipsoid(ax, py, pz, 0.25, 0.34, -0.20, 0.45, 0.45, 0.54), 0.20);
-  d = smin(d, sdEllipsoid(ax, py, pz, 0.0, 0.33, 0.14, 0.54, 0.45, 0.48), 0.16);
-  d = smin(d, sdEllipsoid(ax, py, pz, 0.0, 0.04, -0.35, 0.45, 0.36, 0.44), 0.18);
-  d = smax(d, -sdEllipsoid(ax, py, pz, 0.70, 0.18, 0.17, 0.25, 0.32, 0.34), 0.13);
-
-  d = smin(d, sdCapsule(ax, py, pz, 0.04, 0.21, 0.50, 0.45, 0.17, 0.36, 0.095), 0.09);
-  d = smax(d, -sdSphere(ax, py, pz, 0.0, 0.18, 0.585, 0.065), 0.045);
-
-  d = smin(d, sdEllipsoid(ax, py, pz, 0.0, -0.10, 0.28, 0.47, 0.35, 0.37), 0.11);
-  d = smin(d, sdEllipsoid(ax, py, pz, 0.39, -0.10, 0.38, 0.19, 0.14, 0.17), 0.075);
-  d = smin(d, sdCapsule(ax, py, pz, 0.44, -0.11, 0.33, 0.56, -0.12, -0.05, 0.065), 0.065);
-
-  d = smax(d, -sdEllipsoid(ax, py, pz, 0.47, -0.32, 0.26, 0.23, 0.18, 0.29), 0.085);
-  d = smax(d, -sdEllipsoid(ax, py, pz, 0.37, -0.10, 0.05, 0.13, 0.18, 0.20), 0.04);
-
-  d = smin(d, sdEllipsoid(ax, py, pz, 0.0, -0.30, 0.39, 0.29, 0.16, 0.24), 0.075);
-
-  const toothAngle = Math.atan2(px, pz - 0.28);
-  const dentalR = Math.hypot(ax / 0.255, (pz - 0.35) / 0.235);
-  const upperTeethBand = Math.max(Math.abs(dentalR - 0.92) * 0.22 - 0.046, Math.abs(py + 0.445) - 0.072);
-  d = smin(d, Math.max(upperTeethBand, 0.22 - pz) + Math.cos(toothAngle * 14.0) * 0.012, 0.022);
-
-  d = smin(d, sdCapsule(ax, py, pz, 0.0, 0.15, 0.53, 0.0, 0.01, 0.60, 0.052), 0.045);
-
-  const ex = ax - 0.24, ey = py - 0.04, ez = pz - 0.47;
-  const rex = ex * 0.98877 - ey * 0.14944;
-  const rey = ex * 0.14944 + ey * 0.98877;
-  d = smax(d, -sdRoundBox(rex, rey, ez, 0, 0, 0, 0.132, 0.102, 0.25, 0.052), 0.030);
-  const rimDist = Math.hypot(rex / 0.192, rey / 0.152) - 1.0;
-  d = smin(d, Math.hypot(rimDist * 0.16, ez - 0.088) - 0.032, 0.026);
-  d = smax(d, -sdRoundBox(rex, rey, ez, 0, 0, -0.02, 0.125, 0.095, 0.26, 0.045), 0.014);
-
-  const ny = py + 0.135;
-  const nasalWidth = mix(0.026, 0.098, smoothstep(0.12, -0.09, ny));
-  const nasalCutL = sdEllipsoid(ax, py, pz, nasalWidth * 0.52, -0.16, 0.52, nasalWidth * 0.80, 0.118, 0.26);
-  const nasalCutTop = sdCapsule(ax, py, pz, 0.0, -0.02, 0.55, 0.0, -0.18, 0.52, 0.049);
-  let nasalCavity = smin(nasalCutL, nasalCutTop, 0.026);
-  nasalCavity = smax(nasalCavity, -sdRoundBox(ax, py, pz, 0.0, -0.14, 0.46, 0.009, 0.105, 0.15, 0.004), 0.005);
-  d = smax(d, -nasalCavity, 0.013);
-
-  const jawDrop = -0.055;
-  let jaw = sdEllipsoid(ax, py - jawDrop, pz, 0.0, -0.66, 0.44, 0.20, 0.095, 0.13);
-  jaw = smin(jaw, sdCapsule(ax, py - jawDrop, pz, 0.12, -0.65, 0.41, 0.38, -0.54, 0.07, 0.082), 0.068);
-  jaw = smin(jaw, sdCapsule(ax, py - jawDrop, pz, 0.38, -0.52, 0.06, 0.42, -0.15, -0.01, 0.064), 0.055);
-  const lDentalR = Math.hypot(ax / 0.235, (pz - 0.34) / 0.215);
-  const lowerTeethBand = Math.max(Math.abs(lDentalR - 0.90) * 0.20 - 0.040, Math.abs(py - jawDrop + 0.545) - 0.054);
-  jaw = smin(jaw, Math.max(lowerTeethBand, 0.24 - pz) + Math.cos(toothAngle * 14.0) * 0.011, 0.018);
-  jaw = smax(jaw, -sdEllipsoid(ax, py - jawDrop, pz, 0.0, -0.50, 0.22, 0.26, 0.18, 0.25), 0.038);
-
-  d = Math.min(d, jaw);
-  d = smax(d, -sdRoundBox(ax, py, pz, 0.0, -0.525, 0.44, 0.38, 0.028, 0.28, 0.006), 0.008);
-
-  const crackCurve = px - 0.15 - 0.14 * Math.sin(py * 5.4 + 0.5) - 0.035 * Math.sin(py * 21.0);
-  if (py > 0.14 && pz > -0.18) {
-    d = smax(d, -Math.max(Math.abs(crackCurve) - 0.014, 0.14 - py), 0.005);
+async function inflateGzipIfNeeded(bytes) {
+  if (bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('DecompressionStream unavailable');
+    }
+    const stream = new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
   }
-  return d;
+  return bytes;
 }
 
-function skullNormal(x, y, z) {
-  const e = 0.004;
-  const d1 = skullSDF(x + e, y - e, z - e);
-  const d2 = skullSDF(x - e, y - e, z + e);
-  const d3 = skullSDF(x - e, y + e, z - e);
-  const d4 = skullSDF(x + e, y + e, z + e);
-  const nx = d1 - d2 - d3 + d4;
-  const ny = -d1 - d2 + d3 + d4;
-  const nz = -d1 + d2 - d3 + d4;
-  const l = Math.hypot(nx, ny, nz) || 1;
-  return [nx / l, ny / l, nz / l];
-}
-
-function skullAO(x, y, z, nx, ny, nz) {
-  const s1 = 0.072, s2 = 0.165;
-  const occ =
-    Math.max(0, s1 - skullSDF(x + nx * s1, y + ny * s1, z + nz * s1)) +
-    Math.max(0, s2 - skullSDF(x + nx * s2, y + ny * s2, z + nz * s2)) * 0.55;
-  const inOrbit = (Math.abs(x) > 0.10 && Math.abs(x) < 0.39 && y > -0.08 && y < 0.18 && z < 0.43 && z > 0.10)
-    ? smoothstep(0.43, 0.30, z) : 0;
-  const inNasal = (Math.abs(x) < 0.10 && y > -0.25 && y < -0.01 && z < 0.50 && z > 0.14)
-    ? smoothstep(0.50, 0.37, z) : 0;
-  return clamp(1.0 - occ * 2.40, 0.03, 1.0) * (1.0 - Math.max(inOrbit, inNasal) * 0.96);
+function loadSkullPointsBuffer() {
+  if (!skullRawPromise) {
+    skullRawPromise = (async () => {
+      const res = await fetch(SKULL_ASSET_URL);
+      if (!res.ok) throw new Error(`Failed to fetch skull points (${res.status})`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return inflateGzipIfNeeded(bytes);
+    })().catch((err) => {
+      skullRawPromise = null;
+      throw err;
+    });
+  }
+  return skullRawPromise;
 }
 
 /**
- * Generates the unified 3D particle world asynchronously in <=20ms slices:
- *   roles 0..3: Central anatomical skull + waterfall + shearing jaw + cranial crack
+ * Decodes the Morton-sorted, delta-encoded SKL1 binary skull surface buffer
+ * into the interleaved 10-float-per-particle VBO layout. Subsamples uniformly
+ * across the 3D Morton curve when targetCount < bakedCount.
+ */
+export function decodeSkullPoints(rawBytes, targetCount, data, rand) {
+  if (
+    rawBytes.byteLength < 8 ||
+    rawBytes[0] !== 0x53 || // 'S'
+    rawBytes[1] !== 0x4b || // 'K'
+    rawBytes[2] !== 0x4c || // 'L'
+    rawBytes[3] !== 0x31    // '1'
+  ) {
+    throw new Error('Invalid SKL1 skull buffer');
+  }
+  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  const total = view.getUint32(4, true);
+  if (rawBytes.byteLength !== 8 + total * 8) {
+    throw new Error('Truncated SKL1 skull buffer');
+  }
+
+  const body = rawBytes.subarray(8);
+  const want = Math.min(targetCount, total);
+  let cx = 0, cy = 0, cz = 0;
+  let cnx = 0, cny = 0, cao = 0;
+  let written = 0;
+
+  for (let i = 0; i < total; i++) {
+    const hi = body[3 * total + i];
+    cx = (cx + (body[i] | (((hi >> 4) & 3) << 8))) & 1023;
+    cy = (cy + (body[total + i] | (((hi >> 2) & 3) << 8))) & 1023;
+    cz = (cz + (body[2 * total + i] | ((hi & 3) << 8))) & 1023;
+    cnx = (cnx + body[4 * total + i]) & 255;
+    cny = (cny + body[5 * total + i]) & 255;
+    cao = (cao + body[6 * total + i]) & 255;
+
+    if (want < total && Math.floor(((i + 1) * want) / total) <= written) {
+      continue;
+    }
+
+    const fr = body[7 * total + i];
+    const ox = (cnx / 255) * 2 - 1;
+    const oy = (cny / 255) * 2 - 1;
+    const oz = 1 - Math.abs(ox) - Math.abs(oy);
+    let nx = ox, ny = oy;
+    if (oz < 0) {
+      nx = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1);
+      ny = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1);
+    }
+    const nl = Math.hypot(nx, ny, oz) || 1;
+    const rb = fr >> 6;
+    const role = rb === 1 ? 2.0 : rb === 2 ? 3.0 : 0.0;
+
+    const off = written * 10;
+    data[off] = (cx / 1023) * 2 - 1;
+    data[off + 1] = (cy / 1023) * 2 - 1;
+    data[off + 2] = (cz / 1023) * 2 - 1;
+    data[off + 3] = nx / nl;
+    data[off + 4] = ny / nl;
+    data[off + 5] = oz / nl;
+    data[off + 6] = cao / 255;
+    data[off + 7] = (fr & 63) / 63;
+    data[off + 8] = rand();
+    data[off + 9] = role;
+    written++;
+  }
+
+  return written;
+}
+
+/**
+ * Builds the unified 3D particle world synchronously (~15ms total):
+ *   roles 0..3: Precomputed anatomical skull + waterfall + shearing jaw + cranial crack
  *   roles 4..5: Four flanking collapsing stone-lattice monoliths + fault cascades
  *   role 6:     Sweeping anatomical clavicles & 4-pair skeletal ribcage arches
  *   role 7:     Gathered floor ash drifts & smoldering embers
  *   role 8:     Close foreground out-of-focus bokeh ash & crimson embers
  */
-function generateWorldAsync(cfg) {
-  return new Promise((resolve) => {
-    let seed = 420203;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
+function buildWorld(rawSkullBytes, cfg) {
+  let seed = 420203;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
 
-    const maxTotal =
-      cfg.skullSurface +
-      cfg.skullCascade +
-      cfg.monolithTotal +
-      cfg.monolithCascade +
-      cfg.ribTotal +
-      cfg.floorTotal +
-      cfg.bokehTotal +
-      512;
+  const maxTotal =
+    cfg.skullSurface +
+    cfg.skullCascade +
+    cfg.monolithTotal +
+    cfg.monolithCascade +
+    cfg.ribTotal +
+    cfg.floorTotal +
+    cfg.bokehTotal +
+    512;
 
-    const data = new Float32Array(maxTotal * 10);
-    let written = 0;
-    let attempts = 0;
-    const maxSkullAttempts = cfg.skullSurface * 5;
+  const data = new Float32Array(maxTotal * 10);
+  let written = decodeSkullPoints(rawSkullBytes, cfg.skullSurface, data, rand);
+  const actualSkullSurface = written;
 
-    function pushPoint(x, y, z, nx, ny, nz, m0, m1, m2, role) {
-      if (written >= maxTotal) return;
-      const off = written * 10;
-      data[off] = x; data[off + 1] = y; data[off + 2] = z;
-      data[off + 3] = nx; data[off + 4] = ny; data[off + 5] = nz;
-      data[off + 6] = m0; data[off + 7] = m1; data[off + 8] = m2; data[off + 9] = role;
-      written++;
+  function pushPoint(x, y, z, nx, ny, nz, m0, m1, m2, role) {
+    if (written >= maxTotal) return;
+    const off = written * 10;
+    data[off] = x; data[off + 1] = y; data[off + 2] = z;
+    data[off + 3] = nx; data[off + 4] = ny; data[off + 5] = nz;
+    data[off + 6] = m0; data[off + 7] = m1; data[off + 8] = m2; data[off + 9] = role;
+    written++;
+  }
+
+  // Role 1: Heavy shedding waterfall pouring off fractured skull onto ash floor
+  let cascadeWritten = 0;
+  let guard = 0;
+  while (cascadeWritten < cfg.skullCascade && guard < cfg.skullCascade * 8) {
+    guard++;
+    const srcIdx = Math.floor(rand() * actualSkullSurface);
+    const sOff = srcIdx * 10;
+    const frac = data[sOff + 7];
+    if (rand() > frac * 0.94 + 0.10) continue;
+    pushPoint(
+      data[sOff] + (rand() - 0.5) * 0.025,
+      data[sOff + 1],
+      data[sOff + 2] + (rand() - 0.5) * 0.025,
+      data[sOff + 3], data[sOff + 4], data[sOff + 5],
+      Math.max(data[sOff + 6], 0.42),
+      frac,
+      rand(),
+      1.0
+    );
+    cascadeWritten++;
+  }
+
+  // Roles 4 & 5: Four Flanking Sculpted Collapsing Stone-Lattice Monoliths
+  const monolithSpecs = [
+    { x: -1.68, z: -0.35, w: 0.27, h: 2.25, tilt: 0.22, crackY: 0.10, slope: 0.48, share: 0.30 },
+    { x: -1.24, z: -1.28, w: 0.29, h: 2.50, tilt: -0.14, crackY: 0.34, slope: -0.38, share: 0.20 },
+    { x: 1.66, z: -0.32, w: 0.27, h: 2.22, tilt: -0.23, crackY: 0.04, slope: -0.46, share: 0.30 },
+    { x: 1.24, z: -1.25, w: 0.29, h: 2.48, tilt: 0.15, crackY: 0.28, slope: 0.40, share: 0.20 },
+  ];
+
+  for (const m of monolithSpecs) {
+    const innerSign = m.x < 0 ? 1 : -1;
+    const depthAtten = smoothstep(-2.3, -0.1, m.z);
+    const count = Math.round(cfg.monolithTotal * m.share);
+    const cascCount = Math.round(cfg.monolithCascade * m.share);
+
+    for (let i = 0; i < count; i++) {
+      const rFace = rand();
+      const tY = rand();
+      const y0 = mix(-1.05, -1.05 + m.h, tY);
+      const taper = mix(1.0, 0.56, tY);
+      const hw = m.w * taper;
+
+      let lx = 0, lz = 0, nx = 0, nz = 0;
+      let isBevelEdge = false;
+      if (rFace < 0.25) {
+        lx = innerSign * hw + (rand() - 0.5) * 0.024;
+        lz = hw + (rand() - 0.5) * 0.024;
+        nx = innerSign * 0.72; nz = 0.70;
+        isBevelEdge = true;
+      } else if (rFace < 0.62) {
+        const u = rand() * 2 - 1;
+        lx = u * hw; lz = hw;
+        nx = innerSign * 0.20; nz = 0.98;
+      } else {
+        lx = innerSign * hw;
+        lz = (rand() * 2 - 1) * hw;
+        nx = innerSign; nz = 0.12;
+      }
+
+      const strata = Math.abs(Math.sin(y0 * 14.0));
+      if (strata < 0.08 && !isBevelEdge) continue;
+
+      const jag = Math.sin(lx * 24.0 + lz * 18.0) * 0.022;
+      const faultY = m.crackY + lx * m.slope + jag;
+      const distFault = y0 - faultY;
+      if (Math.abs(distFault) < 0.042) continue;
+
+      let wx = m.x + lx;
+      let wy = y0;
+      let wz = m.z + lz;
+      const isUpper = distFault > 0;
+      if (isUpper) {
+        wx += m.tilt * 0.20 + distFault * m.tilt * 0.55;
+        wy += 0.05;
+      }
+
+      const faceGrad = smoothstep(-hw, hw, lx * innerSign);
+      const key = isBevelEdge
+        ? 1.15
+        : Math.max(0.10, (nx * innerSign * 0.65 + nz * 0.55) * mix(0.32, 1.05, faceGrad));
+      const nearFault = smoothstep(0.15, 0.042, Math.abs(distFault));
+      const emberWeight = (nearFault > 0.16 && rand() < 0.85) ? smoothstep(0.16, 0.92, nearFault) : 0.0;
+      const lum = clamp(key * mix(0.55, 1.08, depthAtten), 0.10, 1.12);
+
+      // Pack: nx=m.tilt (for gentle upper drift), ny=isUpper?1:0, nz=depthAtten, m0=lum, m1=emberWeight
+      pushPoint(wx, wy, wz, m.tilt, isUpper ? 1.0 : 0.0, depthAtten, lum, emberWeight, rand(), 4.0);
     }
 
-    function step() {
-      const start = performance.now();
-      while (written < cfg.skullSurface && attempts < maxSkullAttempts && performance.now() - start < 20) {
-        attempts++;
-        let x, y, z;
-        if (written < cfg.skullSurface * 0.78) {
-          const u = (rand() * 2 - 1) * 0.76;
-          const v = (rand() * 2 - 1) * 0.94 + 0.03;
-          const ang = (rand() * 2 - 1) * 1.08;
-          const ca = Math.cos(ang), sa = Math.sin(ang);
-          const ox = u * ca + 1.22 * sa;
-          const oy = v;
-          const oz = -u * sa + 1.22 * ca;
-          const dx = -sa, dz = -ca;
-          let t = 0.12, hit = false;
-          for (let s = 0; s < 22; s++) {
-            const px = ox + dx * t, pz = oz + dz * t;
-            const dist = skullSDF(px, oy, pz);
-            if (Math.abs(dist) < 0.006) { x = px; y = oy; z = pz; hit = true; break; }
-            if (dist > 1.85 || t > 2.3) break;
-            t += Math.max(dist * 0.95, 0.014);
-          }
-          if (!hit) continue;
-        } else {
-          const th = rand() * Math.PI * 2;
-          const cz = rand() * 2 - 1;
-          const sr = Math.sqrt(1 - cz * cz);
-          let px = sr * Math.cos(th) * 0.82;
-          let py = cz * 0.92 + 0.03;
-          let pz = sr * Math.sin(th) * 0.90;
-          let ok = false;
-          for (let k = 0; k < 6; k++) {
-            const dist = skullSDF(px, py, pz);
-            if (Math.abs(dist) < 0.007) { ok = true; break; }
-            const [nx, ny, nz] = skullNormal(px, py, pz);
-            px -= nx * dist * 0.90;
-            py -= ny * dist * 0.90;
-            pz -= nz * dist * 0.90;
-          }
-          if (!ok) continue;
-          x = px; y = py; z = pz;
-        }
-
-        const [nx, ny, nz] = skullNormal(x, y, z);
-        const ao = skullAO(x, y, z, nx, ny, nz);
-        const crackCurve = x - 0.15 - 0.14 * Math.sin(y * 5.4 + 0.5) - 0.035 * Math.sin(y * 21.0);
-        const nearCrack = (y > 0.14 && z > -0.18) ? smoothstep(0.068, 0.006, Math.abs(crackCurve)) : 0;
-        const jawErode = smoothstep(-0.28, -0.80, y);
-        const rightDrop = smoothstep(0.10, 0.56, x) * smoothstep(0.04, -0.66, y);
-        const fracture = clamp(Math.max(nearCrack * 1.0, jawErode * 0.94, rightDrop * 0.98), 0, 1);
-
-        const role = (rightDrop > 0.08 && rand() < rightDrop * 0.88) ? 2.0 : (nearCrack > 0.36 ? 3.0 : 0.0);
-        pushPoint(x, y, z, nx, ny, nz, ao, fracture, rand(), role);
-      }
-
-      if (written < cfg.skullSurface && attempts < maxSkullAttempts) {
-        requestAnimationFrame(step);
-        return;
-      }
-
-      const actualSkullSurface = written;
-
-      // Role 1: Heavy shedding waterfall pouring off fractured skull onto ash floor
-      let cascadeWritten = 0;
-      let guard = 0;
-      while (cascadeWritten < cfg.skullCascade && guard < cfg.skullCascade * 8) {
-        guard++;
-        const srcIdx = Math.floor(rand() * actualSkullSurface);
-        const sOff = srcIdx * 10;
-        const frac = data[sOff + 7];
-        if (rand() > frac * 0.94 + 0.10) continue;
-        pushPoint(
-          data[sOff] + (rand() - 0.5) * 0.025,
-          data[sOff + 1],
-          data[sOff + 2] + (rand() - 0.5) * 0.025,
-          data[sOff + 3], data[sOff + 4], data[sOff + 5],
-          Math.max(data[sOff + 6], 0.42),
-          frac,
-          rand(),
-          1.0
-        );
-        cascadeWritten++;
-      }
-
-      // Roles 4 & 5: Four Flanking Sculpted Collapsing Stone-Lattice Monoliths
-      const monolithSpecs = [
-        { x: -1.68, z: -0.35, w: 0.27, h: 2.25, tilt: 0.22, crackY: 0.10, slope: 0.48, share: 0.30 },
-        { x: -1.24, z: -1.28, w: 0.29, h: 2.50, tilt: -0.14, crackY: 0.34, slope: -0.38, share: 0.20 },
-        { x: 1.66, z: -0.32, w: 0.27, h: 2.22, tilt: -0.23, crackY: 0.04, slope: -0.46, share: 0.30 },
-        { x: 1.24, z: -1.25, w: 0.29, h: 2.48, tilt: 0.15, crackY: 0.28, slope: 0.40, share: 0.20 },
-      ];
-
-      for (const m of monolithSpecs) {
-        const innerSign = m.x < 0 ? 1 : -1;
-        const depthAtten = smoothstep(-2.3, -0.1, m.z);
-        const count = Math.round(cfg.monolithTotal * m.share);
-        const cascCount = Math.round(cfg.monolithCascade * m.share);
-
-        for (let i = 0; i < count; i++) {
-          const rFace = rand();
-          const tY = rand();
-          const y0 = mix(-1.05, -1.05 + m.h, tY);
-          const taper = mix(1.0, 0.56, tY);
-          const hw = m.w * taper;
-
-          let lx = 0, lz = 0, nx = 0, nz = 0;
-          let isBevelEdge = false;
-          if (rFace < 0.25) {
-            lx = innerSign * hw + (rand() - 0.5) * 0.024;
-            lz = hw + (rand() - 0.5) * 0.024;
-            nx = innerSign * 0.72; nz = 0.70;
-            isBevelEdge = true;
-          } else if (rFace < 0.62) {
-            const u = rand() * 2 - 1;
-            lx = u * hw; lz = hw;
-            nx = innerSign * 0.20; nz = 0.98;
-          } else {
-            lx = innerSign * hw;
-            lz = (rand() * 2 - 1) * hw;
-            nx = innerSign; nz = 0.12;
-          }
-
-          const strata = Math.abs(Math.sin(y0 * 14.0));
-          if (strata < 0.08 && !isBevelEdge) continue;
-
-          const jag = Math.sin(lx * 24.0 + lz * 18.0) * 0.022;
-          const faultY = m.crackY + lx * m.slope + jag;
-          const distFault = y0 - faultY;
-          if (Math.abs(distFault) < 0.042) continue;
-
-          let wx = m.x + lx;
-          let wy = y0;
-          let wz = m.z + lz;
-          const isUpper = distFault > 0;
-          if (isUpper) {
-            wx += m.tilt * 0.20 + distFault * m.tilt * 0.55;
-            wy += 0.05;
-          }
-
-          const faceGrad = smoothstep(-hw, hw, lx * innerSign);
-          const key = isBevelEdge
-            ? 1.15
-            : Math.max(0.10, (nx * innerSign * 0.65 + nz * 0.55) * mix(0.32, 1.05, faceGrad));
-          const nearFault = smoothstep(0.15, 0.042, Math.abs(distFault));
-          const emberWeight = (nearFault > 0.16 && rand() < 0.85) ? smoothstep(0.16, 0.92, nearFault) : 0.0;
-          const lum = clamp(key * mix(0.55, 1.08, depthAtten), 0.10, 1.12);
-
-          // Pack: nx=m.tilt (for gentle upper drift), ny=isUpper?1:0, nz=depthAtten, m0=lum, m1=emberWeight
-          pushPoint(wx, wy, wz, m.tilt, isUpper ? 1.0 : 0.0, depthAtten, lum, emberWeight, rand(), 4.0);
-        }
-
-        // Role 5: Continuous debris & ember waterfall shedding from each monolith's diagonal shear fault
-        for (let c = 0; c < cascCount; c++) {
-          const u = rand() * 2 - 1;
-          const tY = clamp((m.crackY + 1.05) / m.h, 0.15, 0.85);
-          const hw = m.w * mix(1.0, 0.56, tY);
-          const lx = u * hw;
-          const lz = (rand() * 2 - 1) * hw;
-          const faultY = m.crackY + lx * m.slope + (rand() - 0.5) * 0.14;
-          const wx = m.x + lx + (rand() < 0.5 ? m.tilt * 0.16 : 0);
-          const wz = m.z + lz;
-          pushPoint(wx, faultY, wz, innerSign, m.tilt, depthAtten, mix(0.60, 1.0, depthAtten), rand(), rand(), 5.0);
-        }
-      }
-
-      // Role 6: Sweeping Anatomical Clavicles & 4-Pair Skeletal Ribcage Arches
-      const perSideClav = Math.round(cfg.ribTotal * 0.22);
-      const perSideRib = Math.round((cfg.ribTotal * 0.28) / 4);
-      for (const side of [-1, 1]) {
-        for (let s = 0; s < perSideClav; s++) {
-          const t = rand();
-          const x = side * mix(0.24, 1.56, t);
-          const y = -0.60 - Math.sin(t * Math.PI * 0.85) * 0.09 - t * 0.18 + (rand() - 0.5) * 0.042;
-          const z = mix(0.12, -0.40, t) + Math.sin(t * Math.PI) * 0.22 + (rand() - 0.5) * 0.042;
-          const lum = smoothstep(1.0, 0.04, t) * 0.78 + 0.18;
-          const ember = t > 0.62 && rand() < 0.30 ? 0.90 : 0.0;
-          pushPoint(x, y, z, side, 0.0, 1.0, lum, ember, rand(), 6.0);
-        }
-        for (let rib = 0; rib < 4; rib++) {
-          const yBase = -0.72 - rib * 0.115;
-          const rx = 0.95 + rib * 0.18;
-          const rz = 0.54 + rib * 0.06;
-          for (let s = 0; s < perSideRib; s++) {
-            const t = rand();
-            const ang = mix(0.28, 2.22, t);
-            const x = side * Math.sin(ang) * rx + (rand() - 0.5) * 0.036;
-            const y = yBase - Math.sin(ang * 0.65) * 0.10 + (rand() - 0.5) * 0.032;
-            const z = Math.cos(ang) * rz - 0.26 + (rand() - 0.5) * 0.036;
-            const lum = smoothstep(0.12, 0.92, Math.sin(ang)) * smoothstep(4.0, 0.0, rib) * 0.80;
-            const ember = t > 0.70 && rand() < 0.28 ? 0.88 : 0.0;
-            pushPoint(x, y, z, side, rib * 0.25, 1.0, lum, ember, rand(), 6.0);
-          }
-        }
-      }
-
-      // Role 7: Gathered Floor Ash Drifts & Smoldering Embers
-      for (let i = 0; i < cfg.floorTotal; i++) {
-        const fx = (rand() * 2 - 1) * 2.95;
-        const fz = mix(-2.85, 1.12, Math.pow(rand(), 0.85));
-        const mound = 0.09 * Math.exp(-(fx * fx) * 1.2) + 0.10 * Math.exp(-Math.pow(Math.abs(fx) - 1.65, 2) * 2.4);
-        const fy = -1.03 + mound * rand();
-        const isEmber = rand() < 0.18 ? 1.0 : 0.0;
-        const depthFade = smoothstep(-2.95, 0.72, fz);
-        pushPoint(fx, fy, fz, 0.0, 1.0, 0.0, depthFade, isEmber, rand(), 7.0);
-      }
-
-      // Role 8: Close Foreground Out-of-Focus Bokeh Ash & Crimson Embers (strong parallax!)
-      for (let i = 0; i < cfg.bokehTotal; i++) {
-        let bx = (rand() * 2 - 1) * 1.45;
-        if (Math.abs(bx) < 0.42 && rand() < 0.76) {
-          bx = (rand() < 0.5 ? -1 : 1) * (0.55 + rand() * 0.95);
-        }
-        const by = (rand() * 2 - 1) * 1.15;
-        const bz = mix(1.05, 1.72, rand());
-        const isEmber = rand() < 0.38 ? 1.0 : 0.0;
-        const radScale = 0.45 + rand() * 0.85;
-        pushPoint(bx, by, bz, radScale, 0.0, 1.0, 0.24 + rand() * 0.28, isEmber, rand(), 8.0);
-      }
-
-      resolve({ data: data.subarray(0, written * 10), count: written });
+    // Role 5: Continuous debris & ember waterfall shedding from each monolith's diagonal shear fault
+    for (let c = 0; c < cascCount; c++) {
+      const u = rand() * 2 - 1;
+      const tY = clamp((m.crackY + 1.05) / m.h, 0.15, 0.85);
+      const hw = m.w * mix(1.0, 0.56, tY);
+      const lx = u * hw;
+      const lz = (rand() * 2 - 1) * hw;
+      const faultY = m.crackY + lx * m.slope + (rand() - 0.5) * 0.14;
+      const wx = m.x + lx + (rand() < 0.5 ? m.tilt * 0.16 : 0);
+      const wz = m.z + lz;
+      pushPoint(wx, faultY, wz, innerSign, m.tilt, depthAtten, mix(0.60, 1.0, depthAtten), rand(), rand(), 5.0);
     }
+  }
 
-    requestAnimationFrame(step);
-  });
+  // Role 6: Sweeping Anatomical Clavicles & 4-Pair Skeletal Ribcage Arches
+  const perSideClav = Math.round(cfg.ribTotal * 0.22);
+  const perSideRib = Math.round((cfg.ribTotal * 0.28) / 4);
+  for (const side of [-1, 1]) {
+    for (let s = 0; s < perSideClav; s++) {
+      const t = rand();
+      const x = side * mix(0.24, 1.56, t);
+      const y = -0.60 - Math.sin(t * Math.PI * 0.85) * 0.09 - t * 0.18 + (rand() - 0.5) * 0.042;
+      const z = mix(0.12, -0.40, t) + Math.sin(t * Math.PI) * 0.22 + (rand() - 0.5) * 0.042;
+      const lum = smoothstep(1.0, 0.04, t) * 0.78 + 0.18;
+      const ember = t > 0.62 && rand() < 0.30 ? 0.90 : 0.0;
+      pushPoint(x, y, z, side, 0.0, 1.0, lum, ember, rand(), 6.0);
+    }
+    for (let rib = 0; rib < 4; rib++) {
+      const yBase = -0.72 - rib * 0.115;
+      const rx = 0.95 + rib * 0.18;
+      const rz = 0.54 + rib * 0.06;
+      for (let s = 0; s < perSideRib; s++) {
+        const t = rand();
+        const ang = mix(0.28, 2.22, t);
+        const x = side * Math.sin(ang) * rx + (rand() - 0.5) * 0.036;
+        const y = yBase - Math.sin(ang * 0.65) * 0.10 + (rand() - 0.5) * 0.032;
+        const z = Math.cos(ang) * rz - 0.26 + (rand() - 0.5) * 0.036;
+        const lum = smoothstep(0.12, 0.92, Math.sin(ang)) * smoothstep(4.0, 0.0, rib) * 0.80;
+        const ember = t > 0.70 && rand() < 0.28 ? 0.88 : 0.0;
+        pushPoint(x, y, z, side, rib * 0.25, 1.0, lum, ember, rand(), 6.0);
+      }
+    }
+  }
+
+  // Role 7: Gathered Floor Ash Drifts & Smoldering Embers
+  for (let i = 0; i < cfg.floorTotal; i++) {
+    const fx = (rand() * 2 - 1) * 2.95;
+    const fz = mix(-2.85, 1.12, Math.pow(rand(), 0.85));
+    const mound = 0.09 * Math.exp(-(fx * fx) * 1.2) + 0.10 * Math.exp(-Math.pow(Math.abs(fx) - 1.65, 2) * 2.4);
+    const fy = -1.03 + mound * rand();
+    const isEmber = rand() < 0.18 ? 1.0 : 0.0;
+    const depthFade = smoothstep(-2.95, 0.72, fz);
+    pushPoint(fx, fy, fz, 0.0, 1.0, 0.0, depthFade, isEmber, rand(), 7.0);
+  }
+
+  // Role 8: Close Foreground Out-of-Focus Bokeh Ash & Crimson Embers (strong parallax!)
+  for (let i = 0; i < cfg.bokehTotal; i++) {
+    let bx = (rand() * 2 - 1) * 1.45;
+    if (Math.abs(bx) < 0.42 && rand() < 0.76) {
+      bx = (rand() < 0.5 ? -1 : 1) * (0.55 + rand() * 0.95);
+    }
+    const by = (rand() * 2 - 1) * 1.15;
+    const bz = mix(1.05, 1.72, rand());
+    const isEmber = rand() < 0.38 ? 1.0 : 0.0;
+    const radScale = 0.45 + rand() * 0.85;
+    pushPoint(bx, by, bz, radScale, 0.0, 1.0, 0.24 + rand() * 0.28, isEmber, rand(), 8.0);
+  }
+
+  return { data: data.subarray(0, written * 10), count: written };
 }
 
 /**
@@ -935,6 +852,10 @@ export async function mountOssuary(canvas, options = {}) {
   const onReady = typeof options.onReady === 'function' ? options.onReady : () => {};
   const onFallback = typeof options.onFallback === 'function' ? options.onFallback : () => {};
 
+  // Kick off the precomputed skull binary fetch in parallel with WebGL context/shader setup.
+  const skullAssetTask = loadSkullPointsBuffer();
+  skullAssetTask.catch(() => {});
+
   const gl = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false,
@@ -952,6 +873,14 @@ export async function mountOssuary(canvas, options = {}) {
     atmosProg = compileProgram(gl, ATMOS_VS, ATMOS_FS);
     linesProg = compileProgram(gl, LINES_VS, LINES_FS);
     worldProg = compileProgram(gl, WORLD_VS, WORLD_FS);
+  } catch {
+    onFallback();
+    return null;
+  }
+
+  let rawSkullBytes;
+  try {
+    rawSkullBytes = await skullAssetTask;
   } catch {
     onFallback();
     return null;
@@ -991,7 +920,13 @@ export async function mountOssuary(canvas, options = {}) {
           rainCount: 440,
         };
 
-  const { data: worldData, count: worldCount } = await generateWorldAsync(worldCfg);
+  let worldData, worldCount;
+  try {
+    ({ data: worldData, count: worldCount } = buildWorld(rawSkullBytes, worldCfg));
+  } catch {
+    onFallback();
+    return null;
+  }
   const lines = buildArchitectureLines(worldCfg.rainCount);
 
   // Pass 1 VAO (empty fullscreen triangle)

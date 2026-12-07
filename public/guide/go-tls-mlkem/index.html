@@ -9,7 +9,13 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
   <link rel="alternate" type="text/markdown" href="/guides/go-tls-mlkem.md">
+  <link rel="preload" href="/assets/fonts/quicksand-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="/js/ossuary-gl.js">
+  <link rel="preload" href="/assets/skull-points.v1.bin" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)">
   <link rel="stylesheet" href="/css/site.css">
+  <link rel="expect" href="#guide-head" blocking="render">
+  <noscript><style>.js-only{display:none!important}</style></noscript>
+  <script type="module" src="/js/site.js"></script>
   <script type="speculationrules">
   {"prefetch":[{"urls":["/","/checker/","/guide/","/guide/go-tls-mlkem/"],"eagerness":"moderate"}]}
   </script>
@@ -18,7 +24,9 @@
   <div class="read-progress" aria-hidden="true"></div>
 
   <div class="backdrop-stage" aria-hidden="true">
-    <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async" fetchpriority="low">
+    <noscript>
+      <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async">
+    </noscript>
     <canvas class="backdrop-canvas"></canvas>
     <div class="backdrop-scrim"></div>
   </div>
@@ -51,7 +59,7 @@
 
   <main>
     <div class="shell shell-wide">
-      <section class="page-head">
+      <section id="guide-head" class="page-head">
         <h1 id="main-content" tabindex="-1">Go TLS 1.3 and ML-KEM-768</h1>
         <p class="page-lead">
           Unblock RFC 10024 hybrid key exchange in <code>crypto/tls</code> and
@@ -165,7 +173,7 @@
                   <span>After, unpinned defaults with classical fallback</span>
                 </span>
                 <span class="code-copy-wrap">
-                  <button type="button" class="code-copy-btn" command="--copy" commandfor="code-tls-after" aria-label="Copy Go TLS config snippet" hidden>
+                  <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="code-tls-after" aria-label="Copy Go TLS config snippet">
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
                     <span data-copy-label>Copy</span>
@@ -202,7 +210,7 @@
               <div class="code-block-head">
                 <span class="code-head-label">pqc/wrap.go</span>
                 <span class="code-copy-wrap">
-                  <button type="button" class="code-copy-btn" command="--copy" commandfor="code-mlkem" aria-label="Copy Go crypto/mlkem snippet" hidden>
+                  <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="code-mlkem" aria-label="Copy Go crypto/mlkem snippet">
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
                     <span data-copy-label>Copy</span>
@@ -286,7 +294,7 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ct []byte) ([]byte, error) {
               <div class="code-block-head">
                 <span class="code-head-label">tls_test.go · Go 1.25+</span>
                 <span class="code-copy-wrap">
-                  <button type="button" class="code-copy-btn" command="--copy" commandfor="code-test" aria-label="Copy Go verification test" hidden>
+                  <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="code-test" aria-label="Copy Go verification test">
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
                     <span data-copy-label>Copy</span>
@@ -307,7 +315,7 @@ if state.CurveID != tls.X25519MLKEM768 {
               <div class="code-block-head">
                 <span class="code-head-label">OpenSSL 3.5+ live probe</span>
                 <span class="code-copy-wrap">
-                  <button type="button" class="code-copy-btn" command="--copy" commandfor="code-openssl" aria-label="Copy OpenSSL verification command" hidden>
+                  <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="code-openssl" aria-label="Copy OpenSSL verification command">
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
                     <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
                     <span data-copy-label>Copy</span>
@@ -380,7 +388,7 @@ openssl s_client -connect example.com:443 -servername example.com \
         <a href="/checker/">Checker</a>
         <a href="/guide/" aria-current="page">Guides</a>
         <a href="/llms.txt">llms.txt</a>
-        <button type="button" id="motion-toggle" class="footer-motion-toggle" hidden>
+        <button type="button" id="motion-toggle" class="footer-motion-toggle js-only">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><line x1="5.5" y1="3" x2="5.5" y2="13"/><line x1="10.5" y1="3" x2="10.5" y2="13"/></svg>
           <span>Pause motion</span>
         </button>
@@ -405,7 +413,7 @@ openssl s_client -connect example.com:443 -servername example.com \
       </div>
 
       <div class="dialog-copy-row">
-        <button type="button" class="copy-btn" command="--copy" commandfor="fix-prompt-text" autofocus hidden>
+        <button type="button" class="copy-btn js-only" command="--copy" commandfor="fix-prompt-text" autofocus>
           <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
           <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
           <span data-copy-label>Copy prompt</span>
@@ -452,7 +460,5 @@ openssl s_client -connect example.com:443 -servername example.com \
       </p>
     </div>
   </dialog>
-
-  <script type="module" src="/js/site.js"></script>
 </body>
 </html>
