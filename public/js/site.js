@@ -1597,7 +1597,7 @@ function initHeroScrollFallback() {
       lockup.style.setProperty('--hero-scroll', '0');
       return;
     }
-    const span = Math.max(stage.offsetHeight * 0.48, 1);
+    const span = Math.max(stage.offsetHeight * 0.42, 1);
     const ratio = Math.min(Math.max(window.scrollY / span, 0), 1);
     lockup.style.setProperty('--hero-scroll', ratio.toFixed(4));
   };
