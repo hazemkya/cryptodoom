@@ -156,6 +156,10 @@ body {
   color: var(--bg);
 }
 
+:where(a, button, input, summary, label, [tabindex]) {
+  -webkit-tap-highlight-color: transparent;
+}
+
 :where(a, button, input, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 3px;
@@ -211,6 +215,8 @@ code, pre, .mono {
 /* Tactile press feedback (compositor transform only) */
 @media (prefers-reduced-motion: no-preference) {
   :is(
+    .nav-brand,
+    .nav-link,
     .fix-it-btn,
     .scan-submit,
     .primary-pill-btn,
@@ -223,6 +229,11 @@ code, pre, .mono {
     .footer-motion-toggle
   ):active:not(:disabled) {
     transform: scale(0.97);
+    transition-duration: var(--dur-press);
+  }
+
+  .app-link:active {
+    transform: scale(0.99);
     transition-duration: var(--dur-press);
   }
 }
@@ -288,6 +299,10 @@ body[data-backdrop="receded"] .backdrop-scrim {
 }
 
 @media (max-width: 640px) {
+  .backdrop-scrim {
+    background:
+      linear-gradient(180deg, rgba(2, 2, 3, 0.42) 0%, rgba(2, 2, 3, 0) 14%, rgba(2, 2, 3, 0) 44%, rgba(2, 2, 3, 0.72) 66%, rgba(2, 2, 3, 0.94) 82%, rgba(5, 5, 6, 0.98) 100%);
+  }
   body[data-backdrop="receded"] .backdrop-still {
     object-position: 50% 46%;
     opacity: 0.11;
@@ -928,6 +943,66 @@ body.is-motion-paused .live-dot.is-pulsing {
   flex-direction: column;
   align-items: center;
   max-inline-size: 40rem;
+}
+
+/* Scroll-coupled hero departure & below-fold row settle (MWG scroll-entry-exit-effects) */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-lockup {
+    opacity: calc(1 - var(--hero-scroll, 0));
+    transform: translateY(calc(var(--hero-scroll, 0) * -28px)) scale(calc(1 - var(--hero-scroll, 0) * 0.04));
+  }
+
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .hero-stage {
+      view-timeline-name: --hero-stage;
+      view-timeline-axis: block;
+    }
+
+    .hero-lockup {
+      opacity: 1;
+      transform: none;
+      animation: hero-recede linear both;
+      animation-timeline: --hero-stage;
+      animation-range: exit 0% exit 48%;
+    }
+
+    .split-col,
+    .timeline-row {
+      animation: row-settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 55%;
+    }
+  }
+}
+
+@keyframes hero-recede {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.96);
+  }
+}
+
+@keyframes row-settle {
+  from {
+    opacity: 0.84;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+body.is-motion-paused .hero-lockup,
+body.is-motion-paused .split-col,
+body.is-motion-paused .timeline-row {
+  animation: none;
+  opacity: 1;
+  transform: none;
 }
 
 .hero-title {
@@ -1577,7 +1652,7 @@ td {
   flex-shrink: 0;
 }
 
-.disclosure[open] > summary::before {
+.disclosure[open]:not([data-collapsing]) > summary::before {
   transform: rotate(45deg);
 }
 
@@ -1587,21 +1662,32 @@ td {
   }
 }
 
-.disclosure::details-content {
-  overflow: clip;
-  contain: layout;
-}
-
-.disclosure:not([open])::details-content {
-  block-size: 0;
-}
-
-@media (prefers-reduced-motion: no-preference) {
+@supports (interpolate-size: allow-keywords) {
   .disclosure::details-content {
-    transition:
-      block-size var(--dur-mid) var(--ease-out),
-      content-visibility var(--dur-mid) var(--ease-out) allow-discrete;
+    overflow: clip;
+    contain: layout;
+    block-size: 0;
+    opacity: 0;
   }
+
+  .disclosure[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .disclosure::details-content {
+      transition-property: block-size, opacity, content-visibility;
+      transition-duration: var(--dur-mid);
+      transition-timing-function: var(--ease-out);
+      transition-behavior: allow-discrete;
+    }
+  }
+}
+
+body.is-motion-paused .disclosure::details-content,
+body.is-motion-paused .disclosure summary::before {
+  transition-duration: 0ms;
 }
 
 .disclosure-body {
