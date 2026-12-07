@@ -1498,6 +1498,128 @@ function initGuideReadingLiveness() {
   }
 }
 
+// --- 10. Cross-Browser Mobile Craft (iOS :active, <details> WAAPI, Hero Scroll Fallback) ---
+function initDisclosureFallback() {
+  if (window.CSS?.supports?.('interpolate-size', 'allow-keywords')) return;
+  const activeAnims = new WeakMap();
+
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented) return;
+    if (event.target.closest('a, button')) return;
+    const summary = event.target.closest('details.disclosure > summary');
+    if (!summary) return;
+    const details = summary.parentElement;
+    if (!(details instanceof HTMLDetailsElement)) return;
+    if (prefersReducedMotion()) return;
+
+    const body = details.querySelector(':scope > .disclosure-body');
+    if (!body || typeof body.animate !== 'function') return;
+
+    event.preventDefault();
+    const prev = activeAnims.get(details);
+    if (prev) prev.cancel();
+
+    const isExpanding = !details.open || details.hasAttribute('data-collapsing');
+    if (isExpanding) {
+      details.removeAttribute('data-collapsing');
+      details.open = true;
+      const cs = getComputedStyle(body);
+      const fullH = body.getBoundingClientRect().height;
+      const padTop = cs.paddingTop;
+      const padBottom = cs.paddingBottom;
+      body.style.overflow = 'hidden';
+
+      const anim = body.animate(
+        [
+          { height: '0px', paddingTop: '0px', paddingBottom: '0px', opacity: 0.78 },
+          { height: `${fullH}px`, paddingTop: padTop, paddingBottom: padBottom, opacity: 1 },
+        ],
+        { duration: 220, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+      );
+      activeAnims.set(details, anim);
+      const cleanup = () => {
+        if (activeAnims.get(details) !== anim) return;
+        body.style.overflow = '';
+        activeAnims.delete(details);
+      };
+      anim.addEventListener('finish', cleanup, { once: true });
+      anim.addEventListener('cancel', cleanup, { once: true });
+    } else {
+      details.setAttribute('data-collapsing', '');
+      const cs = getComputedStyle(body);
+      const fullH = body.getBoundingClientRect().height;
+      const padTop = cs.paddingTop;
+      const padBottom = cs.paddingBottom;
+      body.style.overflow = 'hidden';
+
+      const anim = body.animate(
+        [
+          { height: `${fullH}px`, paddingTop: padTop, paddingBottom: padBottom, opacity: 1 },
+          { height: '0px', paddingTop: '0px', paddingBottom: '0px', opacity: 0.75 },
+        ],
+        { duration: 160, easing: 'cubic-bezier(0.2, 0, 0.35, 1)' },
+      );
+      activeAnims.set(details, anim);
+      anim.addEventListener(
+        'finish',
+        () => {
+          if (activeAnims.get(details) !== anim) return;
+          details.open = false;
+          details.removeAttribute('data-collapsing');
+          body.style.overflow = '';
+          activeAnims.delete(details);
+        },
+        { once: true },
+      );
+      anim.addEventListener(
+        'cancel',
+        () => {
+          if (activeAnims.get(details) !== anim) return;
+          body.style.overflow = '';
+          activeAnims.delete(details);
+        },
+        { once: true },
+      );
+    }
+  });
+}
+
+function initHeroScrollFallback() {
+  const stage = document.querySelector('.hero-stage');
+  const lockup = stage?.querySelector('.hero-lockup');
+  if (!stage || !lockup) return;
+  if (window.CSS?.supports?.('(animation-timeline: view()) and (animation-range: entry)')) return;
+
+  let ticking = false;
+  const update = () => {
+    ticking = false;
+    if (prefersReducedMotion()) {
+      lockup.style.setProperty('--hero-scroll', '0');
+      return;
+    }
+    const span = Math.max(stage.offsetHeight * 0.48, 1);
+    const ratio = Math.min(Math.max(window.scrollY / span, 0), 1);
+    lockup.style.setProperty('--hero-scroll', ratio.toFixed(4));
+  };
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(update);
+      }
+    },
+    { passive: true },
+  );
+  window.addEventListener('resize', update, { passive: true });
+  update();
+}
+
+function initTouchPressSupport() {
+  // Enables CSS :active press feedback on iOS Safari without blocking scroll
+  document.addEventListener('touchstart', () => {}, { passive: true });
+}
+
 // --- Boot ---
 if (typeof document !== 'undefined') {
   syncFixDialog();
@@ -1507,4 +1629,7 @@ if (typeof document !== 'undefined') {
   initScanAndChecker();
   initGuideFilters();
   initGuideReadingLiveness();
+  initDisclosureFallback();
+  initHeroScrollFallback();
+  initTouchPressSupport();
 }
