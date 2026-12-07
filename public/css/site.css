@@ -116,6 +116,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+
   ::view-transition-group(*),
   ::view-transition-old(*),
   ::view-transition-new(*) {
@@ -132,6 +136,7 @@ html {
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-rounded);
+  font-size-adjust: from-font;
   font-weight: 500;
   font-size: 100%;
   line-height: 1.6;
@@ -179,6 +184,7 @@ a:hover {
 
 code, pre, .mono {
   font-family: var(--font-mono);
+  font-size-adjust: from-font;
   font-weight: 400;
 }
 
@@ -240,7 +246,7 @@ code, pre, .mono {
 }
 
 /* ==========================================================================
-   Full-Viewport 3D Collapsing Environment (Static WebP + Lazy WebGL 2)
+   Full-Viewport 3D Collapsing Environment (WebGL 2 Primary + Static Fallback)
    ========================================================================== */
 .backdrop-stage {
   position: fixed;
@@ -251,6 +257,10 @@ code, pre, .mono {
   background: var(--bg);
 }
 
+.backdrop-stage noscript {
+  display: contents;
+}
+
 .backdrop-still {
   position: absolute;
   inset: 0;
@@ -259,7 +269,7 @@ code, pre, .mono {
   object-fit: cover;
   object-position: 50% 48%;
   opacity: 0.98;
-  transition: opacity 280ms ease;
+  transition: opacity 240ms var(--ease-out);
   user-select: none;
 }
 
@@ -270,7 +280,14 @@ code, pre, .mono {
   block-size: 100%;
   display: block;
   opacity: 0;
-  transition: opacity 280ms ease;
+  transition: opacity 240ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop-still,
+  .backdrop-canvas {
+    transition: none;
+  }
 }
 
 .backdrop-stage.has-live-gl .backdrop-canvas {

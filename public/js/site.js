@@ -594,6 +594,18 @@ function initBackdropMotion() {
   let webglUnavailable = false;
   let isPaused = reducedQuery.matches || savedPaused;
 
+  function showStillFallback() {
+    if (stage.querySelector('.backdrop-still')) return;
+    const img = document.createElement('img');
+    img.className = 'backdrop-still';
+    img.src = '/assets/skull-still.webp';
+    img.alt = '';
+    img.width = 1152;
+    img.height = 720;
+    img.decoding = 'async';
+    stage.insertBefore(img, canvas);
+  }
+
   function syncToggleUI() {
     toggleBtn.hidden = false;
     document.body.classList.toggle('is-motion-paused', isPaused);
@@ -629,19 +641,23 @@ function initBackdropMotion() {
         onFallback() {
           webglUnavailable = true;
           stage.classList.remove('has-live-gl');
+          showStillFallback();
           syncToggleUI();
         },
       });
       if (!engine) {
         webglUnavailable = true;
+        showStillFallback();
         syncToggleUI();
       } else {
         activeBackdropEngine = engine;
-        if (!isPaused) engine.resume();
+        if (isPaused) engine.pause();
+        else engine.resume();
       }
     } catch {
       webglUnavailable = true;
       stage.classList.remove('has-live-gl');
+      showStillFallback();
       syncToggleUI();
     } finally {
       loading = false;
@@ -658,6 +674,7 @@ function initBackdropMotion() {
     }
     if (isPaused) {
       if (engine) engine.pause();
+      else showStillFallback();
     } else {
       ensureEngineAndStart();
     }
@@ -668,26 +685,19 @@ function initBackdropMotion() {
     if (e.matches) {
       isPaused = true;
       if (engine) engine.pause();
+      else showStillFallback();
       syncToggleUI();
     }
   });
 
   syncToggleUI();
-  if (isPaused) return;
-
-  const startAfterPaint = () => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (!isPaused) ensureEngineAndStart();
-      });
-    });
-  };
-
-  if (document.readyState === 'complete') {
-    startAfterPaint();
-  } else {
-    window.addEventListener('load', startAfterPaint, { once: true });
+  if (isPaused) {
+    showStillFallback();
+    return;
   }
+
+  // Mount immediately once the module runs (already preloaded in <head>, never waits for window.load).
+  ensureEngineAndStart();
 }
 
 // --- 6. Optimistic SWR Client Cache for Checker Reports ---
@@ -1715,7 +1725,7 @@ function initScanAndChecker() {
       const enterScanning = () => {
         if (activeController !== controller || controller.signal.aborted) return;
         if (titleEl) titleEl.textContent = display;
-        setCheckerState('scanning');
+        applyCheckerState('scanning');
         startTelemetry(runMode, legacyIncludeSSH);
       };
       if (pushUrl) {

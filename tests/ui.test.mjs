@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import zlib from "node:zlib";
+import { decodeSkullPoints } from "../public/js/ossuary-gl.js";
 import { buildDeepLinks, buildFixPrompt, cleanHostname, cleanSSHTarget } from "../public/js/site.js";
 
 test("cleanHostname validates public domains and blocks injection / SSRF targets", () => {
@@ -113,5 +115,67 @@ test("every guide listed in /guides/index.txt and /llms.txt exists in public/", 
   assert.ok(guideLinks.length >= 10, `expected >=10 guide links in llms.txt, got ${guideLinks.length}`);
   for (const name of guideLinks) {
     assert.ok(fs.existsSync(`public/guides/${name}`), `missing linked guide public/guides/${name}`);
+  }
+});
+
+test("precomputed skull-points.v1.bin decodes cleanly at desktop, mobile, and receded counts", () => {
+  const gz = fs.readFileSync("public/assets/skull-points.v1.bin");
+  assert.equal(gz[0], 0x1f, "expected gzip magic byte 0");
+  assert.equal(gz[1], 0x8b, "expected gzip magic byte 1");
+
+  const raw = new Uint8Array(zlib.gunzipSync(gz));
+  for (const target of [14500, 10500, 7000]) {
+    const out = new Float32Array(target * 10);
+    let seed = 420203;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const count = decodeSkullPoints(raw, target, out, rand);
+    assert.equal(count, target);
+
+    const roles = new Set();
+    for (let i = 0; i < count; i++) {
+      const o = i * 10;
+      assert.ok(Math.abs(out[o]) <= 1 && Math.abs(out[o + 1]) <= 1 && Math.abs(out[o + 2]) <= 1);
+      const nLen = Math.hypot(out[o + 3], out[o + 4], out[o + 5]);
+      assert.ok(Math.abs(nLen - 1) < 0.02, `expected unit normal at ${i}, got ${nLen}`);
+      assert.ok(out[o + 6] >= 0 && out[o + 6] <= 1);
+      assert.ok(out[o + 7] >= 0 && out[o + 7] <= 1);
+      roles.add(out[o + 9]);
+    }
+    assert.deepEqual([...roles].sort(), [0, 2, 3]);
+  }
+
+  assert.throws(() => decodeSkullPoints(new Uint8Array([0, 1, 2, 3]), 10, new Float32Array(100), Math.random));
+});
+
+test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, and avoid static flicker", () => {
+  const pages = [
+    "public/index.html",
+    "public/checker/index.html",
+    "public/guide/index.html",
+    "public/guide/go-tls-mlkem/index.html",
+  ];
+
+  for (const file of pages) {
+    const html = fs.readFileSync(file, "utf8");
+    const headMatch = html.match(/<head>([\s\S]*?)<\/head>/);
+    assert.ok(headMatch, `${file}: missing <head>`);
+    const head = headMatch[1];
+
+    assert.match(head, /<link rel="preload" href="\/assets\/fonts\/quicksand-latin\.woff2" as="font" type="font\/woff2" crossorigin>/, `${file}: missing font preload`);
+    assert.match(head, /<link rel="modulepreload" href="\/js\/ossuary-gl\.js">/, `${file}: missing ossuary-gl modulepreload`);
+    assert.match(head, /<link rel="preload" href="\/assets\/skull-points\.v1\.bin" as="fetch" crossorigin media="\(prefers-reduced-motion: no-preference\)">/, `${file}: missing skull-points preload`);
+    assert.match(head, /<script type="module" src="\/js\/site\.js"><\/script>/, `${file}: site.js should be in <head>`);
+    assert.match(head, /<noscript><style>\.js-only\{display:none!important\}<\/style><\/noscript>/, `${file}: missing js-only noscript style`);
+
+    const expectMatch = head.match(/<link rel="expect" href="#([a-z0-9-]+)" blocking="render">/);
+    assert.ok(expectMatch, `${file}: missing render-blocking rel="expect"`);
+    assert.ok(html.includes(`id="${expectMatch[1]}"`), `${file}: rel="expect" target #${expectMatch[1]} missing in document`);
+
+    const withoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, "");
+    assert.equal(withoutNoscript.includes("skull-still.webp"), false, `${file}: skull-still.webp must only appear inside <noscript>`);
+    assert.equal(html.includes("skull-still.webp"), true, `${file}: noscript skull-still.webp fallback missing`);
   }
 });
