@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Hono } from "hono";
 import { formatReportMarkdown } from "./markdown.ts";
 import type { ProbeReport } from "./types.ts";
 import {
@@ -9,6 +10,7 @@ import {
   validatePublicHost,
   validatePublicSSHTarget,
 } from "./validation.ts";
+import { type AppEnv, classifyPath, recordCheck, usageMiddleware } from "./usage.ts";
 
 test("validatePublicHost accepts clean public domains and normalizes URLs/ports", () => {
   const cases: Array<[string, string]> = [
@@ -277,4 +279,124 @@ test("formatReportMarkdown formats standalone SSH reports cleanly", () => {
   assert.match(md, /# Post-Quantum SSH Check: bastion\.example\.com:2222/);
   assert.match(md, /\*\*Negotiated KEX:\*\* mlkem768x25519-sha256/);
   assert.match(md, /\/guides\/ssh-openssh-and-libs-pqc\.md/);
+});
+
+test("classifyPath maps every Worker route to a usage surface", () => {
+  const cases: Array<[string, string, string]> = [
+    ["/", "home", ""],
+    ["/llms.txt", "llms_txt", ""],
+    ["/health", "health", ""],
+    ["/mcp", "mcp", ""],
+    ["/api/v1/check", "check_api", ""],
+    ["/api/check", "check_api", ""],
+    ["/api/v1/ssh", "ssh_api", ""],
+    ["/api/v2/nope", "api_other", "/api/v2/nope"],
+    ["/checker/", "checker", ""],
+    ["/guide", "guide", "index"],
+    ["/guide/", "guide", "index"],
+    ["/guide/go-tls-mlkem/", "guide", "go-tls-mlkem"],
+    ["/guides/go-tls-mlkem.md", "guide", "go-tls-mlkem"],
+    ["/guides/index.txt", "guide", "index"],
+    ["/guidesx", "other", "/guidesx"],
+    ["/.git/config", "other", "/.git/config"],
+  ];
+  for (const [path, surface, detail] of cases) {
+    assert.deepEqual(classifyPath(path), { surface, detail }, path);
+  }
+});
+
+function usageApp() {
+  const points: AnalyticsEngineDataPoint[] = [];
+  const env = { USAGE: { writeDataPoint: (p: AnalyticsEngineDataPoint) => points.push(p) } };
+  const app = new Hono<AppEnv>();
+  app.use("*", usageMiddleware());
+  app.onError(() => new Response("boom", { status: 500 }));
+  app.get("/api/v1/check", (c) => {
+    recordCheck(c, { mode: "web", outcome: "A", cache: "HIT", status: 200, durationMs: 5 });
+    return c.json({ grade: "A" });
+  });
+  // Like the MCP handler: the response streams back before the tool call (the check) has run.
+  app.post("/mcp", (c) => {
+    let finish: () => void = () => {};
+    const done = new Promise<void>((r) => (finish = r));
+    const body = new ReadableStream({
+      async start(ctrl) {
+        await new Promise((r) => setTimeout(r, 5));
+        recordCheck(c, { mode: "ssh", outcome: "rate-limited", cache: "", status: 429, durationMs: 1 });
+        ctrl.enqueue(new TextEncoder().encode("data: {}\n\n"));
+        ctrl.close();
+        finish();
+      },
+    });
+    (c.env as unknown as { done: Promise<void> }).done = done;
+    return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+  });
+  app.get("/guide/*", () => new Response("# guide", { headers: { "Content-Type": "text/markdown; charset=utf-8" } }));
+  app.get("/explode", () => {
+    throw new Error("kaboom");
+  });
+  return { app, env, points };
+}
+
+function mcpPost(body: unknown): RequestInit {
+  const text = JSON.stringify(body);
+  return { method: "POST", headers: { "Content-Type": "application/json", "Content-Length": String(text.length) }, body: text };
+}
+
+test("usage: a check writes a probe row and the request writes its own row, never the checked host", async () => {
+  const { app, env, points } = usageApp();
+  const res = await app.request("/api/v1/check?host=example.com", { headers: { "User-Agent": "curl/8.7.1" } }, env);
+  assert.equal(res.status, 200);
+  assert.equal(points.length, 2);
+  const [probe, request] = points;
+  assert.deepEqual(probe.indexes, ["probe"]);
+  assert.deepEqual(probe.blobs, ["probe", "web", "check_api", "A", "HIT", "", "curl/8.7.1", "GET", ""]);
+  assert.deepEqual(probe.doubles, [200, 5]);
+  assert.deepEqual(request.indexes, ["check_api"]);
+  assert.deepEqual(request.blobs, ["check_api", "", "json", "", "", "", "curl/8.7.1", "GET", ""]);
+  assert.equal(request.doubles?.[0], 200);
+  assert.ok(!JSON.stringify(points).includes("example.com"));
+});
+
+test("usage: MCP checks that finish after the streamed response starts are still recorded", async () => {
+  const { app, env, points } = usageApp();
+  const res = await app.request(
+    "/mcp",
+    mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_ssh", arguments: {} } }),
+    env,
+  );
+  assert.equal(points.length, 1, "request row is written when the response starts");
+  assert.deepEqual(points[0].blobs?.slice(0, 3), ["mcp", "tools/call:check_ssh", "event-stream"]);
+  await res.text();
+  await (env as unknown as { done: Promise<void> }).done;
+  assert.equal(points.length, 2);
+  assert.deepEqual(points[1].blobs?.slice(0, 5), ["probe", "ssh", "mcp", "rate-limited", ""]);
+  assert.equal(points[1].doubles?.[0], 429);
+});
+
+test("usage: names MCP calls, skips unsized or large bodies, records format and browser fetch metadata", async () => {
+  const { app, env, points } = usageApp();
+  await (await app.request("/mcp", mcpPost({ jsonrpc: "2.0", id: 2, method: "initialize" }), env)).text();
+  await (await app.request("/mcp", { method: "POST", body: new Blob(["{}"]).stream(), duplex: "half" } as RequestInit, env)).text();
+  const big = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", pad: "x".repeat(70_000) });
+  await (await app.request("/mcp", mcpPost(JSON.parse(big)), env)).text();
+  await app.request("/guide/go-tls-mlkem/", { headers: { "Sec-Fetch-Site": "same-origin" } }, env);
+  const requests = points.filter((p) => p.blobs?.[0] !== "probe");
+  assert.deepEqual(
+    requests.map((p) => p.blobs?.[1]),
+    ["initialize", "unparsed", "unparsed", "go-tls-mlkem"],
+  );
+  assert.deepEqual(requests[3].blobs?.slice(0, 3), ["guide", "go-tls-mlkem", "markdown"]);
+  assert.equal(requests[3].blobs?.[8], "same-origin");
+});
+
+test("usage: records errors and never breaks a response when the write fails", async () => {
+  const { app, env, points } = usageApp();
+  const res = await app.request("/explode", {}, env);
+  assert.equal(res.status, 500);
+  assert.equal(points[0].doubles?.[0], 500);
+
+  const broken = { USAGE: { writeDataPoint: () => { throw new Error("dataset down"); } } };
+  const ok = await app.request("/api/v1/check", {}, broken);
+  assert.equal(ok.status, 200);
 });

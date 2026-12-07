@@ -56,6 +56,7 @@ someone else's product.
 - Run local Go CLI against a host: `go run ./cmd/cryptodoom check <host> [--allow-private] [--ssh] [--json]`
 - Run local Cloudflare dev server: `pnpm dev`
 - Deploy Worker + Go 1.27 Container to Cloudflare (`cryptodoom.hazem.sa`): `pnpm run deploy`
+- Usage report (Analytics Engine, needs `CLOUDFLARE_ACCOUNT_ID` + an Account Analytics Read `CLOUDFLARE_API_TOKEN`): `pnpm usage [surfaces|daily|checks|guides|mcp|clients|countries] [--days N] [--all]`
 
 ## Verification
 

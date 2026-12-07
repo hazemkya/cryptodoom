@@ -1,10 +1,11 @@
 import { getRandom } from "@cloudflare/containers";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { ProbeContainer } from "./container.ts";
 import { formatReportMarkdown } from "./markdown.ts";
 import { buildMcpHandler } from "./mcp.ts";
 import type { Env, ProbeReport } from "./types.ts";
+import { type AppEnv, recordCheck, usageMiddleware } from "./usage.ts";
 import { prefersMarkdown, problemResponse, validatePublicHost, validatePublicSSHTarget } from "./validation.ts";
 
 const CACHE_TTL_SECONDS = 300; // 5-minute edge cache per target
@@ -26,7 +27,10 @@ const postSSHSchema = z.object({
   format: z.enum(["json", "md", "markdown"]).optional(),
 });
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<AppEnv>();
+
+// Outermost, so it measures the whole request and sees the final response, including onError.
+app.use("*", usageMiddleware());
 
 // Baseline security headers on every Worker-served response.
 app.use("*", async (c, next) => {
@@ -37,6 +41,7 @@ app.use("*", async (c, next) => {
 });
 
 app.onError((err, c) => {
+  console.error(JSON.stringify({ event: "unhandled_error", path: new URL(c.req.url).pathname, error: err.stack ?? String(err) }));
   if (new URL(c.req.url).pathname.startsWith("/api/")) {
     return problemResponse(500, "internal-error", "Internal Server Error", err.message || "Unexpected error.");
   }
@@ -57,16 +62,33 @@ type ProbeOptions =
   | { mode: "web"; host: string; includeSSH: boolean; refresh: boolean }
   | { mode: "ssh"; host: string; port: number; refresh: boolean };
 
-async function executeProbe(
+type ProbeResult =
+  | { ok: true; report: ProbeReport; cached: boolean }
+  | { ok: false; status: number; slug: string; title: string; detail: string; retryAfter?: string };
+
+// Runs a probe for any surface (API or MCP) and records the check in usage analytics.
+async function executeProbe(c: Context<AppEnv>, opts: ProbeOptions): Promise<ProbeResult> {
+  const started = Date.now();
+  const res = await runProbe(c.env, c.executionCtx, new URL(c.req.url).origin, getClientIP(c.req.raw), opts);
+  const durationMs = Date.now() - started;
+  if (res.ok) {
+    recordCheck(c, { mode: opts.mode, outcome: res.report.grade, cache: res.cached ? "HIT" : "MISS", status: 200, durationMs });
+  } else {
+    recordCheck(c, { mode: opts.mode, outcome: res.slug, cache: "", status: res.status, durationMs });
+    if (res.status >= 500) {
+      console.error(JSON.stringify({ event: "probe_failed", mode: opts.mode, status: res.status, slug: res.slug, detail: res.detail }));
+    }
+  }
+  return res;
+}
+
+async function runProbe(
   env: Env,
   ctx: WaitUntilCtx,
   origin: string,
   clientIP: string,
   opts: ProbeOptions,
-): Promise<
-  | { ok: true; report: ProbeReport; cached: boolean }
-  | { ok: false; status: number; slug: string; title: string; detail: string; retryAfter?: string }
-> {
+): Promise<ProbeResult> {
   // Use the Worker's real origin so Cloudflare's zone-scoped caches.default persists entries reliably.
   const cacheKeyUrl =
     opts.mode === "ssh"
@@ -230,11 +252,7 @@ function formatProbeResponse(
 }
 
 async function handleCheckRequest(
-  c: {
-    req: { raw: Request; url: string; query(name: string): string | undefined };
-    env: Env;
-    executionCtx: WaitUntilCtx;
-  },
+  c: Context<AppEnv>,
   rawHost: string | undefined,
   includeSSH: boolean,
   refresh: boolean,
@@ -245,8 +263,7 @@ async function handleCheckRequest(
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const origin = new URL(c.req.url).origin;
-  const result = await executeProbe(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
+  const result = await executeProbe(c, {
     mode: "web",
     host: valid.host,
     includeSSH,
@@ -267,11 +284,7 @@ async function handleCheckRequest(
 }
 
 async function handleSSHRequest(
-  c: {
-    req: { raw: Request; url: string; query(name: string): string | undefined };
-    env: Env;
-    executionCtx: WaitUntilCtx;
-  },
+  c: Context<AppEnv>,
   rawTarget: string | undefined,
   rawPort: number | string | undefined,
   refresh: boolean,
@@ -282,8 +295,7 @@ async function handleSSHRequest(
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const origin = new URL(c.req.url).origin;
-  const result = await executeProbe(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
+  const result = await executeProbe(c, {
     mode: "ssh",
     host: valid.host,
     port: valid.port,
@@ -404,12 +416,11 @@ app.all("/api/*", () =>
 // Stateless Remote MCP endpoint (/mcp) for AI coding agents.
 app.all("/mcp", async (c) => {
   const origin = new URL(c.req.url).origin;
-  const clientIP = getClientIP(c.req.raw);
   const handler = buildMcpHandler(
     c.env,
     origin,
     async (opts) => {
-      const res = await executeProbe(c.env, c.executionCtx, origin, clientIP, {
+      const res = await executeProbe(c, {
         mode: "web",
         ...opts,
       });
@@ -419,7 +430,7 @@ app.all("/mcp", async (c) => {
       return { ok: true, report: res.report, cached: res.cached };
     },
     async (opts) => {
-      const res = await executeProbe(c.env, c.executionCtx, origin, clientIP, {
+      const res = await executeProbe(c, {
         mode: "ssh",
         ...opts,
       });
