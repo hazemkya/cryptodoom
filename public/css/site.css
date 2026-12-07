@@ -257,10 +257,6 @@ code, pre, .mono {
   background: var(--bg);
 }
 
-.backdrop-stage noscript {
-  display: contents;
-}
-
 .backdrop-still {
   position: absolute;
   inset: 0;
