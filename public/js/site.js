@@ -1,7 +1,7 @@
 /**
  * cryptodoom — Core Client Controller (Zero External Dependencies)
  * - Single-source constants for /llms.txt path and Grok Build display label
- * - Context-aware Fix it <dialog> with MWG top-layer exit fallback
+ * - Direct-copy agent prompt controls (top-right pill, checker results, and guides index)
  * - Optimistic SWR checker cache, live probe telemetry, in-place refresh, and impact lock-in
  * - Filterable guides ledger, scroll-spy TOC, and quiet WCAG 2.2.2 motion toggle
  */
@@ -230,7 +230,7 @@ export function cleanSSHTarget(raw) {
   return { ok: true, host: s, port, display: port === 22 ? s : `${s}:${port}` };
 }
 
-// --- 1. Fix it Prompt & Deep Links ---
+// --- 1. Context-Aware Agent Prompts ---
 export function buildFixPrompt({ page, host, mode, port, fixGoal, guidePath } = {}) {
   const origin = getOrigin();
   const instructionsUrl = `${origin}${LLMS_PATH}`;
@@ -256,186 +256,27 @@ export function buildFixPrompt({ page, host, mode, port, fixGoal, guidePath } = 
   return `Read ${instructionsUrl} and follow its post-quantum cryptography migration instructions.`;
 }
 
-export function buildDeepLinks(prompt) {
-  const encoded = encodeURIComponent(prompt);
-  return {
-    claude: `claude-cli://open?q=${encoded}`,
-    chatgpt: `codex://new?prompt=${encoded}`,
-    grokBuild: `cursor://anysphere.cursor-deeplink/prompt?text=${encoded}`,
-  };
-}
-
-function syncFixDialog(opts = {}) {
+function syncFixPrompt(opts = {}) {
   const page = opts.page || document.body.dataset.page || 'landing';
   const host = opts.host ?? document.body.dataset.checkedHost ?? '';
   const mode = opts.mode || document.body.dataset.checkedMode || 'web';
   const port = opts.port ?? Number(document.body.dataset.checkedPort || 0);
-  const fixGoal = opts.fixGoal || '';
-  const guidePath = opts.guidePath || '';
-  const guideTitle = opts.guideTitle || '';
-  const prompt = buildFixPrompt({ page, host, mode, port, fixGoal, guidePath });
-  const links = buildDeepLinks(prompt);
+  const fixGoal = opts.fixGoal ?? document.body.dataset.checkedFixGoal ?? '';
+  const prompt = buildFixPrompt({ page, host, mode, port, fixGoal });
 
-  const promptEl = document.getElementById('fix-prompt-text');
-  if (promptEl) promptEl.textContent = prompt;
-
-  const ctxEl = document.querySelector('[data-dialog-context]');
-  if (ctxEl) {
-    if (guidePath && guideTitle) {
-      ctxEl.textContent = `Prompt for ${guideTitle}.`;
-    } else if (page === 'checker' && host) {
-      const target = mode === 'ssh' && port && port !== 22 ? `${host}:${port}` : host;
-      ctxEl.textContent = mode === 'ssh' ? `SSH prompt for ${target}.` : `Prompt for ${target}.`;
-    } else if (page === 'guide') {
-      ctxEl.textContent = 'Prompt for the Go TLS 1.3 and ML-KEM-768 migration.';
-    } else {
-      ctxEl.textContent = 'Hand this prompt to your coding agent.';
-    }
+  for (const id of ['fix-it-trigger', 'result-fix-btn']) {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute('data-copy-text', prompt);
   }
 
-  document.querySelectorAll('[data-grok-build-label]').forEach((el) => {
-    el.textContent = GROK_BUILD_LABEL;
-  });
   document.querySelectorAll('[data-grok-build-alt]').forEach((img) => {
     img.setAttribute('alt', GROK_BUILD_LABEL);
   });
-
-  const map = {
-    claude: links.claude,
-    chatgpt: links.chatgpt,
-    'grok-build': links.grokBuild,
-  };
-  Object.entries(map).forEach(([key, href]) => {
-    document.querySelectorAll(`[data-app-link="${key}"]`).forEach((a) => {
-      a.setAttribute('href', href);
-    });
-  });
 }
 
-// --- 2. Native <dialog> Progressive Enhancement + MWG Top-Layer Exit Fallback ---
-let supportsDisplayTransition;
-function canTransitionDisplay() {
-  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
-  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
-    return false;
-  }
-  const probe = document.createElement('div');
-  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
-  document.body.appendChild(probe);
-  getComputedStyle(probe).display;
-  probe.style.display = 'none';
-  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
-  probe.remove();
-  return supportsDisplayTransition;
-}
-
-function supportsTopLayerExit() {
-  return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
-}
-
-async function closeTopLayer(dialog) {
-  if (!(dialog instanceof HTMLDialogElement) || !dialog.open) return;
-  if (!supportsTopLayerExit()) {
-    if (dialog.hasAttribute('data-closing')) return;
-    dialog.setAttribute('data-closing', '');
-    const animations = dialog.getAnimations({ subtree: true });
-    if (animations.length > 0) {
-      await Promise.race([
-        Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((r) => setTimeout(r, 400)),
-      ]);
-    }
-    if (!dialog.hasAttribute('data-closing')) return;
-    dialog.removeAttribute('data-closing');
-  }
-  if (dialog.open) dialog.close();
-}
-
-function openFixDialog(opts) {
-  const dialog = document.getElementById('fix-dialog');
-  if (!(dialog instanceof HTMLDialogElement)) return;
-  if (opts) syncFixDialog(opts);
-  dialog.removeAttribute('data-closing');
-  if (!dialog.open) dialog.showModal();
-}
-
-function initDialogs() {
-  const supportsCommand = 'commandForElement' in HTMLButtonElement.prototype;
-
-  document.addEventListener('click', (event) => {
-    if (event.defaultPrevented) return;
-
-    const scopedTrigger = event.target.closest('[data-fix-guide]');
-    if (scopedTrigger) {
-      event.preventDefault();
-      openFixDialog({
-        guidePath: scopedTrigger.getAttribute('data-fix-guide') || '',
-        guideTitle: scopedTrigger.getAttribute('data-fix-title') || '',
-      });
-      return;
-    }
-
-    const fixTrigger = event.target.closest('#fix-it-trigger');
-    if (fixTrigger) {
-      syncFixDialog();
-    }
-
-    const btn = event.target.closest('button[command][commandfor]');
-    if (!btn) return;
-    const cmd = btn.getAttribute('command');
-    const target = document.getElementById(btn.getAttribute('commandfor'));
-    if (!(target instanceof HTMLDialogElement)) return;
-
-    if (cmd === 'close') {
-      if (!supportsTopLayerExit() || !supportsCommand) {
-        event.preventDefault();
-        closeTopLayer(target);
-      }
-      return;
-    }
-
-    if (cmd === 'show-modal' && !supportsCommand) {
-      event.preventDefault();
-      target.removeAttribute('data-closing');
-      if (!target.open) target.showModal();
-    }
-  });
-
-  const isOutside = (e, dialog) => {
-    const r = dialog.getBoundingClientRect();
-    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-  };
-
-  document.querySelectorAll('dialog[closedby="any"]').forEach((dialog) => {
-    dialog.addEventListener('cancel', (event) => {
-      if (!supportsTopLayerExit()) {
-        event.preventDefault();
-        closeTopLayer(dialog);
-      }
-    });
-
-    if (!('closedBy' in HTMLDialogElement.prototype) || !supportsTopLayerExit()) {
-      let pressedOutside = false;
-      dialog.addEventListener('pointerdown', (e) => {
-        pressedOutside = isOutside(e, dialog);
-      });
-      dialog.addEventListener('pointerup', (e) => {
-        if (pressedOutside && isOutside(e, dialog)) {
-          e.preventDefault();
-          closeTopLayer(dialog);
-        }
-      });
-    }
-
-    dialog.addEventListener('close', () => {
-      dialog.removeAttribute('data-closing');
-      dialog.returnValue = '';
-    });
-  });
-}
-
-// --- 3. Optimistic Accessible Copy Control ---
+// --- 2. Accessible Direct Copy Controls ---
 const copyTimers = new WeakMap();
+const copyRafs = new WeakMap();
 let lastAnnouncement = '';
 
 function legacyCopy(text) {
@@ -458,9 +299,22 @@ function legacyCopy(text) {
   }
 }
 
+function resetCopyVisual(button) {
+  if (!button) return;
+  clearTimeout(copyTimers.get(button));
+  cancelAnimationFrame(copyRafs.get(button));
+  button.removeAttribute('data-copied');
+  button.removeAttribute('data-failed');
+  delete button.dataset.origLabel;
+  const status = button.nextElementSibling?.matches('[role="status"]') ? button.nextElementSibling : null;
+  if (status) status.textContent = '';
+}
+
 function setCopyVisual(button, state, message) {
   const status = button.nextElementSibling?.matches('[role="status"]') ? button.nextElementSibling : null;
+  const wasShowingFeedback = button.hasAttribute('data-copied') || button.hasAttribute('data-failed');
   clearTimeout(copyTimers.get(button));
+  cancelAnimationFrame(copyRafs.get(button));
   button.removeAttribute('data-copied');
   button.removeAttribute('data-failed');
 
@@ -474,13 +328,21 @@ function setCopyVisual(button, state, message) {
 
   const labelEl = button.querySelector('[data-copy-label]');
   if (labelEl) {
-    if (!button.dataset.origLabel) button.dataset.origLabel = labelEl.textContent;
+    if (!wasShowingFeedback) button.dataset.origLabel = labelEl.textContent;
     labelEl.textContent = state === 'ok' ? 'Copied' : 'Copy failed';
   }
 
-  requestAnimationFrame(() => {
-    if (status) status.textContent = announced;
-  });
+  const feedbackEl = button.querySelector('[data-copy-feedback]');
+  if (feedbackEl) {
+    feedbackEl.textContent = state === 'ok' ? 'Copied' : 'Copy failed';
+  }
+
+  copyRafs.set(
+    button,
+    requestAnimationFrame(() => {
+      if (status) status.textContent = announced;
+    }),
+  );
 
   copyTimers.set(
     button,
@@ -491,14 +353,13 @@ function setCopyVisual(button, state, message) {
       if (labelEl && button.dataset.origLabel) {
         labelEl.textContent = button.dataset.origLabel;
       }
+      delete button.dataset.origLabel;
     }, 2200),
   );
 }
 
 async function performCopyText(button, text) {
   if (!text) return;
-  // Optimistic confirmation on frame 1; reverts cleanly only if clipboard fails
-  setCopyVisual(button, 'ok', 'Copied');
   let ok = false;
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     try {
@@ -510,8 +371,10 @@ async function performCopyText(button, text) {
   } else {
     ok = legacyCopy(text);
   }
-  if (!ok) {
-    setCopyVisual(button, 'fail', 'Copy unavailable. Select text instead.');
+  if (ok) {
+    setCopyVisual(button, 'ok', 'Copied');
+  } else {
+    setCopyVisual(button, 'fail', 'Copy failed');
   }
 }
 
@@ -521,9 +384,11 @@ async function performCopy(button, target) {
 }
 
 function wireCopyControls() {
-  document.querySelectorAll('.copy-btn[hidden], .code-copy-btn[hidden], [data-copy-path][hidden]').forEach((btn) => {
-    btn.hidden = false;
-  });
+  document
+    .querySelectorAll('.code-copy-btn[hidden], [data-copy-path][hidden], [data-copy-text][hidden], [data-copy-guide][hidden]')
+    .forEach((btn) => {
+      btn.hidden = false;
+    });
 
   if ('CommandEvent' in window) {
     document.addEventListener(
@@ -548,6 +413,18 @@ function wireCopyControls() {
 
   document.addEventListener('click', (event) => {
     if (event.defaultPrevented) return;
+    const textBtn = event.target.closest('[data-copy-text]');
+    if (textBtn) {
+      const text = textBtn.getAttribute('data-copy-text') || '';
+      performCopyText(textBtn, text);
+      return;
+    }
+    const guideBtn = event.target.closest('[data-copy-guide]');
+    if (guideBtn) {
+      const guidePath = guideBtn.getAttribute('data-copy-guide') || '';
+      performCopyText(guideBtn, buildFixPrompt({ guidePath }));
+      return;
+    }
     const btn = event.target.closest('[data-copy-path]');
     if (!btn) return;
     const path = btn.getAttribute('data-copy-path') || '';
@@ -1218,7 +1095,8 @@ function initScanAndChecker() {
     document.body.dataset.checkedHost = report.host;
     document.body.dataset.checkedMode = isSSH ? 'ssh' : 'web';
     document.body.dataset.checkedPort = String(port);
-    syncFixDialog({
+    document.body.dataset.checkedFixGoal = report.fix_goal || '';
+    syncFixPrompt({
       page: 'checker',
       host: report.host,
       mode: isSSH ? 'ssh' : 'web',
@@ -1266,8 +1144,12 @@ function initScanAndChecker() {
 
     if (resultFixBtn) {
       const needsFix = gradeTone !== 'pass';
-      resultFixBtn.className = needsFix ? 'primary-pill-btn' : 'quiet-btn';
-      resultFixBtn.textContent = needsFix ? 'Fix with agent' : isSSH ? 'Audit SSH fleet' : 'Audit codebase';
+      resetCopyVisual(resultFixBtn);
+      resultFixBtn.className = needsFix ? 'primary-pill-btn js-only' : 'quiet-btn js-only';
+      const labelEl = resultFixBtn.querySelector('[data-copy-label]');
+      if (labelEl) {
+        labelEl.textContent = needsFix ? 'Copy fix prompt' : isSSH ? 'Copy SSH prompt' : 'Copy audit prompt';
+      }
     }
 
     const statusEl = statusSlot?.querySelector('[data-res-status]');
@@ -1681,7 +1563,8 @@ function initScanAndChecker() {
     document.body.dataset.checkedHost = host;
     document.body.dataset.checkedMode = runMode;
     document.body.dataset.checkedPort = String(port);
-    syncFixDialog({ page: 'checker', host, mode: runMode, port, fixGoal: '' });
+    document.body.dataset.checkedFixGoal = '';
+    syncFixPrompt({ page: 'checker', host, mode: runMode, port, fixGoal: '' });
 
     presetBtns.forEach((b) => {
       const sameMode = (b.dataset.presetMode || 'web') === runMode;
@@ -1861,17 +1744,6 @@ function initScanAndChecker() {
   retryBtn?.addEventListener('click', () => {
     const target = lastScannedTarget || scanInput?.value || '';
     if (target) runLiveProbe(target, { mode: activeMode, pushUrl: true, refresh: true, preserveView: false });
-  });
-
-  resultFixBtn?.addEventListener('click', () => {
-    const isSSH = lastRenderedReport?.mode === 'ssh';
-    openFixDialog({
-      page: 'checker',
-      host: lastRenderedReport?.host || lastScannedTarget,
-      mode: isSSH ? 'ssh' : 'web',
-      port: lastRenderedReport?.port || (isSSH ? 22 : 443),
-      fixGoal: lastRenderedReport?.fix_goal || '',
-    });
   });
 
   const params = new URLSearchParams(window.location.search);
@@ -2110,8 +1982,7 @@ function initTouchPressSupport() {
 
 // --- Boot ---
 if (typeof document !== 'undefined') {
-  syncFixDialog();
-  initDialogs();
+  syncFixPrompt();
   wireCopyControls();
   initBackdropMotion();
   initScanAndChecker();
