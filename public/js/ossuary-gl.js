@@ -1089,7 +1089,8 @@ export async function mountOssuary(canvas, options = {}) {
   let worldYaw = 0.0, worldPitch = 0.0;
   let skullYaw = -0.10, skullPitch = 0.05;
 
-  let smoothScroll = 0.0;
+  let smoothHeroScroll = 0.0;
+  let smoothDocScroll = 0.0;
   let scrollVel = 0.0;
   let lastScrollY = window.scrollY || 0;
 
@@ -1201,10 +1202,12 @@ export async function mountOssuary(canvas, options = {}) {
     const isCoarse = Boolean(coarseQuery?.matches) || cssW < 760;
 
     const curScrollY = window.scrollY || 0;
-    const rawScroll = mode === 'receded'
-      ? clamp(curScrollY / Math.max(document.documentElement.scrollHeight - cssH, 1), 0, 1)
-      : clamp(curScrollY / Math.max(cssH * 0.55, 1), 0, 1);
-    smoothScroll += (rawScroll - smoothScroll) * (1 - Math.exp(-dt * 7.5));
+    const maxDocScroll = Math.max(document.documentElement.scrollHeight - cssH, 1);
+    const rawDocScroll = clamp(curScrollY / maxDocScroll, 0, 1);
+    const rawHeroScroll = clamp(curScrollY / Math.max(cssH * 0.75, 1), 0, 1);
+    const scrollSmooth = 1 - Math.exp(-dt * 7.5);
+    smoothHeroScroll += (rawHeroScroll - smoothHeroScroll) * scrollSmooth;
+    smoothDocScroll += (rawDocScroll - smoothDocScroll) * scrollSmooth;
     const instVel = clamp((curScrollY - lastScrollY) / cssH, -0.35, 0.35);
     lastScrollY = curScrollY;
     scrollVel = scrollVel * Math.exp(-dt * 6.5) + instVel * 0.38;
@@ -1212,25 +1215,25 @@ export async function mountOssuary(canvas, options = {}) {
     let offX = 0.0, offY = 0.07, scale = 1.04, intensity = 1.0;
     if (mode === 'receded') {
       offX = cssW < 760 ? 0.0 : 0.34;
-      offY = 0.04 + (smoothScroll - 0.5) * 0.08;
+      offY = 0.04 + (smoothDocScroll - 0.5) * 0.08;
       scale = cssW < 760 ? 0.68 : 0.88;
       intensity = cssW < 760 ? 0.17 : 0.24;
     } else {
       if (cssW < 640) {
         offX = 0.0;
-        offY = 0.16 + smoothScroll * 0.12;
-        scale = mix(0.74, 0.66, smoothScroll);
-        intensity = mix(1.0, 0.18, smoothScroll);
+        offY = mix(0.16, 0.05, smoothHeroScroll) + (smoothDocScroll - 0.5) * 0.04;
+        scale = mix(0.74, 0.84, smoothHeroScroll);
+        intensity = mix(1.0, 0.44, smoothHeroScroll);
       } else if (cssW < 1024) {
         offX = 0.0;
-        offY = 0.07 + smoothScroll * 0.12;
-        scale = mix(0.90, 0.82, smoothScroll);
-        intensity = mix(1.0, 0.20, smoothScroll);
+        offY = mix(0.07, 0.03, smoothHeroScroll) + (smoothDocScroll - 0.5) * 0.05;
+        scale = mix(0.90, 0.98, smoothHeroScroll);
+        intensity = mix(1.0, 0.48, smoothHeroScroll);
       } else {
         offX = 0.0;
-        offY = 0.07 + smoothScroll * 0.12;
-        scale = mix(1.04, 0.95, smoothScroll);
-        intensity = mix(1.0, 0.20, smoothScroll);
+        offY = mix(0.07, 0.03, smoothHeroScroll) + (smoothDocScroll - 0.5) * 0.05;
+        scale = mix(1.04, 1.16, smoothHeroScroll);
+        intensity = mix(1.0, 0.50, smoothHeroScroll);
       }
     }
 
@@ -1244,15 +1247,15 @@ export async function mountOssuary(canvas, options = {}) {
     camShiftX += (desiredCamX - camShiftX) * camSmooth;
     camShiftY += (desiredCamY - camShiftY) * camSmooth;
 
-    const scrollYaw = mode === 'receded' ? (smoothScroll - 0.5) * 0.11 : smoothScroll * 0.06;
-    const scrollPitch = (mode === 'hero' ? smoothScroll * 0.13 : (smoothScroll - 0.5) * 0.05) + scrollVel * 0.14;
+    const scrollYaw = mode === 'receded' ? (smoothDocScroll - 0.5) * 0.11 : (smoothDocScroll - 0.35) * 0.14;
+    const scrollPitch = (mode === 'hero' ? smoothDocScroll * 0.11 : (smoothDocScroll - 0.5) * 0.05) + scrollVel * 0.14;
     const desiredWorldYaw = mix(Math.sin(simTime * 0.22) * 0.036 * idleMul + scrollYaw, clamp(ptrX * 0.13, -0.14, 0.14), effectiveActive * 0.90);
     const desiredWorldPitch = mix(Math.cos(simTime * 0.18) * 0.020 * idleMul + scrollPitch, clamp(-ptrY * 0.07, -0.08, 0.08), effectiveActive * 0.90);
     worldYaw += (desiredWorldYaw - worldYaw) * camSmooth;
     worldPitch += (desiredWorldPitch - worldPitch) * camSmooth;
 
-    const idleSkullYaw = -0.08 + Math.sin(simTime * 0.29) * 0.075 * idleMul;
-    const idleSkullPitch = 0.04 + Math.cos(simTime * 0.23) * 0.032 * idleMul + (mode === 'hero' ? smoothScroll * 0.11 : 0.0) + scrollVel * 0.16;
+    const idleSkullYaw = -0.08 + Math.sin(simTime * 0.29) * 0.075 * idleMul + (mode === 'hero' ? (smoothDocScroll - 0.35) * 0.12 : 0.0);
+    const idleSkullPitch = 0.04 + Math.cos(simTime * 0.23) * 0.032 * idleMul + (mode === 'hero' ? smoothDocScroll * 0.09 : 0.0) + scrollVel * 0.16;
     const desiredSkullYaw = mix(idleSkullYaw, clamp((ptrX - offX) * 0.34, -0.36, 0.36), effectiveActive * 0.88);
     const desiredSkullPitch = mix(idleSkullPitch, clamp(-(ptrY - offY) * 0.22 + 0.04, -0.20, 0.22), effectiveActive * 0.88);
     const skullSmooth = 1 - Math.exp(-dt * 4.4);

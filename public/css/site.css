@@ -284,7 +284,7 @@ code, pre, .mono {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, rgba(2, 2, 3, 0.36) 0%, rgba(2, 2, 3, 0) 15%, rgba(2, 2, 3, 0) 52%, rgba(2, 2, 3, 0.84) 80%, rgba(5, 5, 6, 0.97) 100%);
+    linear-gradient(180deg, rgba(2, 2, 3, 0.24) 0%, rgba(2, 2, 3, 0) 14%, rgba(2, 2, 3, 0) 56%, rgba(2, 2, 3, 0.62) 78%, rgba(4, 4, 6, 0.78) 100%);
 }
 
 body[data-backdrop="receded"] .backdrop-still {
@@ -301,7 +301,7 @@ body[data-backdrop="receded"] .backdrop-scrim {
 @media (max-width: 640px) {
   .backdrop-scrim {
     background:
-      linear-gradient(180deg, rgba(2, 2, 3, 0.42) 0%, rgba(2, 2, 3, 0) 14%, rgba(2, 2, 3, 0) 44%, rgba(2, 2, 3, 0.72) 66%, rgba(2, 2, 3, 0.94) 82%, rgba(5, 5, 6, 0.98) 100%);
+      linear-gradient(180deg, rgba(2, 2, 3, 0.28) 0%, rgba(2, 2, 3, 0) 14%, rgba(2, 2, 3, 0) 48%, rgba(2, 2, 3, 0.64) 68%, rgba(4, 4, 6, 0.80) 85%, rgba(4, 4, 6, 0.86) 100%);
   }
   body[data-backdrop="receded"] .backdrop-still {
     object-position: 50% 46%;
@@ -392,6 +392,7 @@ main {
 
 .corner-right {
   flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 
 .nav-pill {
@@ -873,6 +874,45 @@ p code, li code, td code, th code {
   border-block-start: 1px solid var(--border);
 }
 
+/* Seamless translucent obsidian veil on landing so 3D WebGL stays alive behind readable copy */
+body[data-page="landing"] .below-fold {
+  border-block-start: 0;
+  padding-block-start: clamp(2.5rem, 7vh, 4.5rem);
+  background: transparent;
+}
+
+body[data-page="landing"] .below-fold::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 56% 78% at 50% 52%, rgba(4, 4, 6, 0.78) 0%, rgba(4, 4, 6, 0.68) 54%, rgba(4, 4, 6, 0.24) 100%),
+    linear-gradient(180deg, rgba(4, 4, 6, 0.22) 0%, rgba(4, 4, 6, 0.54) 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.6) 4.5rem, #000 9.5rem);
+  mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.6) 4.5rem, #000 9.5rem);
+}
+
+body[data-page="landing"] .below-fold > * {
+  position: relative;
+  z-index: 1;
+}
+
+body[data-page="landing"] .below-fold h2,
+body[data-page="landing"] .below-fold p,
+body[data-page="landing"] .below-fold .timeline-date,
+body[data-page="landing"] .below-fold summary,
+body[data-page="landing"] .below-fold .inline-cta {
+  text-shadow: 0 1px 14px rgba(2, 2, 3, 0.92);
+}
+
+@media (max-width: 700px) {
+  body[data-page="landing"] .below-fold::before {
+    background: linear-gradient(180deg, rgba(4, 4, 6, 0.66) 0%, rgba(4, 4, 6, 0.76) 100%);
+  }
+}
+
 /* Semantic State Marks */
 .state {
   display: inline-flex;
@@ -949,7 +989,7 @@ body.is-motion-paused .live-dot.is-pulsing {
 @media (prefers-reduced-motion: no-preference) {
   .hero-lockup {
     opacity: calc(1 - var(--hero-scroll, 0));
-    transform: translateY(calc(var(--hero-scroll, 0) * -28px)) scale(calc(1 - var(--hero-scroll, 0) * 0.04));
+    transform: translateY(calc(var(--hero-scroll, 0) * -20px)) scale(calc(1 - var(--hero-scroll, 0) * 0.03));
   }
 
   @supports ((animation-timeline: view()) and (animation-range: entry)) {
@@ -963,7 +1003,7 @@ body.is-motion-paused .live-dot.is-pulsing {
       transform: none;
       animation: hero-recede linear both;
       animation-timeline: --hero-stage;
-      animation-range: exit 0% exit 48%;
+      animation-range: exit 0% exit 42%;
     }
 
     .split-col,
@@ -982,7 +1022,7 @@ body.is-motion-paused .live-dot.is-pulsing {
   }
   to {
     opacity: 0;
-    transform: translateY(-28px) scale(0.96);
+    transform: translateY(-20px) scale(0.97);
   }
 }
 
@@ -2877,6 +2917,11 @@ dialog.fix-dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 1.25rem 0 1.75rem;
   font-size: 0.8125rem;
   color: var(--ink-muted);
+}
+
+body[data-page="landing"] .site-footer {
+  background: rgba(4, 4, 6, 0.78);
+  backdrop-filter: blur(8px);
 }
 
 .footer-inner {
