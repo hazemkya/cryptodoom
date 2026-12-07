@@ -46,16 +46,40 @@
     </nav>
 
     <div class="corner-right">
-      <button type="button" id="fix-it-trigger" class="fix-it-btn" command="show-modal" commandfor="fix-dialog">
-        <span>Fix it</span>
-        <span class="fix-marks">
-          <span class="visually-hidden"> with </span>
-          <img src="/assets/brands/claude.svg" alt="Claude," width="15" height="15">
-          <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="ChatGPT," width="24" height="24">
-          <span class="visually-hidden"> or </span>
-          <img src="/assets/brands/cursor-light.svg" alt="Grok Build" data-grok-build-alt width="15" height="15">
+      <button type="button" id="fix-it-trigger" class="fix-it-btn js-only" data-copy-text="Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/go-tls-mlkem.md, then migrate this Go codebase to unpinned TLS 1.3 X25519MLKEM768 with classical fallback and FIPS 203 ML-KEM-768.">
+        <span class="fix-it-content fix-it-idle">
+          <span>Fix it</span>
+          <span class="fix-marks">
+            <span class="visually-hidden"> with </span>
+            <img src="/assets/brands/claude.svg" alt="Claude," width="15" height="15">
+            <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="ChatGPT," width="24" height="24">
+            <span class="visually-hidden"> or </span>
+            <img src="/assets/brands/cursor-light.svg" alt="Grok Build" data-grok-build-alt width="15" height="15">
+          </span>
+          <span class="visually-hidden"> — copy agent prompt</span>
+          <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+        </span>
+        <span class="fix-it-content fix-it-feedback" aria-hidden="true">
+          <span data-copy-feedback>Copied</span>
+          <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+          <svg class="icon-fail" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg>
         </span>
       </button>
+      <span class="visually-hidden" role="status"></span>
+      <noscript>
+        <a href="/llms.txt" class="fix-it-btn">
+          <span class="fix-it-content fix-it-idle">
+            <span>Fix it</span>
+            <span class="fix-marks">
+              <span class="visually-hidden"> with </span>
+              <img src="/assets/brands/claude.svg" alt="Claude," width="15" height="15">
+              <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="ChatGPT," width="24" height="24">
+              <span class="visually-hidden"> or </span>
+              <img src="/assets/brands/cursor-light.svg" alt="Grok Build" data-grok-build-alt width="15" height="15">
+            </span>
+          </span>
+        </a>
+      </noscript>
     </div>
   </header>
 
@@ -398,69 +422,5 @@ openssl s_client -connect example.com:443 -servername example.com \
       </div>
     </div>
   </footer>
-
-  <dialog id="fix-dialog" class="fix-dialog" closedby="any" aria-labelledby="fix-dialog-title">
-    <div class="dialog-inner">
-      <div class="dialog-head">
-        <h2 id="fix-dialog-title" class="dialog-title">Fix it</h2>
-        <button type="button" class="dialog-close" command="close" commandfor="fix-dialog" aria-label="Close">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><line x1="3.5" y1="3.5" x2="12.5" y2="12.5"/><line x1="12.5" y1="3.5" x2="3.5" y2="12.5"/></svg>
-        </button>
-      </div>
-
-      <p class="dialog-context" data-dialog-context>Prompt for the Go TLS 1.3 and ML-KEM-768 migration.</p>
-
-      <div class="dialog-prompt-box">
-        <code id="fix-prompt-text" class="dialog-prompt">Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/go-tls-mlkem.md, then migrate this Go codebase to unpinned TLS 1.3 X25519MLKEM768 with classical fallback and FIPS 203 ML-KEM-768.</code>
-      </div>
-
-      <div class="dialog-copy-row">
-        <button type="button" class="copy-btn js-only" command="--copy" commandfor="fix-prompt-text" autofocus>
-          <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
-          <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-          <span data-copy-label>Copy prompt</span>
-        </button>
-        <span class="copy-status" role="status"></span>
-        <noscript><span class="motion-static-note">Select the prompt above to copy.</span></noscript>
-      </div>
-
-      <p class="dialog-section-label">Or open in an installed app</p>
-      <ul class="app-links">
-        <li>
-          <a class="app-link" data-app-link="claude" href="claude-cli://open?q=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20with%20classical%20fallback%20and%20FIPS%20203%20ML-KEM-768.">
-            <span class="app-link-id">
-              <img class="app-mark" src="/assets/brands/claude.svg" alt="" width="18" height="18">
-              <span>Claude Code</span>
-            </span>
-            <svg class="app-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="4" y1="12" x2="12" y2="4"/><polyline points="6.5,4 12,4 12,9.5"/></svg>
-          </a>
-        </li>
-        <li>
-          <a class="app-link" data-app-link="chatgpt" href="codex://new?prompt=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20with%20classical%20fallback%20and%20FIPS%20203%20ML-KEM-768.">
-            <span class="app-link-id">
-              <img class="app-mark mark-openai" src="/assets/brands/openai-white.svg" alt="" width="28" height="28">
-              <span>ChatGPT</span>
-            </span>
-            <svg class="app-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="4" y1="12" x2="12" y2="4"/><polyline points="6.5,4 12,4 12,9.5"/></svg>
-          </a>
-        </li>
-        <li>
-          <a class="app-link" data-app-link="grok-build" href="cursor://anysphere.cursor-deeplink/prompt?text=Read%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fllms.txt%20and%20https%3A%2F%2Fcryptodoom.hazem.sa%2Fguides%2Fgo-tls-mlkem.md%2C%20then%20migrate%20this%20Go%20codebase%20to%20unpinned%20TLS%201.3%20X25519MLKEM768%20with%20classical%20fallback%20and%20FIPS%20203%20ML-KEM-768.">
-            <span class="app-link-id">
-              <img class="app-mark" src="/assets/brands/cursor-dark.svg" alt="" width="18" height="18">
-              <span data-grok-build-label>Grok Build</span>
-            </span>
-            <svg class="app-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="4" y1="12" x2="12" y2="4"/><polyline points="6.5,4 12,4 12,9.5"/></svg>
-          </a>
-        </li>
-      </ul>
-
-      <p class="dialog-note">
-        App links fill the prompt box without sending. Check your project folder
-        before pressing Enter; Claude Code opens in your home folder. If an app
-        is not installed, use Copy prompt.
-      </p>
-    </div>
-  </dialog>
 </body>
 </html>
