@@ -279,4 +279,88 @@ func TestScoreReportMatrix(t *testing.T) {
 			t.Fatalf("expected us_cnsa2 interim status, got %+v", r.ComplianceProfiles["us_cnsa2"])
 		}
 	})
+
+	pqReady := func() *Report {
+		return &Report{
+			Host: "slow.example.test",
+			Port: 443,
+			TLS: TLSResult{
+				Reachable:                true,
+				Protocol:                 "TLSv1.3",
+				NegotiatedGroup:          "X25519MLKEM768",
+				NegotiatedGroupID:        "0x11EC",
+				IsPQHybrid:               true,
+				IsBrowserDefaultPQ:       true,
+				PQCLevel:                 "hybrid_mlkem768",
+				ClassicalTLS13FallbackOK: true,
+			},
+			Certificates: CertificateResult{
+				Verified:          true,
+				InterimStrengthOK: true,
+				LeafLifetimeDays:  45,
+				MeetsCurrentSC081: true,
+				MeetsMar2027SC081: true,
+			},
+		}
+	}
+	findingIDs := func(r *Report) map[string]bool {
+		ids := map[string]bool{}
+		for _, f := range r.Findings {
+			ids[f.ID] = true
+		}
+		return ids
+	}
+
+	t.Run("Timed-out classical fallback is neither failed nor passed", func(t *testing.T) {
+		r := pqReady()
+		r.TLS.ClassicalTLS13FallbackOK = false
+		r.TLS.InconclusiveChecks = []string{CheckClassicalTLS13Fallback}
+		scoreReport(r)
+		ids := findingIDs(r)
+		if ids["tls-broken-classical-fallback"] || ids["tls-pq-pass"] || !ids["tls-checks-inconclusive"] {
+			t.Fatalf("unexpected findings %v", ids)
+		}
+		if r.Score != 96 {
+			t.Fatalf("inconclusive check must not change the score, got %d", r.Score)
+		}
+		for _, name := range []string{"commercial_nist", "eu_uk_au"} {
+			if got := r.ComplianceProfiles[name].Status; got != "inconclusive" {
+				t.Fatalf("%s = %q, want inconclusive", name, got)
+			}
+		}
+	})
+
+	t.Run("Confirmed broken classical fallback still fails", func(t *testing.T) {
+		r := pqReady()
+		r.TLS.ClassicalTLS13FallbackOK = false
+		scoreReport(r)
+		if ids := findingIDs(r); !ids["tls-broken-classical-fallback"] || ids["tls-checks-inconclusive"] {
+			t.Fatalf("unexpected findings %v", ids)
+		}
+		if r.ComplianceProfiles["commercial_nist"].Status != "action_required" {
+			t.Fatalf("got %+v", r.ComplianceProfiles["commercial_nist"])
+		}
+	})
+
+	t.Run("Timed-out legacy TLS check blocks the clean-hygiene pass", func(t *testing.T) {
+		r := pqReady()
+		r.TLS.InconclusiveChecks = []string{CheckTLS10}
+		scoreReport(r)
+		if ids := findingIDs(r); ids["tls-pq-pass"] || !ids["tls-checks-inconclusive"] {
+			t.Fatalf("unexpected findings %v", ids)
+		}
+	})
+
+	t.Run("Timed-out ML-KEM-1024 group makes CNSA 2.0 inconclusive", func(t *testing.T) {
+		r := pqReady()
+		r.TLS.SupportedPQGroups = []GroupProbe{{Name: "SecP384r1MLKEM1024", Inconclusive: true}, {Name: "MLKEM1024", Inconclusive: true}}
+		r.TLS.InconclusiveChecks = []string{CheckPQGroupPrefix + "SecP384r1MLKEM1024", CheckPQGroupPrefix + "MLKEM1024"}
+		scoreReport(r)
+		if got := r.ComplianceProfiles["us_cnsa2"].Status; got != "inconclusive" {
+			t.Fatalf("us_cnsa2 = %q, want inconclusive", got)
+		}
+		if got := r.ComplianceProfiles["commercial_nist"].Status; got != "aligned" {
+			t.Fatalf("unrelated group timeouts must not block commercial_nist, got %q", got)
+		}
+	})
 }
