@@ -28,8 +28,10 @@ while remaining secure if either X25519 or ML-KEM-768 holds.
 old GODEBUG defaults when the main module's `go` line is older than the release that
 changed them: `X25519MLKEM768` is on by default only with `go 1.24` or later
 (otherwise `tlsmlkem=0`), and `SecP256r1MLKEM768` / `SecP384r1MLKEM1024` only with
-`go 1.26` or later (otherwise `tlssecpmlkem=0`). A module that says `go 1.23` offers no
-ML-KEM even when built with Go 1.27. Raise the `go` line along with the toolchain.
+`go 1.26` or later (otherwise `tlssecpmlkem=0`). In a workspace, the `go.work` `go` line
+decides instead. Unless a `GODEBUG` setting or `godebug` line overrides it, a module that
+says `go 1.23` offers no ML-KEM even when built with Go 1.27. Raise the `go` line along
+with the toolchain.
 
 ## Step 1: Audit `go.mod` and every `tls.Config`
 
@@ -143,11 +145,12 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error)
 > hash `sharedKey` with classical ECDH yourself (naive combiners without binding
 > public keys and ciphertexts break security proofs and cause cross-implementation
 > mismatches). If you need hybrid application-layer key wrapping, use a
-> standardized construction per **NIST SP 800-227**—in **Go 1.26+**, use stdlib
+> construction that follows **NIST SP 800-227**—in **Go 1.26+**, stdlib
 > `crypto/hpke` (`hpke.MLKEM768X25519()`, `hpke.MLKEM768P256()`,
-> `hpke.MLKEM1024P384()`), or **X-Wing** (`draft-connolly-cfrg-xwing-kem`), CFRG
-> hybrid KEMs (`draft-irtf-cfrg-hybrid-kems`), or **HPKE** (RFC 9180 +
-> `draft-ietf-hpke-pq`) backed by published test vectors.
+> `hpke.MLKEM1024P384()`)—or a published draft with test vectors: **X-Wing**
+> (`draft-connolly-cfrg-xwing-kem`, an individual Internet-Draft with no formal IETF
+> standing), CFRG hybrid KEMs (`draft-irtf-cfrg-hybrid-kems`), or **HPKE-PQ**
+> (RFC 9180 + `draft-ietf-hpke-pq`). None of these drafts is a standard yet.
 
 ## Step 4: Verify the migration
 
@@ -179,7 +182,7 @@ complete, non-truncated test output before reporting done:
    ciphertexts are rejected, tampered 1,088-byte ciphertexts fail AEAD
    decryption, and (when adding `crypto/mldsa`) empty, truncated, extended, or
    mutated signatures are rejected.
-4. **Check `go.mod` and `GODEBUG`:** Confirm the main module's `go` line is `go 1.24` or later
+4. **Check `go.mod` and `GODEBUG`:** Confirm the main module's `go` line (or the `go.work` line in a workspace) is `go 1.24` or later
    (`go 1.26` or later for the SecP hybrids), and that `tlsmlkem=0` and `tlssecpmlkem=0` are absent
    from environment files, systemd units, Dockerfiles, Kubernetes manifests, `godebug` lines in
    `go.mod`/`go.work`, and `//go:debug` directives.

@@ -54,11 +54,11 @@ global
 
 ### Envoy (BoringSSL)
 
-Envoy uses BoringSSL, which supports `X25519MLKEM768`. **Envoy 1.40+** adds `X25519MLKEM768` to its default ECDH curves, so leave `ecdh_curves` in `CommonTlsContext.tls_params` unset there. **On older Envoy** it is opt-in: set `ecdh_curves: [X25519MLKEM768, X25519, P-256]` explicitly. Either way, set `tls_minimum_protocol_version: TLSv1_2`.
+Envoy uses BoringSSL, which supports `X25519MLKEM768`. **Envoy 1.40+** adds `X25519MLKEM768` to its default ECDH curves, so leave `ecdh_curves` in `CommonTlsContext.tls_params` unset there. **On Envoy 1.33–1.39** (1.34+ for FIPS builds) it is opt-in: set `ecdh_curves: [X25519MLKEM768, X25519, P-256]` explicitly. Envoy 1.32 and earlier bundle a BoringSSL that does not know the `X25519MLKEM768` name, so upgrade. Either way, set `tls_minimum_protocol_version: TLSv1_2`.
 
 ### Caddy & Traefik (Go `crypto/tls`)
 
-**Traefik** inherits Go's unpinned `crypto/tls` defaults (`X25519MLKEM768` from Go 1.24, plus `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` from Go 1.26) and logs a warning if `curvePreferences` in a `TLSOption` lists no post-quantum group; remove any custom `curvePreferences` restriction. **Caddy** pins its own default list (`X25519MLKEM768`, `X25519`, P-256) and cannot offer the SecP hybrids; leave `curves` unset in the `Caddyfile`. For both, use a current release built with Go 1.24+ and verify `GODEBUG` does not set `tlsmlkem=0` or `tlssecpmlkem=0`.
+**Traefik** inherits Go's unpinned `crypto/tls` defaults (`X25519MLKEM768` from Go 1.24, plus `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` from Go 1.26) and (from v3.8.1, v3.7.21, and v2.11.65) logs a warning if `curvePreferences` in a `TLSOption` lists no post-quantum group; remove any custom `curvePreferences` restriction. **Caddy** pins its own default list (`X25519MLKEM768`, `X25519`, P-256) and cannot offer the SecP hybrids. Its default list has no P-384, so if a P-384 classical fallback matters, set `curves x25519mlkem768 x25519 secp256r1 secp384r1` in the `Caddyfile`; otherwise leave `curves` unset. For both, use a current release built with Go 1.24+ and verify `GODEBUG` does not set `tlsmlkem=0` or `tlssecpmlkem=0`.
 
 ## 3. Middlebox MTU Sizing & Certificate Chain Hygiene
 

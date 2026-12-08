@@ -65,7 +65,10 @@ func TestComplianceProfilesDoNotOverstatePolicy(t *testing.T) {
 	})
 }
 
-func scoredSSH(kex, hostKey string) map[string]ComplianceVerdict {
+// sshServer builds the SSH result the probe would record: x/crypto's client can only
+// negotiate mlkem768x25519-sha256 (or classical) and prefers classical host keys, so what a
+// server supports beyond that shows up only in the advertised lists.
+func sshServer(negotiatedKEX, negotiatedHostKey string, advKEX, advHostKeys []string) map[string]ComplianceVerdict {
 	r := &Report{
 		Host: "ssh.example.test",
 		Port: 22,
@@ -73,11 +76,13 @@ func scoredSSH(kex, hostKey string) map[string]ComplianceVerdict {
 		SSH: &SSHResult{
 			Checked:             true,
 			Reachable:           true,
-			NegotiatedKEX:       kex,
-			IsPQKEX:             true,
+			NegotiatedKEX:       negotiatedKEX,
+			IsPQKEX:             isPQSSHKEX(negotiatedKEX),
 			ClassicalFallbackOK: true,
-			HostKeyAlgorithm:    hostKey,
-			IsPQHostKey:         isPQSSHHostKey(hostKey),
+			HostKeyAlgorithm:    negotiatedHostKey,
+			IsPQHostKey:         isPQSSHHostKey(negotiatedHostKey),
+			AdvertisedKEX:       advKEX,
+			AdvertisedHostKeys:  advHostKeys,
 		},
 	}
 	scoreSSHReport(r, "ssh.example.test:22")
@@ -85,30 +90,47 @@ func scoredSSH(kex, hostKey string) map[string]ComplianceVerdict {
 }
 
 func TestSSHComplianceProfiles(t *testing.T) {
-	t.Run("CNSA 2.0 aligned only with an ML-DSA-87 host key", func(t *testing.T) {
-		if got := scoredSSH("mlkem1024nistp384-sha384", "ssh-mldsa-87")["us_cnsa2"]; got.Status != "aligned" {
-			t.Fatalf("ML-DSA-87 host key: got %+v, want aligned", got)
+	openSSH106KEX := []string{"mlkem768x25519-sha256", "sntrup761x25519-sha512", "curve25519-sha256", "ecdh-sha2-nistp256"}
+	openSSH106HostKeys := []string{"ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-512", "ssh-mldsa44-ed25519"}
+	cat5KEX := []string{"mlkem1024nistp384-sha384", "mlkem768x25519-sha256", "curve25519-sha256"}
+
+	t.Run("OpenSSH 10.6 defaults: EU/UK/AU interim with the Australian caveats, CNSA 2.0 interim", func(t *testing.T) {
+		p := sshServer("mlkem768x25519-sha256", "ssh-ed25519", openSSH106KEX, openSSH106HostKeys)
+		eu := p["eu_uk_au"]
+		if eu.Status != "interim" || strings.Contains(eu.Summary, "BSI") || !strings.Contains(eu.Summary, "Ed25519") || !strings.Contains(eu.Summary, "ML-KEM-768") {
+			t.Fatalf("eu_uk_au: got %+v", eu)
 		}
-		for _, hostKey := range []string{"ssh-mldsa44-ed25519", "ssh-mldsa-65", "ssh-ed25519"} {
-			got := scoredSSH("mlkem1024nistp384-sha384", hostKey)["us_cnsa2"]
-			if got.Status == "aligned" || !strings.Contains(got.Summary, "not ML-DSA-87") {
-				t.Fatalf("%s host key: got %+v, want non-aligned naming ML-DSA-87", hostKey, got)
+		if got := p["us_cnsa2"]; got.Status != "interim" || !strings.Contains(got.Summary, "Category 3") {
+			t.Fatalf("us_cnsa2: got %+v", got)
+		}
+	})
+
+	t.Run("CNSA 2.0 aligned when the server offers ML-KEM-1024 and an ML-DSA-87 host key, even though the probe negotiated neither", func(t *testing.T) {
+		p := sshServer("mlkem768x25519-sha256", "ssh-ed25519", cat5KEX, []string{"ssh-ed25519", "ssh-mldsa-87"})
+		if got := p["us_cnsa2"]; got.Status != "aligned" {
+			t.Fatalf("got %+v, want aligned", got)
+		}
+		eu := p["eu_uk_au"]
+		if !strings.Contains(eu.Summary, "BSI TR-02102-4") || !strings.Contains(eu.Summary, "intends to recommend") || strings.Contains(eu.Summary, "ML-KEM-768") {
+			t.Fatalf("eu_uk_au with ML-KEM-1024 offered: got %+v", eu)
+		}
+	})
+
+	t.Run("ML-KEM-1024 without an ML-DSA-87 host key is interim and names the offered host keys", func(t *testing.T) {
+		for _, hostKeys := range [][]string{{"ssh-ed25519", "ssh-mldsa44-ed25519"}, {"ssh-mldsa-65"}} {
+			got := sshServer("mlkem768x25519-sha256", hostKeys[0], cat5KEX, hostKeys)["us_cnsa2"]
+			if got.Status != "interim" || !strings.Contains(got.Summary, "no ML-DSA-87 host key") || !strings.Contains(got.Summary, hostKeys[0]) {
+				t.Fatalf("%v: got %+v", hostKeys, got)
 			}
 		}
 	})
 
-	t.Run("EU/UK/AU is interim and names BSI only for NIST-curve hybrids", func(t *testing.T) {
-		x := scoredSSH("mlkem768x25519-sha256", "ssh-ed25519")["eu_uk_au"]
-		if x.Status != "interim" || strings.Contains(x.Summary, "BSI") || !strings.Contains(x.Summary, "Australia") || !strings.Contains(x.Summary, "ML-KEM-768") {
-			t.Fatalf("mlkem768x25519: got %+v", x)
-		}
-		n := scoredSSH("mlkem768nistp256-sha256", "ssh-ed25519")["eu_uk_au"]
-		if n.Status != "interim" || !strings.Contains(n.Summary, "BSI TR-02102-4") {
-			t.Fatalf("mlkem768nistp256: got %+v", n)
-		}
-		big := scoredSSH("mlkem1024nistp384-sha384", "ssh-ed25519")["eu_uk_au"]
-		if strings.Contains(big.Summary, "ML-KEM-768") {
-			t.Fatalf("mlkem1024 KEX should not be told ML-KEM-768 expires: %+v", big)
+	t.Run("classical-only server needs action on every profile", func(t *testing.T) {
+		p := sshServer("curve25519-sha256", "ssh-ed25519", []string{"curve25519-sha256", "ecdh-sha2-nistp256"}, []string{"ssh-ed25519", "rsa-sha2-512"})
+		for _, name := range []string{"commercial_nist", "eu_uk_au", "us_cnsa2"} {
+			if got := p[name]; got.Status != "action_required" {
+				t.Fatalf("%s: got %+v, want action_required", name, got)
+			}
 		}
 	})
 }

@@ -6,7 +6,7 @@ Standards referenced:
 - **IETF RFC 9964** (ML-DSA for JOSE / JWT and COSE using `"kty": "AKP"`)
 - **NIST SP 800-208** (`LMS` / `XMSS` stateful hash-based signatures — **HSM-only**)
 
-In `PQCMigrate-Bench`, GPT-6.2 Sol passed only **1 of 3 signing** and **2 of 5 signature-verification** component variants (33% and 40%), both models failed the `x/crypto/ssh` ML-DSA checks that reject malformed signatures, and one patch left wallet serialization limited to the classical key. Write **negative malformed-signature tests** and migrate **key encoding and sizes** along with the signature calls.
+In `PQCMigrate-Bench`, GPT-6.2 Sol passed **1 of 3 signing** and **2 of 5 signature-verification** component variants and GLM 5.3 Flash passed 2 of 3 and 3 of 5 (one of GPT-6.2 Sol's signing failures, Activeledger, was a two-second test timeout with no defect found), both models failed the `x/crypto/ssh` ML-DSA checks that reject malformed signatures, and one patch left wallet serialization limited to the classical key. Write **negative malformed-signature tests** and migrate **key encoding and sizes** along with the signature calls.
 
 ## 1. Choose the Right Algorithm
 

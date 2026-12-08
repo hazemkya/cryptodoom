@@ -9,7 +9,7 @@ Standards referenced:
 The #1 trap in Rust services (`axum`, `hyper-rustls`, `reqwest`, `tonic`, `tokio-rustls`, `quinn`) is pinning `rustls` to the `ring` crypto provider:
 - **`ring` does NOT implement ML-KEM / `X25519MLKEM768`.**
 - **`aws-lc-rs` (default provider in `rustls` 0.23+)** implements hardware-accelerated `X25519MLKEM768` and classical fallback.
-- **Important 2026 update (`rustls` `0.23.48+`):** `rustls` now prefers **`X25519MLKEM768` by default** whenever `aws_lc_rs` is active. The older `prefer-post-quantum` Cargo feature is now an **obsolete no-op** — upgrade to `rustls = "0.23.48"` (or newer) and remove `prefer-post-quantum` rather than relying on older `0.23.22` tutorials.
+- **Important 2026 update (`rustls` `0.23.48+`):** `rustls` now prefers **`X25519MLKEM768` by default** whenever `aws_lc_rs` is active. The older `prefer-post-quantum` Cargo feature now **has no effect beyond enabling `aws_lc_rs`** — upgrade to `rustls = "0.23.48"` (or newer) and remove `prefer-post-quantum` rather than relying on older `0.23.22` tutorials.
 
 ### Audit `Cargo.toml` and `Cargo.lock`
 ```sh

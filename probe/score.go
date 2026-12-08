@@ -522,7 +522,7 @@ func scoreReport(r *Report) {
 				Label:    "Warning",
 				Impact:   "SSH",
 				Title:    "SSH negotiated classical key exchange (" + nonEmpty(r.SSH.NegotiatedKEX, "unknown") + ")",
-				Detail:   "Upgrade to OpenSSH 10.6 (or Go x/crypto/ssh v0.42+) to enable RFC 10042 hybrid mlkem768x25519-sha256 by default.",
+				Detail:   "Upgrade to OpenSSH 10.6 (or Go golang.org/x/crypto/ssh v0.38.0+ built with Go 1.24+) to enable RFC 10042 hybrid mlkem768x25519-sha256 by default.",
 				FixHref:  "/llms.txt",
 				FixLabel: "SSH migration guidance",
 			})
@@ -701,9 +701,10 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	}
 
 	// 2. EU / UK / APAC (BSI TR-02102-1 & ANSSI hybrid recommendations; Australia ASD ISM 2030 cutoff).
-	// The ASD ISM wording was checked against the cyber.gov.au cryptography guidelines as of
-	// the 19 Sep 2026 snapshot (ML-KEM-768, ML-DSA-65, AES-128/192, SHA-224/256 and classical
-	// public-key algorithms not approved beyond 2030); recheck after each ISM release.
+	// The ASD ISM wording was checked against the December 2026 ISM release,
+	// https://www.cyber.gov.au/ism/latest/guidelines-for-cryptography (EdDSA and ML-DSA-44
+	// not approved; ML-KEM-768, ML-DSA-65, AES-128/192, SHA-224/256 and classical public-key
+	// algorithms not approved beyond 2030); recheck after each ISM release.
 	switch {
 	case r.TLS.IsPQHybrid && cleanHygiene && cleanCert && unconfirmed:
 		profiles["eu_uk_au"] = inconclusiveVerdict(r)

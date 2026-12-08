@@ -167,9 +167,11 @@
               These defaults follow the main module's <code>go.mod</code>
               <code>go</code> line, not the toolchain: it must say
               <code>go 1.24</code> or later for <code>X25519MLKEM768</code> and
-              <code>go 1.26</code> or later for the SecP hybrids. With an older
-              line, Go applies <code>tlsmlkem=0</code> and
-              <code>tlssecpmlkem=0</code> even on Go 1.27.
+              <code>go 1.26</code> or later for the SecP hybrids (in a workspace,
+              the <code>go.work</code> line decides). With an older line, and no
+              <code>GODEBUG</code> or <code>godebug</code> override, Go applies
+              <code>tlsmlkem=0</code> and <code>tlssecpmlkem=0</code> even on Go
+              1.27.
             </p>
 
             <div class="code-block code-block-fail">
@@ -224,8 +226,9 @@
             <p>
               Do not invent a custom hybrid combiner. For hybrid application key
               wrapping, use stdlib <code>crypto/hpke</code> with
-              <code>hpke.MLKEM768X25519()</code> in Go 1.26+, X-Wing, or NIST SP
-              800-227.
+              <code>hpke.MLKEM768X25519()</code> in Go 1.26+, or another
+              construction that follows NIST SP 800-227. X-Wing is still an
+              Internet-Draft, not a standard.
             </p>
 
             <div class="code-block">

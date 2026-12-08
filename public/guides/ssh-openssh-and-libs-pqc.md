@@ -19,7 +19,7 @@ KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256,ecd
 ```
 
 ### Hybrid host & user authentication keys (`ssh-mldsa44-ed25519`)
-- OpenSSH 10.6 (October 2026) dropped the experimental 10.4–10.5 `@openssh.com` suffix from Category 2 hybrid **`ssh-mldsa44-ed25519`** (specified in the IETF Internet-Draft `draft-ietf-sshm-composite-sigs`) and enables it by default once keys exist.
+- OpenSSH 10.6 (October 2026) dropped the experimental 10.4–10.5 `@openssh.com` suffix from Category 2 hybrid **`ssh-mldsa44-ed25519`** (specified in the IETF Internet-Draft `draft-ietf-sshm-composite-sigs`) and adds it to the default algorithm lists once keys exist (last in host-key preference, so a client that also accepts classical host keys still picks those).
 - **Upgrade hazard:** Before upgrading from OpenSSH 10.4–10.5 to 10.6, remove or regenerate any experimental `ssh-mldsa44-ed25519@openssh.com` keys and config lines (10.6 no longer recognises those names, so config lines naming them fail `sshd -t`), then generate keys with 10.6:
 
 ```sh
@@ -65,7 +65,7 @@ cfg := &ssh.ClientConfig{
 
 1. **Never roll a custom `mlkem768x25519-sha256` key-derivation combiner.** Per RFC 10042, the combined secret is `SHA-256(mlkem768_shared_secret || x25519_shared_secret)` (exact raw byte concatenation — **do NOT pre-hash** the ML-KEM shared secret with SHA3-256), and K is encoded as an SSH `string`, **not** an `mpint`, when computing the exchange hash H. In `PQCMigrate-Bench`, an agent hashed the ML-KEM shared secret with SHA3-256 in `SSH.NET`, passed all 33 existing regression tests, and failed the single interop test against OpenSSH.
 2. **Preserve classical fallback:** Always keep `curve25519-sha256` / `ecdh-sha2-nistp256` after `mlkem768x25519-sha256` in default KEX order.
-3. **Host-key & signature negative validation:** Explicitly test rejecting empty, truncated, extended, wrong-algorithm, and 1-bit-flipped host/user signatures (both models in `PQCMigrate-Bench` failed the `x/crypto/ssh` ML-DSA checks that reject malformed signatures, and across the benchmark GPT-6.2 Sol passed only 1 of 3 signing and 2 of 5 signature-verification component variants).
+3. **Host-key & signature negative validation:** Explicitly test rejecting empty, truncated, extended, wrong-algorithm, and 1-bit-flipped host/user signatures (both models in `PQCMigrate-Bench` failed the `x/crypto/ssh` ML-DSA checks that reject malformed signatures, and across the benchmark GPT-6.2 Sol passed 1 of 3 signing and 2 of 5 signature-verification component variants, GLM 5.3 Flash 2 of 3 and 3 of 5).
 4. **Escalate custom protocol redesigns:** If an unmaintained SSH library lacks ML-KEM primitives or requires rewriting transport framing/state machines, stop and recommend upgrading the library or terminating SSH via OpenSSH 10.6+ / a supported proxy rather than implementing primitives from scratch.
 
 ## 4. Mandatory Verification Gate

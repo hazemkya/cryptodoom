@@ -1,12 +1,12 @@
 # Guide: Envelope & Application Hybrid KEMs (NIST SP 800-227, HPKE, X-Wing)
 
-Standards referenced:
+Standards and drafts referenced:
 - **NIST FIPS 203** (`ML-KEM-768` commercial default; `ML-KEM-1024` for CNSA 2.0)
 - **NIST SP 800-227** (Recommendations for Key-Encapsulation Mechanisms & hybrid combiners)
 - **IETF RFC 9180 + `draft-ietf-hpke-pq`** (Post-Quantum & Hybrid HPKE)
-- **IETF CFRG `draft-connolly-cfrg-xwing-kem`** (X-Wing standalone `ML-KEM-768 + X25519` hybrid KEM)
+- **`draft-connolly-cfrg-xwing-kem`** (X-Wing standalone `ML-KEM-768 + X25519` hybrid KEM; an individual Internet-Draft, not endorsed by the IETF and not a standard)
 
-Application-layer encryption (file recipients such as `age` and Kage, OpenPGP encryption in rPGP, and messaging) made up several `PQCMigrate-Bench` tasks. Failures there included **command-line test scripts that failed** and incomplete **key encoding and serialization**; this guide also covers two common mistakes the benchmark did not isolate: **inventing custom combiners** and **forgetting FIPS 203 implicit rejection**.
+Application-layer encryption made up 4 of the 22 `PQCMigrate-Bench` tasks (file recipients in `age`/Kage, OpenPGP encryption in rPGP, and messaging in MLS++); one agent's `age` patch failed the project's command-line test script. The benchmark's one combiner bug was in SSH: SSH.NET combined the shared secrets with the wrong hash (see the SSH guide). This guide covers that mistake for application code (**never invent a custom combiner**) along with **FIPS 203 implicit rejection**.
 
 ## 1. Critical Rule: Never Invent a Custom Hybrid Combiner
 
