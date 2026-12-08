@@ -2,7 +2,7 @@ node_modules/
 .wrangler/
 dist/
 bin/
-cryptodoom
+/cryptodoom
 *.tmp
 .DS_Store
 __pycache__/
