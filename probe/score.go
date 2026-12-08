@@ -198,7 +198,7 @@ func scoreReport(r *Report) {
 		})
 		fixActions = append(fixActions, "disable static non-PFS TLS_RSA_WITH_* cipher suites on TLS 1.2")
 	}
-	if r.TLS.Protocol == "TLSv1.3" && !r.TLS.ClassicalTLS13FallbackOK {
+	if r.TLS.Protocol == "TLSv1.3" && !r.TLS.ClassicalTLS13FallbackOK && !r.TLS.inconclusive(CheckClassicalTLS13Fallback) {
 		hygienePts -= 10
 		trafficNotes = append(trafficNotes, "classical TLS 1.3 fallback failed")
 		findings = append(findings, Finding{
@@ -248,7 +248,20 @@ func scoreReport(r *Report) {
 		trafficScore = 60
 	}
 
-	if r.TLS.IsBrowserDefaultPQ && hygienePts == 15 {
+	if len(r.TLS.InconclusiveChecks) > 0 {
+		findings = append(findings, Finding{
+			ID:       "tls-checks-inconclusive",
+			Severity: "info",
+			Label:    "Inconclusive",
+			Impact:   "Not scored",
+			Title:    "Some TLS checks timed out twice and were not scored",
+			Detail:   fmt.Sprintf("No answer from %s for: %s. A timeout can come from the checker's side, so this is not evidence about the server, and these checks are neither failed nor passed. Re-run with refresh=true, or check with the openssl commands in this report.", r.Host, strings.Join(r.TLS.InconclusiveChecks, ", ")),
+			FixHref:  "/llms.txt",
+			FixLabel: "Checker API",
+		})
+	}
+
+	if r.TLS.IsBrowserDefaultPQ && hygienePts == 15 && !r.TLS.hygieneInconclusive() {
 		findings = append(findings, Finding{
 			ID:       "tls-pq-pass",
 			Severity: "pass",
@@ -593,8 +606,10 @@ func computeGrade(total int, hasPQCert, capF bool) string {
 func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	profiles := make(map[string]ComplianceVerdict, 3)
 
+	// Inconclusive checks count as clean here; unconfirmed reports the claims they block.
+	unconfirmed := r.TLS.hygieneInconclusive()
 	cleanHygiene := r.TLS.Reachable &&
-		r.TLS.ClassicalTLS13FallbackOK &&
+		(r.TLS.ClassicalTLS13FallbackOK || r.TLS.inconclusive(CheckClassicalTLS13Fallback)) &&
 		!r.TLS.TLS10Accepted &&
 		!r.TLS.TLS11Accepted &&
 		!r.TLS.StaticRSAAccepted &&
@@ -611,6 +626,8 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 			Status:  "action_required",
 			Summary: "Resolve certificate trust, weak signatures, ECDSA P-256 CA exposure, or >100-day SC-081 leaf lifetime (post-March 2027 rules) and enable TLS 1.3 X25519MLKEM768.",
 		}
+	case r.TLS.IsBrowserDefaultPQ && cleanHygiene && unconfirmed:
+		profiles["commercial_nist"] = inconclusiveVerdict(r)
 	case r.TLS.IsBrowserDefaultPQ && cleanHygiene:
 		profiles["commercial_nist"] = ComplianceVerdict{
 			Status:  "aligned",
@@ -625,6 +642,8 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 
 	// 2. EU / UK / APAC (BSI TR-02102-1 & ANSSI hybrid mandate; Australia ASD ISM 2030 cutoff)
 	switch {
+	case r.TLS.IsPQHybrid && cleanHygiene && cleanCert && unconfirmed:
+		profiles["eu_uk_au"] = inconclusiveVerdict(r)
 	case r.TLS.IsPQHybrid && cleanHygiene && cleanCert:
 		profiles["eu_uk_au"] = ComplianceVerdict{
 			Status:  "interim",
@@ -639,7 +658,10 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 
 	// 3. US Federal / NSS (CNSA 2.0 Jan 2027 acquisition gate: Category 5 ML-KEM-1024)
 	hasCat5 := hasSupportedGroup(r.TLS.SupportedPQGroups, "SecP384r1MLKEM1024") || hasSupportedGroup(r.TLS.SupportedPQGroups, "MLKEM1024")
+	cat5Unknown := !hasCat5 && (r.TLS.inconclusive(CheckPQGroupPrefix+"SecP384r1MLKEM1024") || r.TLS.inconclusive(CheckPQGroupPrefix+"MLKEM1024"))
 	switch {
+	case (hasCat5 || cat5Unknown) && cleanHygiene && cleanCert && r.Certificates.InterimStrengthOK && (unconfirmed || cat5Unknown):
+		profiles["us_cnsa2"] = inconclusiveVerdict(r)
 	case hasCat5 && cleanHygiene && cleanCert && r.Certificates.InterimStrengthOK:
 		profiles["us_cnsa2"] = ComplianceVerdict{
 			Status:  "interim",
@@ -653,6 +675,25 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	}
 
 	return profiles
+}
+
+// hygieneChecks back the clean-hygiene pass finding and the compliance claims.
+var hygieneChecks = []string{CheckClassicalTLS13Fallback, CheckTLS10, CheckTLS11, CheckStaticRSA, CheckPQClientHelloDrop}
+
+func (t TLSResult) hygieneInconclusive() bool {
+	for _, id := range hygieneChecks {
+		if t.inconclusive(id) {
+			return true
+		}
+	}
+	return false
+}
+
+func inconclusiveVerdict(r *Report) ComplianceVerdict {
+	return ComplianceVerdict{
+		Status:  "inconclusive",
+		Summary: fmt.Sprintf("Everything checked so far meets this profile, but these checks timed out and could not be confirmed: %s. Re-run with refresh=true.", strings.Join(r.TLS.InconclusiveChecks, ", ")),
+	}
 }
 
 func describeLeafShort(leaf *CertSummary) string {

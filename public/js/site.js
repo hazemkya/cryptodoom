@@ -1027,6 +1027,7 @@ function initScanAndChecker() {
 
     let aligned = 0;
     let interim = 0;
+    let inconclusive = 0;
     let action = 0;
 
     const items = entries.map((d) => {
@@ -1041,6 +1042,10 @@ function initScanAndChecker() {
         tone = 'warn';
         label = 'Interim';
         interim++;
+      } else if (v.status === 'inconclusive') {
+        tone = 'info';
+        label = 'Inconclusive';
+        inconclusive++;
       } else {
         action++;
       }
@@ -1067,6 +1072,7 @@ function initScanAndChecker() {
       const parts = [];
       if (aligned > 0) parts.push(`${aligned} aligned`);
       if (interim > 0) parts.push(`${interim} interim`);
+      if (inconclusive > 0) parts.push(`${inconclusive} inconclusive`);
       if (action > 0) parts.push(`${action} action needed`);
       hint.textContent = parts.join(' · ') || '3 profiles';
     }
@@ -1337,9 +1343,13 @@ function initScanAndChecker() {
       }
       negCell.replaceChildren(negCode, document.createTextNode(' '), makeStateBadge(negTone, negWord));
 
+      // Checks that timed out twice carry no information about the server.
+      const timedOut = new Set(report.tls.inconclusive_checks || []);
       const fbCell = resultPanel.querySelector('[data-res-fallback]');
       if (!report.tls.reachable) {
         fbCell.replaceChildren(makeStateBadge('muted', 'Unreachable'));
+      } else if (timedOut.has('classical_tls13_fallback')) {
+        fbCell.replaceChildren(makeStateBadge('info', 'Classical TLS 1.3 not confirmed (timed out)'));
       } else {
         fbCell.replaceChildren(
           makeStateBadge(
@@ -1359,12 +1369,17 @@ function initScanAndChecker() {
         if (report.tls.static_rsa_accepted) hygieneIssues.push('Static RSA accepted');
         if (report.tls.middlebox_mtu_drop) hygieneIssues.push('Middlebox MTU drop');
         if (report.tls.hello_retry_request) hygieneIssues.push('HRR observed');
-        hygieneCell.replaceChildren(
-          makeStateBadge(
-            hygieneIssues.length === 0 ? 'pass' : report.tls.hello_retry_request && hygieneIssues.length === 1 ? 'info' : 'fail',
-            hygieneIssues.length === 0 ? 'Clean (no TLS 1.0/1.1 or static RSA)' : hygieneIssues.join(' · '),
-          ),
-        );
+        const unconfirmed = ['tls10', 'tls11', 'static_rsa', 'pq_clienthello_drop'].filter((id) => timedOut.has(id));
+        if (hygieneIssues.length === 0 && unconfirmed.length > 0) {
+          hygieneCell.replaceChildren(makeStateBadge('info', `Not confirmed (timed out): ${unconfirmed.join(', ')}`));
+        } else {
+          hygieneCell.replaceChildren(
+            makeStateBadge(
+              hygieneIssues.length === 0 ? 'pass' : report.tls.hello_retry_request && hygieneIssues.length === 1 ? 'info' : 'fail',
+              hygieneIssues.length === 0 ? 'Clean (no TLS 1.0/1.1 or static RSA)' : hygieneIssues.join(' · '),
+            ),
+          );
+        }
       }
 
       // Other protocols table

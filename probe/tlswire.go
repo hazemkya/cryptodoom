@@ -370,7 +370,7 @@ func generateDraftKyberKeyShare() ([]byte, error) {
 	return out, nil
 }
 
-func probeLegacyTLSVersion(ctx context.Context, dialer *net.Dialer, addr, sni string, version uint16, timeout time.Duration) bool {
+func probeLegacyTLSVersion(ctx context.Context, dialer *net.Dialer, addr, sni string, version uint16, timeout time.Duration) checkResult {
 	res := runWireProbe(ctx, dialer, addr, wireHelloSpec{
 		ServerName:    sni,
 		LegacyVersion: version,
@@ -384,10 +384,10 @@ func probeLegacyTLSVersion(ctx context.Context, dialer *net.Dialer, addr, sni st
 		},
 		Groups: []uint16{groupSecP256r1, groupSecP384r1, groupX25519},
 	}, timeout)
-	return res.Accepted && !res.HelloRetryRequest && res.ServerVersion == version
+	return checkResult{OK: res.Accepted && !res.HelloRetryRequest && res.ServerVersion == version, TimedOut: isTimeoutErr(res.Err)}
 }
 
-func probeStaticRSA(ctx context.Context, dialer *net.Dialer, addr, sni string, timeout time.Duration) bool {
+func probeStaticRSA(ctx context.Context, dialer *net.Dialer, addr, sni string, timeout time.Duration) checkResult {
 	staticRSASuites := []uint16{
 		0x009d, // TLS_RSA_WITH_AES_256_GCM_SHA384
 		0x009c, // TLS_RSA_WITH_AES_128_GCM_SHA256
@@ -401,20 +401,20 @@ func probeStaticRSA(ctx context.Context, dialer *net.Dialer, addr, sni string, t
 		CipherSuites:  staticRSASuites,
 	}, timeout)
 	if !res.Accepted || res.HelloRetryRequest || res.ServerVersion == tlsVersion13 {
-		return false
+		return checkResult{TimedOut: isTimeoutErr(res.Err)}
 	}
 	for _, cs := range staticRSASuites {
 		if res.CipherSuite == cs {
-			return true
+			return checkResult{OK: true}
 		}
 	}
-	return false
+	return checkResult{}
 }
 
-func probeDraftKyber(ctx context.Context, dialer *net.Dialer, addr, sni string, timeout time.Duration) bool {
+func probeDraftKyber(ctx context.Context, dialer *net.Dialer, addr, sni string, timeout time.Duration) checkResult {
 	ks, err := generateDraftKyberKeyShare()
 	if err != nil {
-		return false
+		return checkResult{}
 	}
 	res := runWireProbe(ctx, dialer, addr, wireHelloSpec{
 		ServerName:        sni,
@@ -424,7 +424,7 @@ func probeDraftKyber(ctx context.Context, dialer *net.Dialer, addr, sni string, 
 		Groups:            []uint16{groupDraftKyber768},
 		KeyShares:         []wireKeyShare{{Group: groupDraftKyber768, Bytes: ks}},
 	}, timeout)
-	return res.Accepted && res.ServerVersion == tlsVersion13 && res.SelectedGroup == groupDraftKyber768
+	return checkResult{OK: res.Accepted && res.ServerVersion == tlsVersion13 && res.SelectedGroup == groupDraftKyber768, TimedOut: isTimeoutErr(res.Err)}
 }
 
 func probeMLKEMWireBehavior(ctx context.Context, dialer *net.Dialer, addr, sni string, timeout time.Duration) wireProbeResult {

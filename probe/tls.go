@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -181,10 +182,30 @@ func probeTLSAndCerts(
 	}
 	primaryAddr := net.JoinHostPort(probeIPs[primaryIdx].String(), strconv.Itoa(port))
 
+	// A timeout on its own says nothing about the server: the prober may have been
+	// starved of CPU. Retry once before reading it as a middlebox drop or a broken
+	// classical fallback.
+	if primaryErr != nil && classical13Err == nil && isTimeoutErr(primaryErr) {
+		primaryState, primaryMs, primaryErr = dialTLSHandshake(ctx, dialer, primaryAddr, host, nil, tls.VersionTLS12, tls.VersionTLS13, retryTimeout)
+	}
+	if primaryErr == nil && classical13Err != nil && isTimeoutErr(classical13Err) {
+		classical13State, classical13Ms, classical13Err = dialTLSHandshake(
+			ctx, dialer, primaryAddr, host,
+			[]tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
+			tls.VersionTLS13, tls.VersionTLS13, retryTimeout,
+		)
+	}
+	var inconclusive []string
+	if primaryErr == nil && classical13Err != nil && isTimeoutErr(classical13Err) {
+		inconclusive = append(inconclusive, CheckClassicalTLS13Fallback)
+	}
+
 	if primaryErr != nil && classical13Err == nil {
 		// Only classify as middlebox MTU drop when primary failed with a genuine network drop (not a TLS alert or parent timeout).
 		if isDropError(ctx, primaryErr) {
 			tlsRes.MiddleboxMTUDrop = true
+		} else if isTimeoutErr(primaryErr) {
+			inconclusive = append(inconclusive, CheckPQClientHelloDrop)
 		}
 		primaryState = classical13State
 		primaryMs = classical13Ms
@@ -246,6 +267,27 @@ func probeTLSAndCerts(
 	var wg sync.WaitGroup
 
 	// Targeted PQ group probes (so FIPS/CNSA servers preferring SecP hybrids are never missed).
+	groupTimedOut := make([]bool, len(pqTargets))
+	probeGroup := func(idx int, timeout time.Duration) {
+		t := pqTargets[idx]
+		st, ms, err := dialTLSHandshake(
+			ctx, dialer, primaryAddr, host,
+			[]tls.CurveID{t.curve}, tls.VersionTLS13, tls.VersionTLS13, timeout,
+		)
+		gp := GroupProbe{
+			Name:      t.name,
+			CodePoint: t.hex,
+			Standard:  t.standard,
+			LatencyMs: ms,
+		}
+		if err == nil && st.Version == tls.VersionTLS13 && st.CurveID == t.curve {
+			gp.Supported = true
+		} else if err != nil {
+			gp.Error = err.Error()
+		}
+		groupResults[idx] = gp
+		groupTimedOut[idx] = isTimeoutErr(err)
+	}
 	for i, target := range pqTargets {
 		if target.curve == primaryState.CurveID && primaryState.Version == tls.VersionTLS13 {
 			groupResults[i] = GroupProbe{
@@ -258,65 +300,57 @@ func probeTLSAndCerts(
 			continue
 		}
 		wg.Add(1)
-		go func(idx int, t struct {
-			curve    tls.CurveID
-			name     string
-			hex      string
-			standard string
-		}) {
+		go func(idx int) {
 			defer wg.Done()
-			st, ms, err := dialTLSHandshake(
-				ctx, dialer, primaryAddr, host,
-				[]tls.CurveID{t.curve}, tls.VersionTLS13, tls.VersionTLS13, 3500*time.Millisecond,
-			)
-			gp := GroupProbe{
-				Name:      t.name,
-				CodePoint: t.hex,
-				Standard:  t.standard,
-				LatencyMs: ms,
-			}
-			if err == nil && st.Version == tls.VersionTLS13 && st.CurveID == t.curve {
-				gp.Supported = true
-			} else if err != nil {
-				gp.Error = err.Error()
-			}
-			groupResults[idx] = gp
-		}(i, target)
+			probeGroup(idx, 3500*time.Millisecond)
+		}(i)
 	}
 
 	// Classical TLS 1.2 probe.
-	var tls12OK bool
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	var tls12 checkResult
+	probeTLS12 := func(timeout time.Duration) {
 		st, _, err := dialTLSHandshake(
 			ctx, dialer, primaryAddr, host,
 			[]tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
-			tls.VersionTLS12, tls.VersionTLS12, 3*time.Second,
+			tls.VersionTLS12, tls.VersionTLS12, timeout,
 		)
-		tls12OK = err == nil && st.Version == tls.VersionTLS12
+		tls12 = checkResult{OK: err == nil && st.Version == tls.VersionTLS12, TimedOut: isTimeoutErr(err)}
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		probeTLS12(3 * time.Second)
 	}()
 
 	// Wire-level diagnostic probes (TLS 1.0, TLS 1.1, static RSA, draft Kyber 0x6399, HRR/MTU).
-	var tls10, tls11, staticRSA, draftKyber bool
+	var tls10, tls11, staticRSA, draftKyber checkResult
 	var mlkemWire wireProbeResult
-	wg.Add(5)
-	go func() {
-		defer wg.Done()
-		tls10 = probeLegacyTLSVersion(ctx, dialer, primaryAddr, host, tlsVersion10, 3*time.Second)
-	}()
-	go func() {
-		defer wg.Done()
-		tls11 = probeLegacyTLSVersion(ctx, dialer, primaryAddr, host, tlsVersion11, 3*time.Second)
-	}()
-	go func() {
-		defer wg.Done()
-		staticRSA = probeStaticRSA(ctx, dialer, primaryAddr, host, 3*time.Second)
-	}()
-	go func() {
-		defer wg.Done()
-		draftKyber = probeDraftKyber(ctx, dialer, primaryAddr, host, 3*time.Second)
-	}()
+	wireChecks := []struct {
+		id  string
+		out *checkResult
+		run func(time.Duration) checkResult
+	}{
+		{CheckTLS10, &tls10, func(t time.Duration) checkResult {
+			return probeLegacyTLSVersion(ctx, dialer, primaryAddr, host, tlsVersion10, t)
+		}},
+		{CheckTLS11, &tls11, func(t time.Duration) checkResult {
+			return probeLegacyTLSVersion(ctx, dialer, primaryAddr, host, tlsVersion11, t)
+		}},
+		{CheckStaticRSA, &staticRSA, func(t time.Duration) checkResult {
+			return probeStaticRSA(ctx, dialer, primaryAddr, host, t)
+		}},
+		{CheckDraftKyber, &draftKyber, func(t time.Duration) checkResult {
+			return probeDraftKyber(ctx, dialer, primaryAddr, host, t)
+		}},
+	}
+	for _, c := range wireChecks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			*c.out = c.run(3 * time.Second)
+		}()
+	}
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		mlkemWire = probeMLKEMWireBehavior(ctx, dialer, primaryAddr, host, 3*time.Second)
@@ -359,16 +393,58 @@ func probeTLSAndCerts(
 
 	wg.Wait()
 
+	// Retry, once and concurrently, every check whose first attempt timed out.
+	var retries []func()
+	for i := range pqTargets {
+		if groupTimedOut[i] {
+			retries = append(retries, func() { probeGroup(i, retryTimeout) })
+		}
+	}
+	if tls12.TimedOut {
+		retries = append(retries, func() { probeTLS12(retryTimeout) })
+	}
+	for _, c := range wireChecks {
+		if c.out.TimedOut {
+			retries = append(retries, func() { *c.out = c.run(retryTimeout) })
+		}
+	}
+	if isTimeoutErr(mlkemWire.Err) {
+		retries = append(retries, func() {
+			mlkemWire = probeMLKEMWireBehavior(ctx, dialer, primaryAddr, host, retryTimeout)
+		})
+	}
+	runConcurrently(retries)
+
+	for i := range groupResults {
+		if groupTimedOut[i] {
+			groupResults[i].Inconclusive = true
+			inconclusive = append(inconclusive, CheckPQGroupPrefix+groupResults[i].Name)
+		}
+	}
+	if tls12.TimedOut {
+		inconclusive = append(inconclusive, CheckClassicalTLS12)
+	}
+	for _, c := range wireChecks {
+		if c.out.TimedOut {
+			inconclusive = append(inconclusive, c.id)
+		}
+	}
+
 	tlsRes.SupportedPQGroups = groupResults
-	tlsRes.ClassicalTLS12OK = tls12OK
-	tlsRes.TLS10Accepted = tls10
-	tlsRes.TLS11Accepted = tls11
-	tlsRes.StaticRSAAccepted = staticRSA
-	tlsRes.DraftKyberAccepted = draftKyber
+	tlsRes.ClassicalTLS12OK = tls12.OK
+	tlsRes.TLS10Accepted = tls10.OK
+	tlsRes.TLS11Accepted = tls11.OK
+	tlsRes.StaticRSAAccepted = staticRSA.OK
+	tlsRes.DraftKyberAccepted = draftKyber.OK
 	tlsRes.HelloRetryRequest = mlkemWire.HelloRetryRequest
+	// Two timeouts in a row of the ~1.5 KB PQ ClientHello while the compact classical
+	// one succeeds is the drop signal. Only the overall deadline expiring is inconclusive.
 	if mlkemWire.NetworkDropped && !mlkemWire.GotAlert && tlsRes.ClassicalTLS13FallbackOK && !tlsRes.IsPQHybrid {
 		tlsRes.MiddleboxMTUDrop = true
+	} else if isTimeoutErr(mlkemWire.Err) && ctx.Err() != nil && !slices.Contains(inconclusive, CheckPQClientHelloDrop) {
+		inconclusive = append(inconclusive, CheckPQClientHelloDrop)
 	}
+	tlsRes.InconclusiveChecks = inconclusive
 	tlsRes.AltSvc = altSvc
 	tlsRes.IPResults = ipResults
 
@@ -430,6 +506,28 @@ func probeTLSAndCerts(
 	}
 
 	return tlsRes, certRes
+}
+
+// retryTimeout is the budget for the single retry of a check whose first attempt timed out.
+const retryTimeout = 5 * time.Second
+
+// checkResult is the outcome of a yes/no diagnostic. TimedOut means the probe got
+// no answer, so OK carries no information about the server.
+type checkResult struct {
+	OK       bool
+	TimedOut bool
+}
+
+func runConcurrently(fns []func()) {
+	var wg sync.WaitGroup
+	for _, fn := range fns {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn()
+		}()
+	}
+	wg.Wait()
 }
 
 func hasSupportedGroup(groups []GroupProbe, name string) bool {
