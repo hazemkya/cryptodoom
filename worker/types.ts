@@ -10,6 +10,7 @@ export interface Env {
   PROBE_CONTAINER: DurableObjectNamespace<ProbeContainer>;
   PROBE_COORDINATOR: DurableObjectNamespace<ProbeCoordinator>;
   CHECK_IP_LIMITER: RateLimitBinding;
+  USAGE: AnalyticsEngineDataset;
 }
 
 export interface ScorePart {
