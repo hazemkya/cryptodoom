@@ -5,9 +5,14 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  // Keep only the Worker's own console logs (errors such as probe_failed). Per-request
+  // invocation logs would store each visitor's IP, location, and the host they checked.
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 1,
+    "logs": {
+      "invocation_logs": false
+    }
   },
   "analytics_engine_datasets": [
     {

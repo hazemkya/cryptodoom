@@ -54,7 +54,7 @@ curl -sf -X POST "$BASE/mcp" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | grep -q 'check_domain'
 ```
 
-Usage analytics: Workers Logs (dashboard → Workers → cryptodoom → Logs) should show the requests above, and within a few minutes `pnpm usage --all` should list `check_api`, `mcp`, and `health` rows tagged with the `cryptodoom-verify/1` user agent (`pnpm usage clients --all`).
+Usage analytics: within a few minutes `pnpm usage --all` should list `check_api`, `mcp`, and `health` rows tagged with the `cryptodoom-verify/1` user agent (`pnpm usage clients --all`). Workers Logs (dashboard → Workers → cryptodoom → Logs) keep only the Worker's own console output, such as `probe_failed` and `unhandled_error`; per-request invocation logs are off on purpose (`observability.logs.invocation_logs: false` in `wrangler.jsonc`), so the requests above should not appear there.
 
 ## 4. Honesty Rule
 
