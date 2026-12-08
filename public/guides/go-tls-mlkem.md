@@ -192,8 +192,8 @@ complete, non-truncated test output before reporting done:
   **Merkle Tree Certificates (MTCs)** targeting ~2027 rather than X.509 ML-DSA
   chains. Enabling `X25519MLKEM768` secures session confidentiality today, but
   check that your current CA chain does **not** rely on an ECDSA P-256 CA
-  (distrusted by Chrome and Edge on 15 March 2027; use P-384 or RSA-3072+
-  interim chains).
+  (Chrome plans to stop trusting these on 15 March 2027, Edge by then; use
+  P-384 or RSA-3072+ interim chains).
 - **Private PKI & application digital signatures (JWTs, webhooks, release signing):**
   With Go 1.27+, you can migrate private PKI and application signing directly
   using stdlib `crypto/mldsa` (FIPS 204 `ML-DSA-65`: public key 1,952 bytes,

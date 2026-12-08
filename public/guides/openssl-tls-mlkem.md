@@ -63,7 +63,7 @@ Both inherit Go's unpinned `crypto/tls` defaults (`X25519MLKEM768` by default in
 ## 3. Middlebox MTU Sizing & Certificate Chain Hygiene
 
 - **ClientHello sizing:** `X25519MLKEM768` adds a 1,216-byte key share (~1.5 KB ClientHello), which spans two TCP segments on a 1,500-byte MTU link. If PQ probes time out or reset while classical TLS 1.3 succeeds, audit upstream firewalls, WAFs, load balancers, and PMTUD.
-- **Chrome/Edge 15 March 2027 P-256 CA cutoff:** Audit every intermediate and root CA in your served fullchain. Reissue under a P-384 or RSA-3072+ CA chain if any CA uses ECDSA P-256 (checking DANE TLSA and client SPKI pins first).
+- **Chrome/Edge 15 March 2027 P-256 CA cutoff:** Audit every intermediate and root CA in your served fullchain. If any CA uses ECDSA P-256, every certificate still valid on 15 March 2027 (including a 90-day renewal issued from 15 December 2026) must come from a chain with no P-256 CA; P-384 or RSA-3072+ is recommended. Check DANE TLSA and client SPKI pins first.
 
 ## 4. Mandatory Verification Probes
 

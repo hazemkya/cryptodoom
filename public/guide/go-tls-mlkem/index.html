@@ -379,9 +379,9 @@ openssl s_client -connect example.com:443 -servername example.com \
               </summary>
               <div class="disclosure-body">
                 <p>
-                  Public WebPKI moves to Merkle Tree Certificates in late 2027,
-                  and Chrome and Edge stop trusting ECDSA P-256 CAs on 15 March
-                  2027. Use P-384 or RSA-3072+ interim chains until then. For
+                  Public WebPKI moves to Merkle Tree Certificates during 2027,
+                  and Chrome plans to stop trusting ECDSA P-256 CAs on 15 March
+                  2027 (Edge by then). Use P-384 or RSA-3072+ interim chains until then. For
                   private PKI and application signatures, Go 1.27+ provides
                   stdlib <code>crypto/mldsa</code> with ML-DSA-65 at 1,952 bytes
                   per public key and 3,309 bytes per signature, plus

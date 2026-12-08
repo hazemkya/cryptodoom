@@ -6,13 +6,16 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // scoreReport computes the deterministic 0-100 readiness score, A+-F grade,
 // compliance profile verdicts, structured findings, and targeted agent fixGoal.
-// It always evaluates under post-15-March-2027 browser trust and SC-081 rules
-// (ECDSA P-256 CA chains cap at Grade F; leaf lifetimes must be <= 100 days)
-// so teams and agents migrate once instead of shipping fixes that break in March 2027.
+// It applies the planned 15 March 2027 browser trust and SC-081 rules now, so teams
+// and agents migrate once instead of shipping fixes that break in March 2027:
+// a certificate that is still valid on that date and chains to an ECDSA P-256 CA caps
+// at Grade F, a P-256 CA chain whose certificate expires earlier is a renewal warning,
+// and leaf lifetimes over 100 days lose points.
 func scoreReport(r *Report) {
 	connectAddr := net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
 	sniFlag := ""
@@ -280,6 +283,15 @@ func scoreReport(r *Report) {
 	certScore := 0
 	certCapGradeF := false
 	certDetail := ""
+	// A P-256 CA only breaks the served certificate if it is still valid at the cutoff;
+	// otherwise the risk is the renewal. Anything but an explicit "renewal" counts as
+	// breaking, so a missing value is graded strictly.
+	p256Breaks := r.Certificates.HasP256CA && r.Certificates.P256Cutoff != P256CutoffRenewal
+	p256Renewal := false
+	p256Subjects := strings.Join(r.Certificates.P256CASubjects, ", ")
+	leafExpiry := leafExpiryDate(r.Certificates.Leaf)
+	cutoffDate := p256CACutoff.Format("2 January 2006")
+	cutoffPolicy := fmt.Sprintf("Chrome (v164+) plans to stop trusting any certificate chain with an ECDSA P-256 CA key from %s, and Edge by that date, with no grandfathering (both announced 4 December 2026); Chrome says the date could move earlier.", cutoffDate)
 
 	switch {
 	case !r.Certificates.Verified:
@@ -314,23 +326,46 @@ func scoreReport(r *Report) {
 		})
 		fixActions = append(fixActions, "replace weak certificate signatures with P-384 or RSA-3072+")
 
-	case r.Certificates.HasP256CA:
+	case p256Breaks:
 		certScore = 0
 		certCapGradeF = true
-		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s). Fails post-March 2027 Chrome and Edge trust rules.", strings.Join(r.Certificates.P256CASubjects, ", "))
+		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s) and the certificate is still valid at the %s Chrome/Edge P-256 CA cutoff.", p256Subjects, cutoffDate)
 		findings = append(findings, Finding{
 			ID:       "cert-p256-ca-cutoff",
 			Severity: "fail",
 			Label:    "Fail",
 			Impact:   "-40 pts (Grade F)",
-			Title:    "ECDSA P-256 CA key distrusted under post-March 2027 Chrome and Edge rules",
-			Detail:   fmt.Sprintf("CA certificate(s) %s use ECDSA P-256. Chrome v164+ and Edge stop trusting ECDSA P-256 CA keys on 15 March 2027 (no grandfathering), and cryptodoom scores under post-March 2027 rules so you migrate once. Reissue under a P-384 or RSA-3072+ CA chain after checking DANE TLSA and client SPKI pins.", strings.Join(r.Certificates.P256CASubjects, ", ")),
+			Title:    fmt.Sprintf("Certificate is still valid at the %s Chrome/Edge P-256 CA cutoff", cutoffDate),
+			Detail:   fmt.Sprintf("CA certificate(s) %s use ECDSA P-256, and this certificate is valid until %s. %s Once the cutoff applies, browsers will show a certificate error for this site. Reissue now with a chain that has no ECDSA P-256 CA (P-384 or RSA-3072+ recommended), after checking DANE TLSA and client SPKI pins.", p256Subjects, leafExpiry, cutoffPolicy),
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Audit certificate chain & pins",
 			RefHref:  "/llms.txt",
 			RefLabel: "Browser cutoff policy",
 		})
-		fixActions = append(fixActions, "replace the ECDSA P-256 CA chain with a P-384 or RSA-3072+ CA (checking DANE TLSA / SPKI pins first)")
+		fixActions = append(fixActions, "reissue the certificate under a chain with no ECDSA P-256 CA (P-384 or RSA-3072+ recommended), checking DANE TLSA / SPKI pins first")
+
+	case r.Certificates.HasP256CA:
+		// The served certificate expires before the cutoff, so only its renewal is at risk.
+		p256Renewal = true
+		certScore = p256RenewalCertScore
+		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s); this certificate expires %s, before the %s Chrome/Edge P-256 CA cutoff, but the next one must not use a P-256 CA.", p256Subjects, leafExpiry, cutoffDate)
+		if !r.Certificates.MeetsMar2027SC081 {
+			certScore -= 4
+			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
+		}
+		findings = append(findings, Finding{
+			ID:       "cert-p256-ca-renewal",
+			Severity: "warn",
+			Label:    "Warning",
+			Impact:   fmt.Sprintf("-%d pts vs a classical chain", classicalCertScore-p256RenewalCertScore),
+			Title:    "ECDSA P-256 CA chain: the next certificate must not use a P-256 CA",
+			Detail:   fmt.Sprintf("CA certificate(s) %s use ECDSA P-256. This certificate expires %s, before the cutoff, but a renewal from the same CA probably will not: Chrome notes that a 90-day certificate issued from a P-256 CA on or after 15 December 2026 is still valid on 15 March 2027. %s Issue the next certificate under a chain with no ECDSA P-256 CA (P-384 or RSA-3072+ recommended, and scored higher here). If your CA, CDN, or ACME client renews automatically, confirm which chain its next renewal will use, and check DANE TLSA and client SPKI pins before the CA changes.", p256Subjects, leafExpiry, cutoffPolicy),
+			FixHref:  "/guides/inventory.md",
+			FixLabel: "Audit certificate chain & pins",
+			RefHref:  "/llms.txt",
+			RefLabel: "Browser cutoff policy",
+		})
+		fixActions = append(fixActions, fmt.Sprintf("make sure the next certificate (the current one expires %s) is issued under a chain with no ECDSA P-256 CA (P-384 or RSA-3072+ recommended), checking DANE TLSA / SPKI pins first", leafExpiry))
 
 	case r.Certificates.HasPQSignature:
 		certScore = 40
@@ -370,7 +405,7 @@ func scoreReport(r *Report) {
 		})
 
 	default:
-		certScore = 30
+		certScore = classicalCertScore
 		leafDesc := describeLeafShort(r.Certificates.Leaf)
 		certDetail = fmt.Sprintf("%s (%d-day lifetime; no P-256 CA).", leafDesc, r.Certificates.LeafLifetimeDays)
 		if !r.Certificates.MeetsMar2027SC081 {
@@ -390,14 +425,15 @@ func scoreReport(r *Report) {
 		fixActions = append(fixActions, "plan a P-384 or RSA-3072+ interim certificate chain with automated short-lived renewal")
 	}
 
-	if r.Certificates.Verified && !r.Certificates.MeetsMar2027SC081 && !r.Certificates.HasP256CA {
+	// The lifetime deduction only applies where the certificate score is not already 0.
+	if !certCapGradeF && !r.Certificates.MeetsMar2027SC081 {
 		findings = append(findings, Finding{
 			ID:       "cert-sc081-lifetime",
 			Severity: "warn",
 			Label:    "Warning",
 			Impact:   "-4 pts",
 			Title:    fmt.Sprintf("Leaf lifetime is %d days (exceeds 100-day post-March 2027 SC-081 limit)", r.Certificates.LeafLifetimeDays),
-			Detail:   "CA/B Forum Ballot SC-081 caps public TLS leaf lifetimes at 100 days starting 15 March 2027 (47 days in March 2029). cryptodoom enforces the post-March 2027 cap now so you automate ACME renewal once.",
+			Detail:   "CA/B Forum Ballot SC-081 caps public TLS certificates issued from 15 March 2027 at 100 days (47 days from 15 March 2029). Certificates issued before then stay valid until they expire, but cryptodoom applies the 100-day cap now so you automate ACME renewal once.",
 			FixHref:  "/llms.txt",
 			FixLabel: "Timeline details",
 		})
@@ -535,14 +571,15 @@ func scoreReport(r *Report) {
 		r.StatusLabel = "Weak certificate"
 		r.Tone = "fail"
 		r.Verdict = fmt.Sprintf("Certificate chain uses weak cryptography (%s).", strings.Join(r.Certificates.WeakSignatureAlgorithms, ", "))
-	case r.Certificates.HasP256CA:
+	case p256Breaks:
 		r.Status = "vulnerable"
 		r.StatusLabel = "P-256 CA cutoff"
 		r.Tone = "fail"
+		breaks := fmt.Sprintf("the certificate chains to an ECDSA P-256 CA and is still valid at %s, when Chrome plans to stop trusting such chains (Edge by that date).", cutoffDate)
 		if r.TLS.IsPQHybrid {
-			r.Verdict = fmt.Sprintf("Key exchange uses %s, but the chain relies on an ECDSA P-256 CA distrusted by Chrome and Edge on 15 March 2027 (graded under post-March 2027 rules).", r.TLS.NegotiatedGroup)
+			r.Verdict = fmt.Sprintf("Key exchange uses %s, but %s", r.TLS.NegotiatedGroup, breaks)
 		} else {
-			r.Verdict = "Classical key exchange only, AND certificate chain relies on an ECDSA P-256 CA distrusted by Chrome and Edge on 15 March 2027 (graded under post-March 2027 rules)."
+			r.Verdict = "Classical key exchange only, AND " + breaks
 		}
 	case grade == "A+" || grade == "A":
 		r.Status = "ready"
@@ -574,6 +611,10 @@ func scoreReport(r *Report) {
 		r.Verdict = fmt.Sprintf("%s negotiates classical %s only. Recorded traffic can be decrypted later.", r.TLS.Protocol, nonEmpty(r.TLS.NegotiatedGroup, "key exchange"))
 	}
 
+	if p256Renewal {
+		r.Verdict += fmt.Sprintf(" The certificate chain uses an ECDSA P-256 CA: this certificate expires %s, before the %s Chrome/Edge cutoff, but the next one must not use a P-256 CA.", leafExpiry, cutoffDate)
+	}
+
 	if len(fixActions) > 0 {
 		r.FixGoal = strings.Join(fixActions, " and ")
 	} else {
@@ -581,6 +622,25 @@ func scoreReport(r *Report) {
 	}
 
 	r.ComplianceProfiles = buildComplianceProfiles(r)
+}
+
+// Certificate chain scores (of 40) for classical chains. classicalCertScore is a verified
+// classical chain with no P-256 CA. p256RenewalCertScore is a P-256 CA chain whose
+// certificate expires before the cutoff: 10 lower, because its renewal still has to move
+// CA. With hybrid ML-KEM and clean hygiene that totals 80 (Grade B) rather than a Grade F
+// the served certificate does not deserve.
+const (
+	classicalCertScore   = 30
+	p256RenewalCertScore = 20
+)
+
+func leafExpiryDate(leaf *CertSummary) string {
+	if leaf != nil {
+		if t, err := time.Parse(time.RFC3339, leaf.NotAfter); err == nil {
+			return t.UTC().Format("2 January 2006")
+		}
+	}
+	return "on an unknown date"
 }
 
 func computeGrade(total int, hasPQCert, capF bool) string {

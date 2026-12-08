@@ -1,6 +1,9 @@
 package probe
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestScoreReportMatrix(t *testing.T) {
 	t.Run("Grade A interim ceiling (96/100)", func(t *testing.T) {
@@ -84,8 +87,8 @@ func TestScoreReportMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("P-256 CA always caps at Grade F under post-March 2027 rules", func(t *testing.T) {
-		r := &Report{
+	p256Report := func(leafNotAfter, cutoff string) *Report {
+		return &Report{
 			Host: "edge.example.test",
 			Port: 443,
 			TLS: TLSResult{
@@ -99,15 +102,94 @@ func TestScoreReportMatrix(t *testing.T) {
 				ClassicalTLS13FallbackOK: true,
 			},
 			Certificates: CertificateResult{
-				Verified:       true,
-				HasP256CA:      true,
-				P256CASubjects: []string{"Example P-256 Intermediate CA"},
+				Verified:          true,
+				HasP256CA:         true,
+				P256CASubjects:    []string{"Example P-256 Intermediate CA"},
+				Leaf:              &CertSummary{Role: "leaf", NotAfter: leafNotAfter},
+				LeafLifetimeDays:  90,
+				MeetsCurrentSC081: true,
+				MeetsMar2027SC081: true,
+				P256Cutoff:        cutoff,
 			},
 		}
+	}
+	findingByID := func(r *Report, id string) *Finding {
+		for i := range r.Findings {
+			if r.Findings[i].ID == id {
+				return &r.Findings[i]
+			}
+		}
+		return nil
+	}
 
+	t.Run("P-256 CA caps at Grade F when the certificate is valid at the 15 March 2027 cutoff", func(t *testing.T) {
+		r := p256Report("2027-04-20T00:00:00Z", P256CutoffBreaks)
 		scoreReport(r)
 		if r.Score != 60 || r.Grade != "F" || r.Tone != "fail" || r.Status != "vulnerable" || r.Breakdown.CertificateChain.Score != 0 {
 			t.Fatalf("got score=%d grade=%s tone=%s status=%s cert=%d, want 60 F fail vulnerable 0", r.Score, r.Grade, r.Tone, r.Status, r.Breakdown.CertificateChain.Score)
+		}
+		f := findingByID(r, "cert-p256-ca-cutoff")
+		if f == nil || f.Severity != "fail" || !strings.Contains(f.Detail, "20 April 2027") || !strings.Contains(f.Title, "15 March 2027") {
+			t.Fatalf("expected fail cert-p256-ca-cutoff naming the cutoff and expiry dates, got %+v", r.Findings)
+		}
+		if findingByID(r, "cert-p256-ca-renewal") != nil {
+			t.Fatalf("unexpected renewal warning alongside the cutoff failure: %+v", r.Findings)
+		}
+		if !strings.Contains(r.Verdict, "X25519MLKEM768") || !strings.Contains(r.Verdict, "still valid at 15 March 2027") {
+			t.Fatalf("unexpected verdict %q", r.Verdict)
+		}
+	})
+
+	t.Run("P-256 CA with classical key exchange gets the combined verdict", func(t *testing.T) {
+		r := p256Report("2027-04-20T00:00:00Z", P256CutoffBreaks)
+		r.TLS.NegotiatedGroup, r.TLS.NegotiatedGroupID = "X25519", "0x001D"
+		r.TLS.IsPQHybrid, r.TLS.IsBrowserDefaultPQ, r.TLS.PQCLevel = false, false, "classical_only"
+		scoreReport(r)
+		if r.Grade != "F" || !strings.HasPrefix(r.Verdict, "Classical key exchange only, AND the certificate chains to an ECDSA P-256 CA") {
+			t.Fatalf("got grade=%s verdict=%q", r.Grade, r.Verdict)
+		}
+	})
+
+	t.Run("P-256 CA without a cutoff outcome is graded strictly", func(t *testing.T) {
+		r := p256Report("2027-02-01T00:00:00Z", "")
+		scoreReport(r)
+		if r.Grade != "F" || findingByID(r, "cert-p256-ca-cutoff") == nil {
+			t.Fatalf("got grade=%s findings=%+v, want F with cert-p256-ca-cutoff", r.Grade, r.Findings)
+		}
+	})
+
+	t.Run("P-256 CA on a certificate expiring before the cutoff is a renewal warning, not Grade F", func(t *testing.T) {
+		r := p256Report("2027-02-01T23:59:59Z", P256CutoffRenewal)
+		scoreReport(r)
+		if r.Breakdown.CertificateChain.Score != 20 || r.Score != 80 || r.Grade != "B" || r.Status != "partial" {
+			t.Fatalf("got cert=%d total=%d grade=%s status=%s, want 20 80 B partial", r.Breakdown.CertificateChain.Score, r.Score, r.Grade, r.Status)
+		}
+		f := findingByID(r, "cert-p256-ca-renewal")
+		if f == nil || f.Severity != "warn" || f.Impact != "-10 pts vs a classical chain" || !strings.Contains(f.Detail, "1 February 2027") {
+			t.Fatalf("expected warn cert-p256-ca-renewal naming the expiry date, got %+v", r.Findings)
+		}
+		if findingByID(r, "cert-p256-ca-cutoff") != nil {
+			t.Fatalf("unexpected cutoff failure for a certificate that expires before the cutoff: %+v", r.Findings)
+		}
+		// Agents read the verdict and fix goal first, so both must name the renewal deadline.
+		if !strings.Contains(r.Verdict, "expires 1 February 2027") || !strings.Contains(r.Verdict, "next one must not use a P-256 CA") {
+			t.Fatalf("expected verdict to flag the renewal, got %q", r.Verdict)
+		}
+		if !strings.Contains(r.FixGoal, "next certificate") {
+			t.Fatalf("expected fix goal to target the renewal, got %q", r.FixGoal)
+		}
+		if r.ComplianceProfiles["commercial_nist"].Status != "action_required" {
+			t.Fatalf("expected action_required while the chain still uses a P-256 CA, got %+v", r.ComplianceProfiles["commercial_nist"])
+		}
+	})
+
+	t.Run("P-256 CA renewal warning still applies the SC-081 lifetime deduction", func(t *testing.T) {
+		r := p256Report("2027-02-01T00:00:00Z", P256CutoffRenewal)
+		r.Certificates.LeafLifetimeDays = 180
+		r.Certificates.MeetsMar2027SC081 = false
+		scoreReport(r)
+		if r.Breakdown.CertificateChain.Score != 16 || findingByID(r, "cert-sc081-lifetime") == nil {
+			t.Fatalf("got cert=%d findings=%+v, want 16 with cert-sc081-lifetime", r.Breakdown.CertificateChain.Score, r.Findings)
 		}
 	})
 
