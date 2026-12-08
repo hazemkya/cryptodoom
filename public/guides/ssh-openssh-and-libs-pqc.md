@@ -81,5 +81,5 @@ cfg := &ssh.ClientConfig{
    ```
 3. **Run cryptodoom's pre-auth SSH probe** (completes full KEX through `SSH_MSG_NEWKEYS` without authenticating):
    - Public host: `GET https://cryptodoom.hazem.sa/api/v1/check?host=<host>&ssh=true`
-   - Private/internal host: `go run ./cmd/cryptodoom check <host> --allow-private --ssh`
+   - Private/internal host: `go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest check <host> --allow-private --ssh`
 4. **Commit permanent tests** covering default PQ KEX, classical fallback, and malformed/truncated host-key signature rejection, and confirm full non-truncated test output.
