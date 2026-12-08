@@ -5,7 +5,9 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"io"
+	"net"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/cryptobyte"
 )
@@ -76,6 +78,41 @@ func TestIsDropError(t *testing.T) {
 	cancel()
 	if isDropError(canceledCtx, io.EOF) {
 		t.Fatal("parent context cancellation must never be classified as middlebox drop")
+	}
+}
+
+func TestWireCheckDistinguishesSilenceFromRefusal(t *testing.T) {
+	serve := func(t *testing.T, handle func(net.Conn)) string {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go handle(c)
+			}
+		}()
+		return ln.Addr().String()
+	}
+	dialer := &net.Dialer{}
+
+	silent := serve(t, func(c net.Conn) {
+		defer c.Close()
+		_, _ = io.Copy(io.Discard, c) // read the ClientHello, never answer
+	})
+	if got := probeLegacyTLSVersion(context.Background(), dialer, silent, "x.test", tlsVersion10, 200*time.Millisecond); got.OK || !got.TimedOut {
+		t.Fatalf("silent server: got %+v, want TimedOut", got)
+	}
+
+	refusing := serve(t, func(c net.Conn) { c.Close() })
+	if got := probeLegacyTLSVersion(context.Background(), dialer, refusing, "x.test", tlsVersion10, 200*time.Millisecond); got.OK || got.TimedOut {
+		t.Fatalf("refusing server: got %+v, want a definite no", got)
 	}
 }
 

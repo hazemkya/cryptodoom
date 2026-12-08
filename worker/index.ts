@@ -1,14 +1,19 @@
-import { getRandom } from "@cloudflare/containers";
 import { Hono } from "hono";
 import { z } from "zod";
 import { ProbeContainer } from "./container.ts";
 import { formatReportMarkdown } from "./markdown.ts";
 import { buildMcpHandler } from "./mcp.ts";
+import { coordinatorName, ProbeCoordinator, type ProbeJob, type ProbeOutcome } from "./probe-coordinator.ts";
 import type { Env, ProbeReport } from "./types.ts";
-import { prefersMarkdown, problemResponse, validatePublicHost, validatePublicSSHTarget } from "./validation.ts";
+import {
+  prefersMarkdown,
+  problemResponse,
+  rateLimitKey,
+  validatePublicHost,
+  validatePublicSSHTarget,
+} from "./validation.ts";
 
-const CACHE_TTL_SECONDS = 300; // 5-minute edge cache per target
-const CONTAINER_POOL_SIZE = 2;
+const CACHE_TTL_SECONDS = 300; // matches the coordinator's cache window for reachable results
 
 const postCheckSchema = z.object({
   host: z.string(),
@@ -51,40 +56,38 @@ app.get("/health", (c) =>
   }),
 );
 
-type WaitUntilCtx = { waitUntil(promise: Promise<unknown>): void };
-
-type ProbeOptions =
-  | { mode: "web"; host: string; includeSSH: boolean; refresh: boolean }
-  | { mode: "ssh"; host: string; port: number; refresh: boolean };
-
 async function executeProbe(
   env: Env,
-  ctx: WaitUntilCtx,
-  origin: string,
   clientIP: string,
-  opts: ProbeOptions,
-): Promise<
-  | { ok: true; report: ProbeReport; cached: boolean }
-  | { ok: false; status: number; slug: string; title: string; detail: string; retryAfter?: string }
-> {
-  // Use the Worker's real origin so Cloudflare's zone-scoped caches.default persists entries reliably.
-  const cacheKeyUrl =
-    opts.mode === "ssh"
-      ? `${origin}/__cache/v2/ssh?host=${encodeURIComponent(opts.host)}&port=${opts.port}`
-      : `${origin}/__cache/v2/check?host=${encodeURIComponent(opts.host)}&ssh=${opts.includeSSH ? "1" : "0"}`;
-  const cacheReq = new Request(cacheKeyUrl, { method: "GET" });
-  const edgeCache = caches.default;
+  job: ProbeJob,
+  refresh: boolean,
+): Promise<ProbeOutcome> {
+  try {
+    return await coordinate(env, clientIP, job, refresh);
+  } catch (err) {
+    // Durable Object resets (for example during a deploy) and overloads are transient.
+    console.error("probe coordinator failed", err);
+    return {
+      ok: false,
+      status: 503,
+      slug: "probe-unavailable",
+      title: "Probe Engine Unavailable",
+      detail: "The probe coordinator is temporarily unavailable. Retry in a few seconds.",
+      retryAfter: "5",
+    };
+  }
+}
 
-  if (!opts.refresh) {
-    const hit = await edgeCache.match(cacheReq);
-    if (hit) {
-      const report = (await hit.json()) as ProbeReport;
-      return { ok: true, report, cached: true };
-    }
+async function coordinate(env: Env, clientIP: string, job: ProbeJob, refresh: boolean): Promise<ProbeOutcome> {
+  const coordinator = env.PROBE_COORDINATOR.getByName(coordinatorName(job));
+
+  if (!refresh) {
+    const hit = await coordinator.cached();
+    if (hit) return { ok: true, report: hit, cached: true };
   }
 
-  // Enforce per-IP limit FIRST so a rate-limited IP cannot burn per-host tokens for legitimate users.
-  const ipLimit = await env.CHECK_IP_LIMITER.limit({ key: clientIP });
+  // Only requests that may start a probe spend per-IP tokens; cached reads stay free.
+  const ipLimit = await env.CHECK_IP_LIMITER.limit({ key: rateLimitKey(clientIP) });
   if (!ipLimit.success) {
     return {
       ok: false,
@@ -96,102 +99,12 @@ async function executeProbe(
     };
   }
 
-  const targetKey = opts.mode === "ssh" ? `ssh:${opts.host}:${opts.port}` : opts.host;
-  const hostLimit = await env.CHECK_HOST_LIMITER.limit({ key: targetKey });
-  if (!hostLimit.success) {
-    return {
-      ok: false,
-      status: 429,
-      slug: "target-rate-limited",
-      title: "Target Rate Limit Exceeded",
-      detail: `Too many uncached scans for ${opts.host} (10 per minute). Omit refresh=true to read the cached result.`,
-      retryAfter: "60",
-    };
-  }
-
-  const container = await getRandom(env.PROBE_CONTAINER, CONTAINER_POOL_SIZE);
-  const probePayload =
-    opts.mode === "ssh"
-      ? { mode: "ssh", host: opts.host, port: opts.port }
-      : { host: opts.host, include_ssh: opts.includeSSH };
-  let upstream: Response;
-  try {
-    upstream = await container.fetch("http://probe/probe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(probePayload),
-    });
-  } catch (err) {
-    return {
-      ok: false,
-      status: 502,
-      slug: "probe-unavailable",
-      title: "Probe Engine Unavailable",
-      detail: err instanceof Error ? err.message : "Failed to contact probe container.",
-    };
-  }
-
-  if (!upstream.ok) {
-    const contentType = upstream.headers.get("content-type") ?? "";
-    const retryAfter = upstream.headers.get("retry-after") ?? undefined;
-    if (contentType.includes("json")) {
-      try {
-        const prob = (await upstream.json()) as { type?: string; title?: string; detail?: string };
-        const slugMatch = typeof prob.type === "string" ? prob.type.match(/\/problems\/([a-z0-9-]+)$/) : null;
-        return {
-          ok: false,
-          status: upstream.status >= 400 && upstream.status < 500 ? upstream.status : upstream.status === 503 ? 503 : 502,
-          slug: slugMatch?.[1] ?? "probe-error",
-          title: prob.title ?? "Probe Error",
-          detail: prob.detail ?? `Probe returned HTTP ${upstream.status}`,
-          retryAfter,
-        };
-      } catch {
-        // fall through to generic error
-      }
-    } else {
-      await upstream.body?.cancel();
-    }
-    return {
-      ok: false,
-      status: upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502,
-      slug: "probe-error",
-      title: "Probe Error",
-      detail: `Probe container returned HTTP ${upstream.status}.`,
-      retryAfter,
-    };
-  }
-
-  let report: ProbeReport;
-  try {
-    report = (await upstream.json()) as ProbeReport;
-  } catch {
-    return {
-      ok: false,
-      status: 502,
-      slug: "probe-invalid-json",
-      title: "Invalid Probe Response",
-      detail: "Probe container returned malformed JSON.",
-    };
-  }
-
-  // Store successful reachable results in Cloudflare edge cache for 5 minutes.
-  const reachable = opts.mode === "ssh" ? Boolean(report.ssh?.reachable) : Boolean(report.tls?.reachable);
-  if (reachable) {
-    const toCache = new Response(JSON.stringify(report), {
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": `public, max-age=${CACHE_TTL_SECONDS}`,
-      },
-    });
-    ctx.waitUntil(edgeCache.put(cacheReq, toCache));
-  }
-
-  return { ok: true, report, cached: false };
+  return coordinator.check(job, refresh);
 }
 
 function getClientIP(req: Request): string {
-  return req.headers.get("CF-Connecting-IP") ?? req.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ?? "unknown";
+  // Cloudflare always sets CF-Connecting-IP; client-supplied X-Forwarded-For must never key rate limits.
+  return req.headers.get("CF-Connecting-IP") ?? "unknown";
 }
 
 function formatProbeResponse(
@@ -233,7 +146,6 @@ async function handleCheckRequest(
   c: {
     req: { raw: Request; url: string; query(name: string): string | undefined };
     env: Env;
-    executionCtx: WaitUntilCtx;
   },
   rawHost: string | undefined,
   includeSSH: boolean,
@@ -245,13 +157,12 @@ async function handleCheckRequest(
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const origin = new URL(c.req.url).origin;
-  const result = await executeProbe(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
-    mode: "web",
-    host: valid.host,
-    includeSSH,
+  const result = await executeProbe(
+    c.env,
+    getClientIP(c.req.raw),
+    { mode: "web", host: valid.host, includeSSH },
     refresh,
-  });
+  );
 
   if (!result.ok) {
     return problemResponse(
@@ -270,7 +181,6 @@ async function handleSSHRequest(
   c: {
     req: { raw: Request; url: string; query(name: string): string | undefined };
     env: Env;
-    executionCtx: WaitUntilCtx;
   },
   rawTarget: string | undefined,
   rawPort: number | string | undefined,
@@ -282,13 +192,12 @@ async function handleSSHRequest(
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const origin = new URL(c.req.url).origin;
-  const result = await executeProbe(c.env, c.executionCtx, origin, getClientIP(c.req.raw), {
-    mode: "ssh",
-    host: valid.host,
-    port: valid.port,
+  const result = await executeProbe(
+    c.env,
+    getClientIP(c.req.raw),
+    { mode: "ssh", host: valid.host, port: valid.port },
     refresh,
-  });
+  );
 
   if (!result.ok) {
     return problemResponse(
@@ -408,21 +317,15 @@ app.all("/mcp", async (c) => {
   const handler = buildMcpHandler(
     c.env,
     origin,
-    async (opts) => {
-      const res = await executeProbe(c.env, c.executionCtx, origin, clientIP, {
-        mode: "web",
-        ...opts,
-      });
+    async ({ refresh, ...target }) => {
+      const res = await executeProbe(c.env, clientIP, { mode: "web", ...target }, refresh);
       if (!res.ok) {
         return { ok: false, status: res.status, detail: res.detail };
       }
       return { ok: true, report: res.report, cached: res.cached };
     },
-    async (opts) => {
-      const res = await executeProbe(c.env, c.executionCtx, origin, clientIP, {
-        mode: "ssh",
-        ...opts,
-      });
+    async ({ refresh, ...target }) => {
+      const res = await executeProbe(c.env, clientIP, { mode: "ssh", ...target }, refresh);
       if (!res.ok) {
         return { ok: false, status: res.status, detail: res.detail };
       }
@@ -462,5 +365,5 @@ app.get("*", async (c) => {
   return res;
 });
 
-export { ProbeContainer };
+export { ProbeContainer, ProbeCoordinator };
 export default app;
