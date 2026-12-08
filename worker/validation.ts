@@ -85,6 +85,39 @@ function parseIPv6Groups(raw: string): number[] | null {
   return [...left, ...zeros, ...right];
 }
 
+/** RFC 5952 text form, so every spelling of one address maps to one target; IPv4-mapped becomes dotted IPv4. */
+function canonicalIPv6(groups: number[]): string {
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return `${groups[6] >> 8}.${groups[6] & 0xff}.${groups[7] >> 8}.${groups[7] & 0xff}`;
+  }
+  let bestStart = -1;
+  let bestLen = 1;
+  for (let i = 0; i < 8; ) {
+    let j = i;
+    while (j < 8 && groups[j] === 0) j++;
+    if (j - i > bestLen) {
+      bestStart = i;
+      bestLen = j - i;
+    }
+    i = j === i ? i + 1 : j;
+  }
+  const hex = groups.map((g) => g.toString(16));
+  if (bestStart < 0) return hex.join(":");
+  return `${hex.slice(0, bestStart).join(":")}::${hex.slice(bestStart + bestLen).join(":")}`;
+}
+
+/**
+ * Key for per-client rate limits. IPv6 clients usually hold a whole /64 and can
+ * rotate addresses inside it freely, so all addresses in one /64 share a key.
+ */
+export function rateLimitKey(ip: string): string {
+  const groups = ip.includes(":") ? parseIPv6Groups(ip) : null;
+  if (!groups) return ip;
+  const canonical = canonicalIPv6(groups);
+  if (!canonical.includes(":")) return canonical; // IPv4-mapped
+  return `${canonicalIPv6([...groups.slice(0, 4), 0, 0, 0, 0])}/64`;
+}
+
 function isBlockedIPv6(groups: number[]): boolean {
   const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
   // IPv4-mapped ::ffff:a.b.c.d
@@ -247,7 +280,7 @@ export function validatePublicSSHTarget(
         detail: `Non-global or reserved IPv6 address "${s}" cannot be scanned from the hosted checker. Use the local cryptodoom CLI with --allow-private for internal SSH hosts.`,
       };
     }
-    return { ok: true, host: s, port };
+    return { ok: true, host: canonicalIPv6(groups), port };
   }
 
   if (s === "localhost" || BLOCKED_SUFFIXES.some((sfx) => s.endsWith(sfx))) {

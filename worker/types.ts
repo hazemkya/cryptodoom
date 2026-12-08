@@ -1,4 +1,5 @@
 import type { ProbeContainer } from "./container.ts";
+import type { ProbeCoordinator } from "./probe-coordinator.ts";
 
 export interface RateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -7,8 +8,8 @@ export interface RateLimitBinding {
 export interface Env {
   ASSETS: Fetcher;
   PROBE_CONTAINER: DurableObjectNamespace<ProbeContainer>;
+  PROBE_COORDINATOR: DurableObjectNamespace<ProbeCoordinator>;
   CHECK_IP_LIMITER: RateLimitBinding;
-  CHECK_HOST_LIMITER: RateLimitBinding;
 }
 
 export interface ScorePart {
@@ -67,6 +68,8 @@ export interface ProbeReport {
       supported: boolean;
       standard: string;
       error?: string;
+      /** Both attempts timed out; `supported` carries no information. */
+      inconclusive?: boolean;
     }>;
     classical_tls13_fallback_ok: boolean;
     classical_tls12_ok: boolean;
@@ -82,6 +85,8 @@ export interface ProbeReport {
     alt_svc?: string;
     handshake_ms: number;
     split_rollout_detected: boolean;
+    /** Checks that timed out twice; their booleans carry no information and are not scored. */
+    inconclusive_checks?: string[];
     ip_results?: Array<{
       ip: string;
       family: string;
