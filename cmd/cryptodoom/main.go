@@ -1,0 +1,253 @@
+// Command cryptodoom runs the cryptodoom post-quantum readiness probe locally,
+// with the same engine as the hosted checker, so it can reach private origins,
+// internal services, and SSH hosts the hosted checker refuses to scan.
+//
+//	cryptodoom check <host> [--allow-private] [--port N] [--ssh] [--no-mx] [--no-http3] [--no-oidc] [--no-dnssec] [--timeout D] [--json]
+//	cryptodoom ssh <target> [--allow-private] [--port N] [--timeout D] [--json]
+//
+// Exit status: 0 when the check completed (whatever the grade), 1 when the
+// target was invalid, blocked, or the probe failed, 2 on usage errors.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+
+	"cryptodoom/probe"
+)
+
+const usage = `Usage:
+  cryptodoom check <host> [flags]   TLS, certificates, HTTP/3, email MX, OIDC, DNSSEC (and SSH with --ssh)
+  cryptodoom ssh <target> [flags]   standalone SSH key exchange and host keys (target may be host:port)
+
+Flags may come before or after the host. Run "cryptodoom <command> -h" for flags.
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	cmd, rest := args[0], args[1:]
+	if cmd != "check" && cmd != "ssh" {
+		if cmd == "-h" || cmd == "--help" || cmd == "help" {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage)
+		return 2
+	}
+
+	fs := flag.NewFlagSet("cryptodoom "+cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	allowPrivate := fs.Bool("allow-private", false, "allow private, loopback and internal targets, IP literals, and any port")
+	port := fs.Int("port", 0, "port to check (default 443 for check, 22 for ssh; check needs --allow-private for ports other than 443)")
+	timeout := fs.Duration("timeout", 0, "overall probe budget (default 14s)")
+	asJSON := fs.Bool("json", false, "print the full report as JSON")
+	var withSSH, noMX, noHTTP3, noOIDC, noDNSSEC *bool
+	if cmd == "check" {
+		withSSH = fs.Bool("ssh", false, "also check SSH key exchange on port 22 of the same host")
+		noMX = fs.Bool("no-mx", false, "skip email MX STARTTLS checks")
+		noHTTP3 = fs.Bool("no-http3", false, "skip the HTTP/3 (QUIC) check")
+		noOIDC = fs.Bool("no-oidc", false, "skip OIDC discovery and JWKS checks")
+		noDNSSEC = fs.Bool("no-dnssec", false, "skip DNSSEC checks")
+	}
+
+	target, err := parseInterspersed(fs, rest)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 2
+	}
+
+	req := probe.Request{Host: target, Port: *port, AllowPrivate: *allowPrivate, Timeout: *timeout}
+	var report *probe.Report
+	if cmd == "ssh" {
+		req.Mode = "ssh"
+		report, err = probe.CheckSSH(ctx, req)
+	} else {
+		if req.Port == 0 {
+			req.Port = portFromTarget(target)
+		}
+		if req.Port != 0 && req.Port != 443 && !req.AllowPrivate {
+			fmt.Fprintf(stderr, "port %d needs --allow-private (public checks use port 443)\n", req.Port)
+			return 2
+		}
+		req.IncludeSSH = *withSSH
+		req.IncludeMX = enabled(!*noMX)
+		req.IncludeHTTP3 = enabled(!*noHTTP3)
+		req.IncludeOIDC = enabled(!*noOIDC)
+		req.IncludeDNSSEC = enabled(!*noDNSSEC)
+		report, err = probe.Check(ctx, req)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "cryptodoom: %v\n", err)
+		if (errors.Is(err, probe.ErrBlockedTarget) || errors.Is(err, probe.ErrInvalidHost)) && !*allowPrivate {
+			fmt.Fprintln(stderr, "If this is a private, internal, or loopback target, add --allow-private.")
+		}
+		return 1
+	}
+
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "cryptodoom: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	writeText(stdout, report)
+	return 0
+}
+
+// parseInterspersed parses flags that may appear before or after the single
+// positional target, which the standard flag package does not allow.
+func parseInterspersed(fs *flag.FlagSet, args []string) (string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return "", err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	switch len(positional) {
+	case 0:
+		return "", fmt.Errorf("missing target\n\n%s", usage)
+	case 1:
+		return positional[0], nil
+	default:
+		return "", fmt.Errorf("expected one target, got %q", positional)
+	}
+}
+
+// portFromTarget returns the port in host:port or [ipv6]:port, or 0.
+func portFromTarget(target string) int {
+	s := target
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndex(s, "@"); i >= 0 {
+		s = s[i+1:]
+	}
+	if strings.Count(s, ":") > 1 && !strings.HasPrefix(s, "[") {
+		return 0 // bare IPv6 literal
+	}
+	_, p, err := net.SplitHostPort(s)
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func enabled(b bool) *bool { return &b }
+
+func writeText(w io.Writer, r *probe.Report) {
+	fmt.Fprintf(w, "%s:%d  grade %s (%d/100)  %s\n", r.Host, r.Port, r.Grade, r.Score, r.StatusLabel)
+	fmt.Fprintf(w, "%s\n\n", r.Verdict)
+
+	if r.Mode == "ssh" {
+		writeSSH(w, r.SSH)
+	} else {
+		writeTLS(w, r)
+		if r.SSH != nil && r.SSH.Checked {
+			writeSSH(w, r.SSH)
+		}
+	}
+
+	if len(r.Findings) > 0 {
+		fmt.Fprintln(w, "\nFindings:")
+		for _, f := range r.Findings {
+			fmt.Fprintf(w, "  [%s] %s\n", strings.ToUpper(f.Label), f.Title)
+		}
+	}
+	if r.FixGoal != "" {
+		fmt.Fprintf(w, "\nNext: %s\n", r.FixGoal)
+	}
+}
+
+func writeTLS(w io.Writer, r *probe.Report) {
+	t := r.TLS
+	if !t.Reachable {
+		fmt.Fprintf(w, "TLS:              unreachable (%s)\n", t.Error)
+		return
+	}
+	timedOut := map[string]bool{}
+	for _, id := range t.InconclusiveChecks {
+		timedOut[id] = true
+	}
+	state := func(id string, yes bool, yesText, noText string) string {
+		switch {
+		case timedOut[id]:
+			return "unknown (timed out)"
+		case yes:
+			return yesText
+		default:
+			return noText
+		}
+	}
+	fmt.Fprintf(w, "Key exchange:     %s %s (%s)\n", t.Protocol, orNone(t.NegotiatedGroup), t.PQCLevel)
+	fmt.Fprintf(w, "Classical TLS1.3: %s\n", state(probe.CheckClassicalTLS13Fallback, t.ClassicalTLS13FallbackOK, "ok", "FAILED"))
+	fmt.Fprintf(w, "Legacy:           TLS1.0 %s, TLS1.1 %s, static RSA %s, middlebox drop %s\n",
+		state(probe.CheckTLS10, t.TLS10Accepted, "ACCEPTED", "off"),
+		state(probe.CheckTLS11, t.TLS11Accepted, "ACCEPTED", "off"),
+		state(probe.CheckStaticRSA, t.StaticRSAAccepted, "ACCEPTED", "off"),
+		state(probe.CheckPQClientHelloDrop, t.MiddleboxMTUDrop, "DETECTED", "no"))
+	if c := r.Certificates.Leaf; c != nil {
+		fmt.Fprintf(w, "Certificate:      %s %s leaf, %d-day lifetime, verified=%t\n", c.PublicKeyAlgorithm, c.KeyBitsOrCurve, c.LifetimeDays, r.Certificates.Verified)
+	}
+	if t.EdgeProvider != "" {
+		fmt.Fprintf(w, "Edge:             %s (origin not checked)\n", t.EdgeProvider)
+	}
+	if len(t.InconclusiveChecks) > 0 {
+		fmt.Fprintf(w, "Not confirmed:    %s (timed out twice, not scored)\n", strings.Join(t.InconclusiveChecks, ", "))
+	}
+}
+
+func writeSSH(w io.Writer, s *probe.SSHResult) {
+	if s == nil || !s.Reachable {
+		msg := "unreachable"
+		if s != nil && s.Error != "" {
+			msg += " (" + s.Error + ")"
+		}
+		fmt.Fprintf(w, "SSH:              %s\n", msg)
+		return
+	}
+	fmt.Fprintf(w, "SSH key exchange: %s (pq=%t, classical fallback=%t)\n", orNone(s.NegotiatedKEX), s.IsPQKEX, s.ClassicalFallbackOK)
+	fmt.Fprintf(w, "SSH host key:     %s\n", orNone(s.HostKeyAlgorithm))
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}
