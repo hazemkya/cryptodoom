@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cryptodoom/probe"
+	"github.com/hazemkya/cryptodoom/probe"
 )
 
 const usage = `Usage:

@@ -86,4 +86,4 @@ openssl s_client -connect <host>:443 -servername <host> -tls1_2 -brief </dev/nul
 openssl s_client -connect <host>:443 -servername <host> -tls1_2 -cipher kRSA -brief </dev/null
 ```
 
-For public hosts, also run `GET https://cryptodoom.hazem.sa/api/v1/check?host=<host>`; for internal origins, run `go run ./cmd/cryptodoom check <host> --allow-private`.
+For public hosts, also run `GET https://cryptodoom.hazem.sa/api/v1/check?host=<host>`; for internal origins, run `go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest check <host> --allow-private`.
