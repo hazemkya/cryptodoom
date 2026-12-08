@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"cryptodoom/probe"
+	"github.com/hazemkya/cryptodoom/probe"
 )
 
 type problemDetail struct {
