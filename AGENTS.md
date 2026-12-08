@@ -53,7 +53,7 @@ someone else's product.
 
 - Install JS dependencies: `pnpm install`
 - Run all tests and typechecks: `pnpm test` (`go test -race ./...`, `pnpm test:worker`, `pnpm test:ui`, `pnpm test:guides`, `pnpm typecheck`)
-- Run local Go CLI against a host: `go run ./cmd/cryptodoom check <host> [--allow-private] [--ssh] [--json]`
+- Run local Go CLI against a host: `go run ./cmd/cryptodoom check <host> [--allow-private] [--port N] [--ssh] [--no-mx] [--json]`, or a standalone SSH host: `go run ./cmd/cryptodoom ssh <target[:port]> [--allow-private] [--json]` (exit 0 = check completed, 1 = target invalid/blocked or probe failed, 2 = usage)
 - Run local Cloudflare dev server: `pnpm dev`
 - Deploy Worker + Go 1.27 Container to Cloudflare (`cryptodoom.hazem.sa`): `pnpm run deploy`
 - Usage report (Analytics Engine, needs `CLOUDFLARE_ACCOUNT_ID` + an Account Analytics Read `CLOUDFLARE_API_TOKEN`): `pnpm usage [surfaces|daily|checks|guides|mcp|clients|countries] [--days N] [--all]`
