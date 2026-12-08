@@ -597,6 +597,19 @@ func detectEdgeProvider(h http.Header) string {
 	}
 }
 
+// p256CACutoff is when Chrome (v164+) plans to stop trusting any chain with an ECDSA P-256
+// CA key, with no grandfathering; Edge plans the same "by" that date (Chrome Root Program on
+// the CCADB public list and the Microsoft Edge blog, both 4 December 2026). Chrome says the
+// date could move earlier.
+var p256CACutoff = time.Date(2027, time.March, 15, 0, 0, 0, 0, time.UTC)
+
+// Values of CertificateResult.P256Cutoff.
+const (
+	P256CutoffNone    = "none"
+	P256CutoffRenewal = "renewal"
+	P256CutoffBreaks  = "breaks"
+)
+
 func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.Time) CertificateResult {
 	res := CertificateResult{}
 	if len(peerCerts) == 0 {
@@ -636,6 +649,7 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 
 	var p256CAs []string
 	var weakSigs []string
+	leafValidAtCutoff := true
 	allStrongInterim := true
 	allNonRootPQ := len(activeChain) > 0
 	nonRootCount := 0
@@ -655,6 +669,7 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 			res.Leaf = &cp
 			res.LeafLifetimeDays = summary.LifetimeDays
 			res.DaysUntilExpiry = int(c.NotAfter.Sub(now).Hours() / 24)
+			leafValidAtCutoff = !c.NotAfter.Before(p256CACutoff)
 			res.MeetsCurrentSC081 = summary.LifetimeDays <= 200
 			res.MeetsMar2027SC081 = summary.LifetimeDays <= 100
 		}
@@ -688,6 +703,14 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 	res.HasPQSignature = nonRootCount > 0 && allNonRootPQ
 	res.P256CASubjects = p256CAs
 	res.ChromeP256CutoffRisk = res.HasP256CA
+	switch {
+	case !res.HasP256CA:
+		res.P256Cutoff = P256CutoffNone
+	case leafValidAtCutoff:
+		res.P256Cutoff = P256CutoffBreaks
+	default:
+		res.P256Cutoff = P256CutoffRenewal
+	}
 	res.WeakSignatureAlgorithms = weakSigs
 	res.InterimStrengthOK = res.Verified && !res.HasP256CA && len(weakSigs) == 0 && allStrongInterim
 

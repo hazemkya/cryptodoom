@@ -78,7 +78,8 @@
     "meets_current_sc081": true,
     "meets_mar2027_sc081": true,
     "interim_strength_ok": false,
-    "chrome_p256_cutoff_risk": false
+    "chrome_p256_cutoff_risk": false,
+    "p256_cutoff": "none"
   },
   "findings": [
     {

@@ -156,6 +156,10 @@ type CertificateResult struct {
 	MeetsMar2027SC081       bool          `json:"meets_mar2027_sc081"`
 	InterimStrengthOK       bool          `json:"interim_strength_ok"`
 	ChromeP256CutoffRisk    bool          `json:"chrome_p256_cutoff_risk"`
+	// P256Cutoff says what the Chrome/Edge ECDSA P-256 CA cutoff (p256CACutoff) does to
+	// this chain: P256CutoffNone, P256CutoffRenewal (the served leaf expires before the
+	// cutoff, so only its renewal must avoid a P-256 CA) or P256CutoffBreaks.
+	P256Cutoff              string        `json:"p256_cutoff"`
 	WeakSignatureAlgorithms []string      `json:"weak_signature_algorithms,omitempty"`
 }
 
