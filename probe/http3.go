@@ -56,6 +56,10 @@ func probeHTTP3(
 	clState, clMs, clErr := dialQUICOnce(ctx, udpNet, bindAddr, targetAddr, host, []tls.CurveID{tls.X25519, tls.CurveP256}, 3500*time.Millisecond)
 
 	res.ClassicalFallbackOK = clErr == nil
+	// A lone PQ timeout may be the prober's own slowness; confirm before calling it fragmentation.
+	if pqErr != nil && clErr == nil && isTimeoutErr(pqErr) {
+		pqState, pqMs, pqErr = dialQUICOnce(ctx, udpNet, bindAddr, targetAddr, host, nil, retryTimeout)
+	}
 
 	if pqErr == nil {
 		res.Reachable = true

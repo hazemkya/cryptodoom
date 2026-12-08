@@ -7,6 +7,7 @@ import {
   normalizeGuidePath,
   prefersMarkdown,
   problemResponse,
+  rateLimitKey,
   validatePublicHost,
   validatePublicSSHTarget,
 } from "./validation.ts";
@@ -399,4 +400,87 @@ test("usage: records errors and never breaks a response when the write fails", a
   const broken = { USAGE: { writeDataPoint: () => { throw new Error("dataset down"); } } };
   const ok = await app.request("/api/v1/check", {}, broken);
   assert.equal(ok.status, 200);
+});
+
+test("rateLimitKey groups IPv6 clients by /64 and leaves IPv4 alone", () => {
+  assert.equal(rateLimitKey("203.0.113.7"), "203.0.113.7");
+  assert.equal(rateLimitKey("2001:db8:aa:bb::1"), "2001:db8:aa:bb::/64");
+  assert.equal(rateLimitKey("2001:0db8:00aa:00bb:ffff:1:2:3"), "2001:db8:aa:bb::/64");
+  assert.equal(rateLimitKey("2001:db8:aa:bc::1"), "2001:db8:aa:bc::/64");
+  assert.equal(rateLimitKey("::ffff:203.0.113.7"), "203.0.113.7");
+  assert.equal(rateLimitKey("2001:db8::1"), "2001:db8::/64");
+  assert.equal(rateLimitKey("unknown"), "unknown");
+});
+
+test("validatePublicSSHTarget gives every spelling of one IPv6 address the same target", () => {
+  const spellings = ["2606:4700:4700::1111", "2606:4700:4700:0::1111", "2606:4700:4700:0000:0000:0000:0000:1111"];
+  for (const raw of spellings) {
+    const res = validatePublicSSHTarget(raw);
+    assert.equal(res.ok, true, raw);
+    if (res.ok) assert.equal(res.host, "2606:4700:4700::1111", raw);
+  }
+  const zeros = validatePublicSSHTarget("2001:4860:0:0:1:0:0:8888");
+  assert.equal(zeros.ok && zeros.host, "2001:4860::1:0:0:8888");
+  const mapped = validatePublicSSHTarget("::ffff:1.1.1.1");
+  assert.equal(mapped.ok && mapped.host, "1.1.1.1");
+});
+
+test("formatReportMarkdown marks timed-out checks as unknown, not as failed or off", () => {
+  const md = formatReportMarkdown({
+    schema_version: "1.0",
+    host: "slow.example.com",
+    port: 443,
+    checked_at: "2026-12-08T10:00:00Z",
+    duration_ms: 9000,
+    resolved_ips: [],
+    grade: "A",
+    score: 96,
+    status: "ready",
+    status_label: "Ready",
+    tone: "pass",
+    verdict: "",
+    fix_goal: "",
+    breakdown: {
+      traffic_encryption: { score: 60, max: 60, detail: "" },
+      certificate_chain: { score: 36, max: 40, detail: "" },
+    },
+    tls: {
+      reachable: true,
+      protocol: "TLSv1.3",
+      offered_pq_group: "X25519MLKEM768 (0x11EC)",
+      is_pq_hybrid: true,
+      is_browser_default_pq: true,
+      pqc_level: "hybrid_mlkem768",
+      classical_tls13_fallback_ok: false,
+      classical_tls12_ok: true,
+      middlebox_mtu_drop: false,
+      hello_retry_request: false,
+      tls10_accepted: false,
+      tls11_accepted: false,
+      static_rsa_accepted: false,
+      draft_kyber_accepted: false,
+      cdn_edge_only: false,
+      handshake_ms: 40,
+      split_rollout_detected: false,
+      inconclusive_checks: ["classical_tls13_fallback", "tls10"],
+    },
+    certificates: {
+      verified: true,
+      has_p256_ca: false,
+      has_pq_signature: false,
+      leaf_lifetime_days: 45,
+      days_until_expiry: 30,
+      meets_current_sc081: true,
+      meets_mar2027_sc081: true,
+      interim_strength_ok: true,
+      chrome_p256_cutoff_risk: false,
+    },
+    findings: [],
+    compliance_profiles: {},
+    openssl_verify_commands: [],
+  });
+  assert.match(md, /Classical TLS 1\.3 fallback:\*\* UNKNOWN \(timed out\)/);
+  assert.doesNotMatch(md, /FAILED/);
+  assert.match(md, /TLS 1\.0=UNKNOWN \(timed out\), TLS 1\.1=off/);
+  assert.match(md, /Not confirmed \(timed out twice, not scored\):\*\* classical_tls13_fallback, tls10/);
 });

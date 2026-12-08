@@ -66,43 +66,69 @@ type ScorePart struct {
 }
 
 type TLSResult struct {
-	Reachable                bool            `json:"reachable"`
-	Error                    string          `json:"error,omitempty"`
-	Protocol                 string          `json:"protocol,omitempty"`
-	CipherSuite              string          `json:"cipher_suite,omitempty"`
-	OfferedPQGroup           string          `json:"offered_pq_group"`
-	NegotiatedGroup          string          `json:"negotiated_group,omitempty"`
-	NegotiatedGroupID        string          `json:"negotiated_group_id,omitempty"`
+	Reachable                    bool            `json:"reachable"`
+	Error                        string          `json:"error,omitempty"`
+	Protocol                     string          `json:"protocol,omitempty"`
+	CipherSuite                  string          `json:"cipher_suite,omitempty"`
+	OfferedPQGroup               string          `json:"offered_pq_group"`
+	NegotiatedGroup              string          `json:"negotiated_group,omitempty"`
+	NegotiatedGroupID            string          `json:"negotiated_group_id,omitempty"`
 	IsPQHybrid                   bool            `json:"is_pq_hybrid"`
 	IsBrowserDefaultPQ           bool            `json:"is_browser_default_pq"`
 	ServerPrefersClassicalOverPQ bool            `json:"server_prefers_classical_over_pq"`
 	PQCLevel                     string          `json:"pqc_level"`
-	SupportedPQGroups        []GroupProbe    `json:"supported_pq_groups"`
-	ClassicalTLS13FallbackOK bool            `json:"classical_tls13_fallback_ok"`
-	ClassicalTLS12OK         bool            `json:"classical_tls12_ok"`
-	MiddleboxMTUDrop         bool            `json:"middlebox_mtu_drop"`
-	HelloRetryRequest        bool            `json:"hello_retry_request"`
-	TLS10Accepted            bool            `json:"tls10_accepted"`
-	TLS11Accepted            bool            `json:"tls11_accepted"`
-	StaticRSAAccepted        bool            `json:"static_rsa_accepted"`
-	DraftKyberAccepted       bool            `json:"draft_kyber_accepted"`
-	MTCTrustAnchorsSupported bool            `json:"mtc_trust_anchors_supported"`
-	CDNEdgeOnly              bool            `json:"cdn_edge_only"`
-	EdgeProvider             string          `json:"edge_provider,omitempty"`
-	EdgeCaveat               string          `json:"edge_caveat,omitempty"`
-	AltSvc                   string          `json:"alt_svc,omitempty"`
-	HandshakeMs              int64           `json:"handshake_ms"`
-	IPResults                []IPProbeResult `json:"ip_results,omitempty"`
-	SplitRolloutDetected     bool            `json:"split_rollout_detected"`
+	SupportedPQGroups            []GroupProbe    `json:"supported_pq_groups"`
+	ClassicalTLS13FallbackOK     bool            `json:"classical_tls13_fallback_ok"`
+	ClassicalTLS12OK             bool            `json:"classical_tls12_ok"`
+	MiddleboxMTUDrop             bool            `json:"middlebox_mtu_drop"`
+	HelloRetryRequest            bool            `json:"hello_retry_request"`
+	TLS10Accepted                bool            `json:"tls10_accepted"`
+	TLS11Accepted                bool            `json:"tls11_accepted"`
+	StaticRSAAccepted            bool            `json:"static_rsa_accepted"`
+	DraftKyberAccepted           bool            `json:"draft_kyber_accepted"`
+	MTCTrustAnchorsSupported     bool            `json:"mtc_trust_anchors_supported"`
+	CDNEdgeOnly                  bool            `json:"cdn_edge_only"`
+	EdgeProvider                 string          `json:"edge_provider,omitempty"`
+	EdgeCaveat                   string          `json:"edge_caveat,omitempty"`
+	AltSvc                       string          `json:"alt_svc,omitempty"`
+	HandshakeMs                  int64           `json:"handshake_ms"`
+	IPResults                    []IPProbeResult `json:"ip_results,omitempty"`
+	SplitRolloutDetected         bool            `json:"split_rollout_detected"`
+	// InconclusiveChecks lists checks that timed out twice. Their booleans above carry
+	// no information and scoring ignores them.
+	InconclusiveChecks []string `json:"inconclusive_checks,omitempty"`
+}
+
+// Check IDs reported in TLSResult.InconclusiveChecks.
+const (
+	CheckClassicalTLS13Fallback = "classical_tls13_fallback"
+	CheckClassicalTLS12         = "classical_tls12"
+	CheckTLS10                  = "tls10"
+	CheckTLS11                  = "tls11"
+	CheckStaticRSA              = "static_rsa"
+	CheckDraftKyber             = "draft_kyber"
+	CheckPQClientHelloDrop      = "pq_clienthello_drop"
+	CheckPQGroupPrefix          = "pq_group:"
+)
+
+func (t TLSResult) inconclusive(id string) bool {
+	for _, c := range t.InconclusiveChecks {
+		if c == id {
+			return true
+		}
+	}
+	return false
 }
 
 type GroupProbe struct {
-	Name       string `json:"name"`
-	CodePoint  string `json:"code_point"`
-	Supported  bool   `json:"supported"`
-	Standard   string `json:"standard"`
-	Error      string `json:"error,omitempty"`
-	LatencyMs  int64  `json:"latency_ms,omitempty"`
+	Name      string `json:"name"`
+	CodePoint string `json:"code_point"`
+	Supported bool   `json:"supported"`
+	Standard  string `json:"standard"`
+	Error     string `json:"error,omitempty"`
+	LatencyMs int64  `json:"latency_ms,omitempty"`
+	// Inconclusive means both attempts timed out; Supported carries no information.
+	Inconclusive bool `json:"inconclusive,omitempty"`
 }
 
 type IPProbeResult struct {
@@ -238,6 +264,6 @@ type Finding struct {
 }
 
 type ComplianceVerdict struct {
-	Status  string `json:"status"` // aligned, interim, action_required
+	Status  string `json:"status"` // aligned, interim, inconclusive, action_required
 	Summary string `json:"summary"`
 }
