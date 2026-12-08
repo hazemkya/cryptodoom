@@ -2,10 +2,6 @@
   Cache-Control: public, max-age=31536000, immutable
   X-Content-Type-Options: nosniff
 
-/assets/brands/*
-  Cache-Control: public, max-age=31536000, immutable
-  X-Content-Type-Options: nosniff
-
 /assets/skull-points.v1.bin
   Cache-Control: public, max-age=31536000, immutable
   X-Content-Type-Options: nosniff

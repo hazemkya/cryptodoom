@@ -1,13 +1,12 @@
 /**
  * cryptodoom — Core Client Controller (Zero External Dependencies)
- * - Single-source constants for /llms.txt path and Grok Build display label
+ * - Single-source constant for the /llms.txt path
  * - Direct-copy agent prompt controls (top-right pill, checker results, and guides index)
  * - Optimistic SWR checker cache, live probe telemetry, in-place refresh, and impact lock-in
  * - Filterable guides ledger, scroll-spy TOC, and quiet WCAG 2.2.2 motion toggle
  */
 
 export const LLMS_PATH = '/llms.txt';
-export const GROK_BUILD_LABEL = 'Grok Build';
 export const DEFAULT_ORIGIN = 'https://cryptodoom.hazem.sa';
 
 const PAUSE_STORAGE_KEY = 'cryptodoom:motion-paused';
@@ -268,10 +267,6 @@ function syncFixPrompt(opts = {}) {
     const el = document.getElementById(id);
     if (el) el.setAttribute('data-copy-text', prompt);
   }
-
-  document.querySelectorAll('[data-grok-build-alt]').forEach((img) => {
-    img.setAttribute('alt', GROK_BUILD_LABEL);
-  });
 }
 
 // --- 2. Accessible Direct Copy Controls ---

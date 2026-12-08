@@ -40,9 +40,7 @@ SOFTWARE.
 Open Font License 1.1. The copyright notices and full licence are in
 `public/assets/fonts/OFL.txt`.
 
-## Trademarks
-
-`public/assets/brands/` contains the logos of Anthropic (Claude), Anysphere
-(Cursor), and OpenAI. They are used only to name the coding agents a reader can
-paste instructions into, remain the trademarks of their owners, and are not
-covered by this repository's MIT licence.
+Earlier commits (the former `prototype/` folder and older `public/assets/fonts/`)
+also bundled Bodoni Moda, IBM Plex Sans, IM Fell French Canon, Instrument Serif,
+Martian Mono and Nunito. Each is licensed by its copyright holders under the same
+SIL Open Font License 1.1, whose full text is in `public/assets/fonts/OFL.txt`.

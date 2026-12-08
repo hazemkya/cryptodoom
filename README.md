@@ -41,12 +41,16 @@ go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest check internal.examp
 go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest ssh 10.0.0.5:2222 --allow-private
 ```
 
-Add `--json` for the full report. Run `cryptodoom check -h` for all flags. Exit
+Or install it with `go install github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest`.
+Add `--json` for the full report, and run `cryptodoom check -h` for all flags. Exit
 status is 0 when the check completed (an unreachable host still yields a
 report), 1 when the target was invalid or blocked or the probe failed, and 2 on
 usage errors.
 
 ## Develop
+
+Needs Go 1.27+, Node.js 24+, pnpm, OpenSSL 3.5+, Python 3 with `cryptography`
+(for the guide tests), and Docker for `pnpm dev`.
 
 ```sh
 pnpm install
