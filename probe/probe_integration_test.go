@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,13 @@ import (
 func generateTestCertChain(t *testing.T, caCurve elliptic.Curve, leafCurve elliptic.Curve) (tls.Certificate, []*x509.Certificate) {
 	t.Helper()
 	now := time.Now()
+	return generateTestCertChainValid(t, caCurve, leafCurve, now.Add(-time.Hour), now.Add(45*24*time.Hour))
+}
+
+// generateTestCertChainValid issues a localhost leaf valid from leafNotBefore to leafNotAfter
+// under a self-signed test CA that covers that whole window.
+func generateTestCertChainValid(t *testing.T, caCurve elliptic.Curve, leafCurve elliptic.Curve, leafNotBefore, leafNotAfter time.Time) (tls.Certificate, []*x509.Certificate) {
+	t.Helper()
 
 	caKey, err := ecdsa.GenerateKey(caCurve, rand.Reader)
 	if err != nil {
@@ -30,8 +38,8 @@ func generateTestCertChain(t *testing.T, caCurve elliptic.Curve, leafCurve ellip
 	caTmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "Test CA"},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(365 * 24 * time.Hour),
+		NotBefore:             leafNotBefore.Add(-time.Hour),
+		NotAfter:              leafNotAfter.Add(365 * 24 * time.Hour),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
@@ -54,8 +62,8 @@ func generateTestCertChain(t *testing.T, caCurve elliptic.Curve, leafCurve ellip
 		Subject:      pkix.Name{CommonName: "localhost"},
 		DNSNames:     []string{"localhost"},
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
-		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(45 * 24 * time.Hour),
+		NotBefore:    leafNotBefore,
+		NotAfter:     leafNotAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -301,5 +309,57 @@ func TestProbeLocalMockSSHServer(t *testing.T) {
 	}
 	if len(rep.OpenSSLVerifyCommands) < 2 {
 		t.Fatalf("expected OpenSSH verification commands, got %+v", rep.OpenSSLVerifyCommands)
+	}
+}
+
+func TestP256CACutoffUsesLeafExpiry(t *testing.T) {
+	issued := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name         string
+		leafNotAfter time.Time
+		want         string
+		wantGrade    string
+	}{
+		{"expires before the cutoff", time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC), P256CutoffRenewal, "B"},
+		{"expires one second before the cutoff", p256CACutoff.Add(-time.Second), P256CutoffRenewal, "B"},
+		{"expires exactly at the cutoff", p256CACutoff, P256CutoffBreaks, "F"},
+		{"outlives the cutoff", issued.Add(200 * 24 * time.Hour), P256CutoffBreaks, "F"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, chain := generateTestCertChainValid(t, elliptic.P256(), elliptic.P256(), issued, tc.leafNotAfter)
+			audit := auditCertificateChain(chain, "localhost", issued.Add(24*time.Hour))
+			if !audit.HasP256CA || audit.P256Cutoff != tc.want {
+				t.Fatalf("got has_p256_ca=%v p256_cutoff=%q, want true %q", audit.HasP256CA, audit.P256Cutoff, tc.want)
+			}
+
+			// Score the real audit. The test CA is not in the system roots, so treat the
+			// chain as trusted: this test is about the cutoff, not chain building.
+			audit.Verified = true
+			audit.MeetsMar2027SC081 = true
+			r := &Report{
+				Host: "localhost",
+				Port: 443,
+				TLS: TLSResult{
+					Reachable:                true,
+					Protocol:                 "TLSv1.3",
+					NegotiatedGroup:          "X25519MLKEM768",
+					IsPQHybrid:               true,
+					IsBrowserDefaultPQ:       true,
+					PQCLevel:                 "hybrid_mlkem768",
+					ClassicalTLS13FallbackOK: true,
+				},
+				Certificates: audit,
+			}
+			scoreReport(r)
+			if r.Grade != tc.wantGrade || (tc.want == P256CutoffRenewal && !strings.Contains(r.Breakdown.CertificateChain.Detail, tc.leafNotAfter.Format("2 January 2006"))) {
+				t.Fatalf("got grade=%s cert detail=%q, want %s", r.Grade, r.Breakdown.CertificateChain.Detail, tc.wantGrade)
+			}
+		})
+	}
+
+	_, p384Chain := generateTestCertChainValid(t, elliptic.P384(), elliptic.P256(), issued, issued.Add(200*24*time.Hour))
+	if got := auditCertificateChain(p384Chain, "localhost", issued.Add(24*time.Hour)).P256Cutoff; got != P256CutoffNone {
+		t.Fatalf("P-384 CA chain: got p256_cutoff=%q, want %q", got, P256CutoffNone)
 	}
 }

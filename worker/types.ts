@@ -127,6 +127,7 @@ export interface ProbeReport {
     meets_mar2027_sc081: boolean;
     interim_strength_ok: boolean;
     chrome_p256_cutoff_risk: boolean;
+    p256_cutoff: "none" | "renewal" | "breaks";
     weak_signature_algorithms?: string[];
   };
   http3?: {
