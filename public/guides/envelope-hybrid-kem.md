@@ -1,12 +1,12 @@
 # Guide: Envelope & Application Hybrid KEMs (NIST SP 800-227, HPKE, X-Wing)
 
-Standards referenced:
+Standards and drafts referenced:
 - **NIST FIPS 203** (`ML-KEM-768` commercial default; `ML-KEM-1024` for CNSA 2.0)
 - **NIST SP 800-227** (Recommendations for Key-Encapsulation Mechanisms & hybrid combiners)
 - **IETF RFC 9180 + `draft-ietf-hpke-pq`** (Post-Quantum & Hybrid HPKE)
-- **IETF CFRG `draft-connolly-cfrg-xwing-kem`** (X-Wing standalone `ML-KEM-768 + X25519` hybrid KEM)
+- **`draft-connolly-cfrg-xwing-kem`** (X-Wing standalone `ML-KEM-768 + X25519` hybrid KEM; an individual Internet-Draft, not endorsed by the IETF and not a standard)
 
-Application-layer encryption (file recipients, database column encryption, secrets managers, messaging envelopes, `age`/OpenPGP) accounted for **23% (5 of 22)** of `PQCMigrate-Bench` tasks. Most failures came from **inventing custom combiners**, **forgetting FIPS 203 implicit rejection**, and **missing key/ciphertext serialization & CLI entrypoints**.
+Application-layer encryption made up 4 of the 22 `PQCMigrate-Bench` tasks (file recipients in `age`/Kage, OpenPGP encryption in rPGP, and messaging in MLS++); one agent's `age` patch failed the project's command-line test script. The benchmark's one combiner bug was in SSH: SSH.NET combined the shared secrets with the wrong hash (see the SSH guide). This guide covers that mistake for application code (**never invent a custom combiner**) along with **FIPS 203 implicit rejection**.
 
 ## 1. Critical Rule: Never Invent a Custom Hybrid Combiner
 
@@ -68,7 +68,7 @@ If you use raw `ML-KEM-768` (`crypto/mlkem` in Go 1.24+, `crypto.encapsulate`/`d
 
 ## 4. Exact Byte Sizes & Serialization Checklist
 
-Before changing code, audit every database column, Protobuf/JSON/CBOR codec, fixed-size buffer, and CLI script (`PQCMigrate-Bench` showed only 55–64% pass rates on key encoding):
+Before changing code, audit every database column, Protobuf/JSON/CBOR codec, fixed-size buffer, and CLI script (in `PQCMigrate-Bench` the two models passed only 6 and 7 of 11 key-encoding component variants, 55–64%):
 
 | Primitive | Public key | Ciphertext | Shared secret | Private seed |
 | :--- | :---: | :---: | :---: | :---: |

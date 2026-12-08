@@ -9,7 +9,7 @@ Standards referenced:
 The #1 trap in Rust services (`axum`, `hyper-rustls`, `reqwest`, `tonic`, `tokio-rustls`, `quinn`) is pinning `rustls` to the `ring` crypto provider:
 - **`ring` does NOT implement ML-KEM / `X25519MLKEM768`.**
 - **`aws-lc-rs` (default provider in `rustls` 0.23+)** implements hardware-accelerated `X25519MLKEM768` and classical fallback.
-- **Important 2026 update (`rustls` `0.23.48+`):** `rustls` now prefers **`X25519MLKEM768` by default** whenever `aws_lc_rs` is active. The older `prefer-post-quantum` Cargo feature is now an **obsolete no-op** — upgrade to `rustls = "0.23.48"` (or newer) and remove `prefer-post-quantum` rather than relying on older `0.23.22` tutorials.
+- **Important 2026 update (`rustls` `0.23.48+`):** `rustls` now prefers **`X25519MLKEM768` by default** whenever `aws_lc_rs` is active. The older `prefer-post-quantum` Cargo feature now **has no effect beyond enabling `aws_lc_rs`** — upgrade to `rustls = "0.23.48"` (or newer) and remove `prefer-post-quantum` rather than relying on older `0.23.22` tutorials.
 
 ### Audit `Cargo.toml` and `Cargo.lock`
 ```sh
@@ -61,7 +61,7 @@ Check ecosystem crate features carefully so outbound HTTP/QUIC clients also nego
 ## 2. Application ML-KEM & ML-DSA in Rust
 
 - **Never implement ML-KEM or ML-DSA from scratch** (constant-time guarantees cannot be validated by unit tests).
-- Prefer **`aws-lc-rs`** (FIPS-validated C/asm backend already in your `rustls` dependency tree) or the audited **RustCrypto** crates (`ml-kem`, `ml-dsa`, `slh-dsa`) paired with a standardized hybrid combiner (`x-wing` / HPKE per `/guides/envelope-hybrid-kem.md`).
+- Prefer **`aws-lc-rs`** (C/asm backend already in your `rustls` dependency tree; FIPS-validated only when built with its `fips` feature). The **RustCrypto** crates (`ml-kem`, `ml-dsa`, `slh-dsa`) are not independently audited, so use them only if `aws-lc-rs` is unavailable, paired with a published hybrid combiner (X-Wing or HPKE, both still Internet-Drafts, per `/guides/envelope-hybrid-kem.md`).
 - **Always pair ML-KEM with AEAD** (`aes-gcm`, `chacha20poly1305`, or `aws_lc_rs::aead`) because FIPS 203 implicit rejection returns a pseudorandom shared secret on corrupted 1,088-byte ciphertexts without returning `Err`.
 
 ## 3. Mandatory Verification Gate

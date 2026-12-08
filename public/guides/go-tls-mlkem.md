@@ -24,13 +24,22 @@ while remaining secure if either X25519 or ML-KEM-768 holds.
 - **Go 1.26+** — enables `tls.SecP256r1MLKEM768` and `tls.SecP384r1MLKEM1024` by default (controlled by `GODEBUG=tlssecpmlkem=0`), adds `crypto/mlkem/mlkemtest` for derandomized KAT testing, and adds stdlib `crypto/hpke` (`hpke.MLKEM768X25519()`, `hpke.MLKEM768P256()`, `hpke.MLKEM1024P384()`).
 - **Go 1.27+ (recommended)** — adds native `crypto/mldsa` (FIPS 204), `crypto/x509` ML-DSA certificate support, and TLS 1.3 signature schemes `tls.MLDSA44`, `tls.MLDSA65`, and `tls.MLDSA87`.
 
+**The `go.mod` `go` line, not the toolchain, decides the TLS defaults.** Go applies the
+old GODEBUG defaults when the main module's `go` line is older than the release that
+changed them: `X25519MLKEM768` is on by default only with `go 1.24` or later
+(otherwise `tlsmlkem=0`), and `SecP256r1MLKEM768` / `SecP384r1MLKEM1024` only with
+`go 1.26` or later (otherwise `tlssecpmlkem=0`). In a workspace, the `go.work` `go` line
+decides instead. Unless a `GODEBUG` setting or `godebug` line overrides it, a module that
+says `go 1.23` offers no ML-KEM even when built with Go 1.27. Raise the `go` line along
+with the toolchain.
+
 ## Step 1: Audit `go.mod` and every `tls.Config`
 
 Search the repository for:
-- `go ` version directive in `go.mod` and CI/Dockerfile toolchains.
+- `go ` version directive in `go.mod` (it sets the TLS defaults: `go 1.24`+ for `X25519MLKEM768`, `go 1.26`+ for the SecP hybrids), `godebug` lines in `go.mod`/`go.work`, `//go:debug` directives, and CI/Dockerfile toolchains.
 - Every `&tls.Config{...}` literal (both **servers** and **outbound `http.Client` / `tls.Dial` clients**).
 - Hardcoded certificate or SPKI pins (CA rotation off ECDSA P-256 before 15 March 2027 will break pinned clients).
-- Any `GODEBUG` setting containing `tlsmlkem=0` or `tlssecpmlkem=0` (disables ML-KEM hybrid groups when `CurvePreferences` is `nil`; note that starting in Go 1.27, an explicit `CurvePreferences` list overrides these `GODEBUG` flags).
+- Any `GODEBUG` setting containing `tlsmlkem=0` or `tlssecpmlkem=0`, set explicitly or implied by an older `go.mod` `go` line (disables ML-KEM hybrid groups when `CurvePreferences` is `nil`; note that starting in Go 1.27, an explicit `CurvePreferences` list overrides these `GODEBUG` flags).
 
 Watch for the two most common silent blockers in Go codebases:
 1. **Pinned `CurvePreferences`:** Setting `CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}`
@@ -54,13 +63,13 @@ tlsConfig := &tls.Config{
 
 ### After (recommended — unpinned defaults, preserves TLS 1.2 fallback)
 
-Leave `CurvePreferences: nil` so Go 1.24–1.27+ automatically enables `tls.X25519MLKEM768` first alongside Go 1.26+'s `tls.SecP256r1MLKEM768` / `tls.SecP384r1MLKEM1024` and classical fallbacks (`X25519`, `P-256`, `P-384`, `P-521`), while keeping `MinVersion: tls.VersionTLS12` so existing TLS 1.2 clients do not break (only raise `MinVersion` to `tls.VersionTLS13` in controlled environments where no TLS 1.2 peers exist):
+Leave `CurvePreferences: nil` so Go automatically enables `tls.X25519MLKEM768` first (with a `go 1.24`+ line in `go.mod`) alongside `tls.SecP256r1MLKEM768` / `tls.SecP384r1MLKEM1024` (with a `go 1.26`+ line) and classical fallbacks (`X25519`, `P-256`, `P-384`, `P-521`), while keeping `MinVersion: tls.VersionTLS12` so existing TLS 1.2 clients do not break (only raise `MinVersion` to `tls.VersionTLS13` in controlled environments where no TLS 1.2 peers exist):
 
 ```go
 tlsConfig := &tls.Config{
     MinVersion: tls.VersionTLS12, // Keep TLS 1.2 for compatibility; TLS 1.3 is negotiated by default
-    // CurvePreferences left nil: Go 1.24+ automatically prefers X25519MLKEM768,
-    // Go 1.26+ adds SecP256r1MLKEM768 & SecP384r1MLKEM1024, plus classical fallbacks.
+    // CurvePreferences left nil: with go.mod at go 1.24+, Go prefers X25519MLKEM768;
+    // at go 1.26+ it adds SecP256r1MLKEM768 & SecP384r1MLKEM1024, plus classical fallbacks.
 }
 ```
 
@@ -136,11 +145,12 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error)
 > hash `sharedKey` with classical ECDH yourself (naive combiners without binding
 > public keys and ciphertexts break security proofs and cause cross-implementation
 > mismatches). If you need hybrid application-layer key wrapping, use a
-> standardized construction per **NIST SP 800-227**—in **Go 1.26+**, use stdlib
+> construction that follows **NIST SP 800-227**—in **Go 1.26+**, stdlib
 > `crypto/hpke` (`hpke.MLKEM768X25519()`, `hpke.MLKEM768P256()`,
-> `hpke.MLKEM1024P384()`), or **X-Wing** (`draft-connolly-cfrg-xwing-kem`), CFRG
-> hybrid KEMs (`draft-irtf-cfrg-hybrid-kems`), or **HPKE** (RFC 9180 +
-> `draft-ietf-hpke-pq`) backed by published test vectors.
+> `hpke.MLKEM1024P384()`)—or a published draft with test vectors: **X-Wing**
+> (`draft-connolly-cfrg-xwing-kem`, an individual Internet-Draft with no formal IETF
+> standing), CFRG hybrid KEMs (`draft-irtf-cfrg-hybrid-kems`), or **HPKE-PQ**
+> (RFC 9180 + `draft-ietf-hpke-pq`). None of these drafts is a standard yet.
 
 ## Step 4: Verify the migration
 
@@ -164,7 +174,7 @@ complete, non-truncated test output before reporting done:
    ```
 
 2. **Verify classical backward compatibility (TLS 1.3 and TLS 1.2):**
-   Run explicit fallback tests using (a) a classical TLS 1.3 client (`CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}`) and (b) a TLS 1.2 client (`MaxVersion: tls.VersionTLS12`) if your service keeps `MinVersion: tls.VersionTLS12`.
+   Run explicit fallback tests using (a) classical TLS 1.3 clients offering only `tls.X25519`, only `tls.CurveP256`, and only `tls.CurveP384` (keep P-384 in your fallback: Mozilla recommends it where hybrid PQ is unavailable) and (b) a TLS 1.2 client (`MaxVersion: tls.VersionTLS12`) if your service keeps `MinVersion: tls.VersionTLS12`.
 3. **Cross-implementation / KAT & negative-input tests for `crypto/mlkem` (and `crypto/mldsa`):**
    Do not rely solely on a local `Decapsulate(Encapsulate(pk))` round-trip.
    Validate against **NIST ACVP / KAT vectors** (`crypto/mlkem/mlkemtest` in Go 1.26+ provides derandomized encapsulation for KAT testing) or an independent implementation
@@ -172,8 +182,10 @@ complete, non-truncated test output before reporting done:
    ciphertexts are rejected, tampered 1,088-byte ciphertexts fail AEAD
    decryption, and (when adding `crypto/mldsa`) empty, truncated, extended, or
    mutated signatures are rejected.
-4. **Check `GODEBUG`:** Confirm `tlsmlkem=0` and `tlssecpmlkem=0` are absent from environment files,
-   systemd units, Dockerfiles, and Kubernetes manifests.
+4. **Check `go.mod` and `GODEBUG`:** Confirm the main module's `go` line (or the `go.work` line in a workspace) is `go 1.24` or later
+   (`go 1.26` or later for the SecP hybrids), and that `tlsmlkem=0` and `tlssecpmlkem=0` are absent
+   from environment files, systemd units, Dockerfiles, Kubernetes manifests, `godebug` lines in
+   `go.mod`/`go.work`, and `//go:debug` directives.
 5. **Live handshake verification (OpenSSL 3.5+ — run both probes):**
    ```sh
    # 1) Confirm hybrid PQ negotiation (also test SecP384r1MLKEM1024 / SecP256r1MLKEM768 separately if enabled)
@@ -189,11 +201,12 @@ complete, non-truncated test output before reporting done:
 ## What this guide does NOT finish
 
 - **Public WebPKI certificates:** Public CAs and browsers are transitioning to
-  **Merkle Tree Certificates (MTCs)** targeting ~2027 rather than X.509 ML-DSA
-  chains. Enabling `X25519MLKEM768` secures session confidentiality today, but
+  **Merkle Tree Certificates (MTCs)** rather than X.509 ML-DSA chains (Chrome and
+  Edge plan to support MTCs from early 2027). Enabling `X25519MLKEM768` secures session confidentiality today, but
   check that your current CA chain does **not** rely on an ECDSA P-256 CA
   (Chrome plans to stop trusting these on 15 March 2027, Edge by then; use
-  P-384 or RSA-3072+ interim chains).
+  P-384 or RSA-3072+ interim chains, and move your own leaf key off P-256 as
+  Chrome and Edge urge).
 - **Private PKI & application digital signatures (JWTs, webhooks, release signing):**
   With Go 1.27+, you can migrate private PKI and application signing directly
   using stdlib `crypto/mldsa` (FIPS 204 `ML-DSA-65`: public key 1,952 bytes,

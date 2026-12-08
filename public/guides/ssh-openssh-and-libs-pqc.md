@@ -5,7 +5,7 @@ Standards referenced:
 - **NIST FIPS 203** (`ML-KEM-768` / `ML-KEM-1024`) and **NIST FIPS 204** (`ML-DSA`)
 - **OpenSSH 10.6** (`ssh-mldsa44-ed25519` composite host/user authentication)
 
-SSH represented **27% (6 of 22)** of real-world tasks in `PQCMigrate-Bench` and surfaced the highest-severity interop and verification failures (including custom combiner bugs that passed all internal unit tests yet failed against OpenSSH). Follow this guide in order: **key exchange first, host/user authentication second, cross-implementation verification always.**
+SSH represented **27% (6 of 22)** of real-world tasks in `PQCMigrate-Bench` and surfaced interop and verification failures (including a key-exchange combiner bug that passed all 33 existing regression tests yet failed against OpenSSH). Follow this guide in order: **key exchange first, host/user authentication second, cross-implementation verification always.**
 
 ## 1. OpenSSH 10.6+ Servers & Clients
 
@@ -19,8 +19,8 @@ KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256,ecd
 ```
 
 ### Hybrid host & user authentication keys (`ssh-mldsa44-ed25519`)
-- OpenSSH 10.6 (October 2026) standardized Category 2 hybrid **`ssh-mldsa44-ed25519`** (dropping the experimental 10.4–10.5 `@openssh.com` suffix) and enables it by default once keys exist.
-- **Upgrade hazard:** Before upgrading from OpenSSH 10.4–10.5 to 10.6, remove any experimental `ssh-mldsa44-ed25519@openssh.com` keys and config lines so `sshd` starts cleanly, then regenerate keys with 10.6:
+- OpenSSH 10.6 (October 2026) dropped the experimental 10.4–10.5 `@openssh.com` suffix from Category 2 hybrid **`ssh-mldsa44-ed25519`** (specified in the IETF Internet-Draft `draft-ietf-sshm-composite-sigs`) and adds it to the default algorithm lists once keys exist (last in host-key preference, so a client that also accepts classical host keys still picks those).
+- **Upgrade hazard:** Before upgrading from OpenSSH 10.4–10.5 to 10.6, remove or regenerate any experimental `ssh-mldsa44-ed25519@openssh.com` keys and config lines (10.6 no longer recognises those names, so config lines naming them fail `sshd -t`), then generate keys with 10.6:
 
 ```sh
 # Generate hybrid host key alongside existing Ed25519 host key (preserving classical fallback)
@@ -39,12 +39,12 @@ HostKey /etc/ssh/ssh_host_ed25519_key
 
 Validate with `sudo sshd -t` before restarting `sshd`.
 
-## 2. Go `golang.org/x/crypto/ssh` (v0.42+ / v0.60+)
+## 2. Go `golang.org/x/crypto/ssh` (v0.38+ / v0.60+)
 
 Version requirements:
-- **Go 1.24–1.25:** `golang.org/x/crypto` **v0.42+** enables `mlkem768x25519-sha256` KEX by default.
+- **Go 1.24–1.25:** `golang.org/x/crypto` **v0.38.0+** (built with Go 1.24+) enables `mlkem768x25519-sha256` KEX by default.
 - **Go 1.26+:** Required by `golang.org/x/crypto` **v0.60.0+** (`go 1.26.0` in its `go.mod`).
-- **Go 1.27+ (without `fips140v1.0`):** Required for ML-DSA & composite `ssh-mldsa44-ed25519` host/user keys in `x/crypto/ssh` (on Go < 1.27, ML-DSA key APIs return `errMLDSAUnsupported`).
+- **Go 1.27+ (without `fips140v1.0`):** Required for ML-DSA & composite `ssh-mldsa44-ed25519` host/user keys in `x/crypto/ssh` (on Go < 1.27, ML-DSA key APIs return an error matching `errors.Is(err, errors.ErrUnsupported)`).
 
 Key migration points:
 - `ssh.KeyExchangeMLKEM768X25519` (`"mlkem768x25519-sha256"`) is **enabled and first by default** when `Config.KeyExchanges` is left `nil`.
@@ -63,9 +63,9 @@ cfg := &ssh.ClientConfig{
 
 ## 3. Other SSH Libraries (AsyncSSH, SSH.NET, Apache MINA SSHD, Russh)
 
-1. **Never roll a custom `mlkem768x25519-sha256` key-derivation combiner.** Per RFC 10042, the combined secret is `SHA-256(mlkem768_shared_secret || x25519_shared_secret)` (exact raw byte concatenation — **do NOT pre-hash** the ML-KEM shared secret with SHA3-256 or wrap it as an SSH `mpint`!). In `PQCMigrate-Bench`, an agent pre-hashed the ML-KEM shared secret in `SSH.NET`, passed 33/33 internal tests, and failed 0/1 against real OpenSSH.
+1. **Never roll a custom `mlkem768x25519-sha256` key-derivation combiner.** Per RFC 10042, the combined secret is `SHA-256(mlkem768_shared_secret || x25519_shared_secret)` (exact raw byte concatenation — **do NOT pre-hash** the ML-KEM shared secret with SHA3-256), and K is encoded as an SSH `string`, **not** an `mpint`, when computing the exchange hash H. In `PQCMigrate-Bench`, an agent hashed the ML-KEM shared secret with SHA3-256 in `SSH.NET`, passed all 33 existing regression tests, and failed the single interop test against OpenSSH.
 2. **Preserve classical fallback:** Always keep `curve25519-sha256` / `ecdh-sha2-nistp256` after `mlkem768x25519-sha256` in default KEX order.
-3. **Host-key & signature negative validation:** Explicitly test rejecting empty, truncated, extended, wrong-algorithm, and 1-bit-flipped host/user signatures (both models in `PQCMigrate-Bench` failed malformed-signature verification checks on `x/crypto/ssh` ML-DSA, and GPT-6.2 Sol achieved only a 33–40% pass rate across signing and verification components).
+3. **Host-key & signature negative validation:** Explicitly test rejecting empty, truncated, extended, wrong-algorithm, and 1-bit-flipped host/user signatures (both models in `PQCMigrate-Bench` failed the `x/crypto/ssh` ML-DSA checks that reject malformed signatures, and across the benchmark GPT-6.2 Sol passed 1 of 3 signing and 2 of 5 signature-verification component variants, GLM 5.3 Flash 2 of 3 and 3 of 5).
 4. **Escalate custom protocol redesigns:** If an unmaintained SSH library lacks ML-KEM primitives or requires rewriting transport framing/state machines, stop and recommend upgrading the library or terminating SSH via OpenSSH 10.6+ / a supported proxy rather than implementing primitives from scratch.
 
 ## 4. Mandatory Verification Gate

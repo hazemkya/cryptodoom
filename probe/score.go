@@ -65,20 +65,20 @@ func scoreReport(r *Report) {
 		trafficNotes = append(trafficNotes, "Negotiated RFC 10024 hybrid X25519MLKEM768 (0x11EC)")
 	case "hybrid_secp_mlkem":
 		kexPts = 35
-		trafficNotes = append(trafficNotes, fmt.Sprintf("Negotiated FIPS/CNSA hybrid %s (%s), but not browser-default X25519MLKEM768", r.TLS.NegotiatedGroup, r.TLS.NegotiatedGroupID))
+		trafficNotes = append(trafficNotes, fmt.Sprintf("Negotiated NIST-curve hybrid %s (%s), but not browser-default X25519MLKEM768", r.TLS.NegotiatedGroup, r.TLS.NegotiatedGroupID))
 		findings = append(findings, Finding{
 			ID:       "tls-non-browser-default-pq",
 			Severity: "warn",
 			Label:    "Warning",
 			Impact:   "-10 pts",
 			Title:    fmt.Sprintf("Hybrid PQ active (%s), but browser-default X25519MLKEM768 missing", r.TLS.NegotiatedGroup),
-			Detail:   "Server supports a standardized NIST/CNSA ML-KEM hybrid group, which protects compatible FIPS/CNSA clients, but major browsers offer X25519MLKEM768 (0x11EC) by default on 1-RTT. Enable X25519MLKEM768 alongside your FIPS hybrid group.",
+			Detail:   "Server supports a standardized NIST-curve ML-KEM hybrid group (RFC 10024 SecP256r1MLKEM768 or SecP384r1MLKEM1024), which protects compatible FIPS clients; only the ML-KEM-1024 group is relevant to CNSA 2.0. Major browsers offer X25519MLKEM768 (0x11EC) by default on 1-RTT. Enable X25519MLKEM768 alongside your NIST-curve hybrid group.",
 			FixHref:  "/guide/go-tls-mlkem/",
 			FixLabel: "Go TLS & ML-KEM guide",
 			RefHref:  "/guides/openssl-tls-mlkem.md",
 			RefLabel: "OpenSSL 3.5 / nginx config",
 		})
-		fixActions = append(fixActions, "enable browser-default TLS 1.3 X25519MLKEM768 alongside existing FIPS ML-KEM groups (preserving classical fallback)")
+		fixActions = append(fixActions, "enable browser-default TLS 1.3 X25519MLKEM768 alongside existing NIST-curve ML-KEM groups (preserving classical fallback)")
 	case "pure_mlkem":
 		kexPts = 25
 		trafficNotes = append(trafficNotes, "Negotiated pure MLKEM1024 (0x0202) without browser-default hybrid X25519MLKEM768")
@@ -210,11 +210,11 @@ func scoreReport(r *Report) {
 			Label:    "Fail",
 			Impact:   "-10 pts",
 			Title:    "Classical TLS 1.3 fallback failed",
-			Detail:   "Server rejected a classical X25519 / P-256 TLS 1.3 ClientHello. Unmigrated browsers, CLIs, and API clients will fail to connect. Leave Go CurvePreferences unpinned or include X25519:P-256 alongside ML-KEM.",
+			Detail:   "Server rejected a classical X25519 / P-256 TLS 1.3 ClientHello. Unmigrated browsers, CLIs, and API clients will fail to connect. Keep a classical TLS 1.3 fallback alongside ML-KEM that includes X25519, P-256, and P-384 (Mozilla recommends P-384 where hybrid PQ is unavailable); in Go, leave CurvePreferences unpinned.",
 			FixHref:  "/guide/go-tls-mlkem/",
 			FixLabel: "Go TLS & ML-KEM guide",
 		})
-		fixActions = append(fixActions, "restore classical X25519/P-256 TLS 1.3 fallback alongside ML-KEM")
+		fixActions = append(fixActions, "restore classical TLS 1.3 fallback (X25519, P-256, and P-384) alongside ML-KEM")
 	}
 	if r.TLS.MiddleboxMTUDrop {
 		hygienePts -= 10
@@ -291,7 +291,7 @@ func scoreReport(r *Report) {
 	p256Subjects := strings.Join(r.Certificates.P256CASubjects, ", ")
 	leafExpiry := leafExpiryDate(r.Certificates.Leaf)
 	cutoffDate := p256CACutoff.Format("2 January 2006")
-	cutoffPolicy := fmt.Sprintf("Chrome (v164+) plans to stop trusting any certificate chain with an ECDSA P-256 CA key from %s, and Edge by that date, with no grandfathering (both announced 4 December 2026); Chrome says the date could move earlier.", cutoffDate)
+	cutoffPolicy := fmt.Sprintf("Chrome (v164+) plans to stop trusting publicly trusted certificate chains with an ECDSA P-256 CA key from %s, and Edge by that date, with no grandfathering (Chrome announced 3 December 2026, Edge 4 December 2026); Chrome says the date could move earlier. Both also urge moving your own leaf key off ECDSA P-256.", cutoffDate)
 
 	switch {
 	case !r.Certificates.Verified:
@@ -510,7 +510,7 @@ func scoreReport(r *Report) {
 				Label:    "Warning",
 				Impact:   "SSH",
 				Title:    "Deprecated OpenSSH 10.4 and 10.5 experimental @openssh.com ML-DSA algorithm advertised",
-				Detail:   "Found " + strings.Join(r.SSH.LegacyExperimentalDrafts, ", ") + ". OpenSSH 10.6 standardized ssh-mldsa44-ed25519 and drops the experimental @openssh.com names.",
+				Detail:   "Found " + strings.Join(r.SSH.LegacyExperimentalDrafts, ", ") + ". OpenSSH 10.6 dropped the experimental @openssh.com suffix (ssh-mldsa44-ed25519, IETF draft-ietf-sshm-composite-sigs) and no longer recognises the old names.",
 				FixHref:  "/llms.txt",
 				FixLabel: "OpenSSH 10.6 guidance",
 			})
@@ -522,7 +522,7 @@ func scoreReport(r *Report) {
 				Label:    "Warning",
 				Impact:   "SSH",
 				Title:    "SSH negotiated classical key exchange (" + nonEmpty(r.SSH.NegotiatedKEX, "unknown") + ")",
-				Detail:   "Upgrade to OpenSSH 10.6 (or Go x/crypto/ssh v0.42+) to enable RFC 10042 hybrid mlkem768x25519-sha256 by default.",
+				Detail:   "Upgrade to OpenSSH 10.6 (or Go golang.org/x/crypto/ssh v0.38.0+ built with Go 1.24+) to enable RFC 10042 hybrid mlkem768x25519-sha256 by default.",
 				FixHref:  "/llms.txt",
 				FixLabel: "SSH migration guidance",
 			})
@@ -700,23 +700,27 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 		}
 	}
 
-	// 2. EU / UK / APAC (BSI TR-02102-1 & ANSSI hybrid mandate; Australia ASD ISM 2030 cutoff)
+	// 2. EU / UK / APAC (BSI TR-02102-1 & ANSSI hybrid recommendations; Australia ASD ISM 2030 cutoff).
+	// The ASD ISM wording was checked against the December 2026 ISM release,
+	// https://www.cyber.gov.au/ism/latest/guidelines-for-cryptography (EdDSA and ML-DSA-44
+	// not approved; ML-KEM-768, ML-DSA-65, AES-128/192, SHA-224/256 and classical public-key
+	// algorithms not approved beyond 2030); recheck after each ISM release.
 	switch {
 	case r.TLS.IsPQHybrid && cleanHygiene && cleanCert && unconfirmed:
 		profiles["eu_uk_au"] = inconclusiveVerdict(r)
 	case r.TLS.IsPQHybrid && cleanHygiene && cleanCert:
 		profiles["eu_uk_au"] = ComplianceVerdict{
 			Status:  "interim",
-			Summary: "Hybrid ML-KEM key exchange satisfies BSI/ANSSI hybrid guidance; plan PQC certificates before Australia ASD ISM's 2030 classical cutoff.",
+			Summary: "Hybrid ML-KEM key exchange follows BSI and ANSSI hybrid recommendations. Australia's ASD ISM stops approving ML-KEM-768, ML-DSA-65, and classical public-key algorithms after 2030 and does not recommend hybrids, so Australian systems need ML-KEM-1024 and ML-DSA-87 by then.",
 		}
 	default:
 		profiles["eu_uk_au"] = ComplianceVerdict{
 			Status:  "action_required",
-			Summary: "BSI/ANSSI mandate hybrid PQC (ANSSI ends non-PQC certifications in 2027) and Australia ASD ISM disallows classical public-key crypto by end-2030.",
+			Summary: "BSI and ANSSI recommend hybrid PQC (ANSSI aims to require PQC for products entering its qualification scheme from 2027), and Australia's ASD ISM stops approving classical public-key algorithms after 2030.",
 		}
 	}
 
-	// 3. US Federal / NSS (CNSA 2.0 Jan 2027 acquisition gate: Category 5 ML-KEM-1024)
+	// 3. US National Security Systems (CNSA 2.0 Jan 2027 acquisition gate: Category 5 ML-KEM-1024)
 	hasCat5 := hasSupportedGroup(r.TLS.SupportedPQGroups, "SecP384r1MLKEM1024") || hasSupportedGroup(r.TLS.SupportedPQGroups, "MLKEM1024")
 	cat5Unknown := !hasCat5 && (r.TLS.inconclusive(CheckPQGroupPrefix+"SecP384r1MLKEM1024") || r.TLS.inconclusive(CheckPQGroupPrefix+"MLKEM1024"))
 	switch {
@@ -730,7 +734,7 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	default:
 		profiles["us_cnsa2"] = ComplianceVerdict{
 			Status:  "action_required",
-			Summary: "CNSA 2.0 (new acquisitions 1 Jan 2027) requires Category 5 ML-KEM-1024 (SecP384r1MLKEM1024 or MLKEM1024), AES-256, SHA-384+, and ML-DSA-87.",
+			Summary: "CNSA 2.0 (US National Security Systems; new acquisitions from 1 Jan 2027) requires Category 5 ML-KEM-1024 (SecP384r1MLKEM1024 or MLKEM1024), AES-256, SHA-384+, and ML-DSA-87.",
 		}
 	}
 

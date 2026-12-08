@@ -25,7 +25,7 @@ Keep `TLSv1.2` alongside `TLSv1.3` unless you control every client and explicitl
 ### Default group behavior by OpenSSL version
 - **OpenSSL 3.5 / 3.6:** Leaving groups unset enables `X25519MLKEM768` by default alongside classical groups.
 - **OpenSSL 4.0 / 4.1+:** Leaving groups unset enables `X25519MLKEM768` and `SecP256r1MLKEM768` by default, but **not** `SecP384r1MLKEM1024`.
-- **When configuring explicitly:** Put `X25519MLKEM768` first (browser 1-RTT default), include `SecP384r1MLKEM1024` and `SecP256r1MLKEM768` for FIPS/CNSA peers, and keep classical curves (`secp384r1:X25519:prime256v1`) so unmigrated clients still connect cleanly.
+- **When configuring explicitly:** Put `X25519MLKEM768` first (browser 1-RTT default), include `SecP384r1MLKEM1024` and `SecP256r1MLKEM768` for FIPS peers (only `SecP384r1MLKEM1024` is relevant to CNSA 2.0), and keep classical curves (`secp384r1:X25519:prime256v1`) so unmigrated clients still connect cleanly.
 
 ### nginx (built against OpenSSL 3.5+ / 4.x)
 
@@ -54,11 +54,11 @@ global
 
 ### Envoy (BoringSSL)
 
-Envoy uses BoringSSL, which supports `X25519MLKEM768`. Avoid setting restrictive `ecdh_curves` overrides in `CommonTlsContext.tls_params`; if configured explicitly, place `X25519MLKEM768` ahead of `X25519` and `P-256`, and set `tls_minimum_protocol_version: TLSv1_2`.
+Envoy uses BoringSSL, which supports `X25519MLKEM768`. **Envoy 1.40+** adds `X25519MLKEM768` to its default ECDH curves, so leave `ecdh_curves` in `CommonTlsContext.tls_params` unset there. **On Envoy 1.33–1.39** (1.34+ for FIPS builds) it is opt-in: set `ecdh_curves: [X25519MLKEM768, X25519, P-256]` explicitly. Envoy 1.32 and earlier bundle a BoringSSL that does not know the `X25519MLKEM768` name, so upgrade. Either way, set `tls_minimum_protocol_version: TLSv1_2`.
 
-### Caddy & Traefik (Go 1.24–1.27+ `crypto/tls`)
+### Caddy & Traefik (Go `crypto/tls`)
 
-Both inherit Go's unpinned `crypto/tls` defaults (`X25519MLKEM768` by default in **Go 1.24+**, plus `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` by default in **Go 1.26+**). Compile with **Go 1.24+** (prefer **Go 1.26 / 1.27+**), remove any custom `curves` restriction in `Caddyfile` or `curvePreferences` in Traefik `TLSOption`, and verify `GODEBUG` does not set `tlsmlkem=0` or `tlssecpmlkem=0`.
+**Traefik** inherits Go's unpinned `crypto/tls` defaults (`X25519MLKEM768` from Go 1.24, plus `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` from Go 1.26) and (from v3.8.1, v3.7.21, and v2.11.65) logs a warning if `curvePreferences` in a `TLSOption` lists no post-quantum group; remove any custom `curvePreferences` restriction. **Caddy** pins its own default list (`X25519MLKEM768`, `X25519`, P-256) and cannot offer the SecP hybrids. Its default list has no P-384, so if a P-384 classical fallback matters, set `curves x25519mlkem768 x25519 secp256r1 secp384r1` in the `Caddyfile`; otherwise leave `curves` unset. For both, use a current release built with Go 1.24+ and verify `GODEBUG` does not set `tlsmlkem=0` or `tlssecpmlkem=0`.
 
 ## 3. Middlebox MTU Sizing & Certificate Chain Hygiene
 
