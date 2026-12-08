@@ -688,8 +688,9 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 			Summary: fmt.Sprintf("Server offers ML-KEM-1024 key exchange (CNSA 2.0 Category 5), but no ML-DSA-87 host key (offers %s), which CNSA 2.0 requires for signatures.", nonEmpty(strings.Join(advHostKeys, ", "), "unknown")),
 		}
 	default:
+		// ML-KEM-768 hybrids (or ML-KEM-1024 alongside weak algorithms) are not CNSA 2.0, as on TLS.
 		profiles["us_cnsa2"] = ComplianceVerdict{
-			Status:  "interim",
+			Status:  "action_required",
 			Summary: "CNSA 2.0 NSS acquisitions require Category 5 (ML-KEM-1024 / ML-DSA-87) starting 1 Jan 2027; commercial OpenSSH defaults use Category 3 mlkem768x25519-sha256.",
 		}
 	}

@@ -94,13 +94,13 @@ func TestSSHComplianceProfiles(t *testing.T) {
 	openSSH106HostKeys := []string{"ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-512", "ssh-mldsa44-ed25519"}
 	cat5KEX := []string{"mlkem1024nistp384-sha384", "mlkem768x25519-sha256", "curve25519-sha256"}
 
-	t.Run("OpenSSH 10.6 defaults: EU/UK/AU interim with the Australian caveats, CNSA 2.0 interim", func(t *testing.T) {
+	t.Run("OpenSSH 10.6 defaults: EU/UK/AU interim with the Australian caveats, CNSA 2.0 action required", func(t *testing.T) {
 		p := sshServer("mlkem768x25519-sha256", "ssh-ed25519", openSSH106KEX, openSSH106HostKeys)
 		eu := p["eu_uk_au"]
 		if eu.Status != "interim" || strings.Contains(eu.Summary, "BSI") || !strings.Contains(eu.Summary, "Ed25519") || !strings.Contains(eu.Summary, "ML-KEM-768") {
 			t.Fatalf("eu_uk_au: got %+v", eu)
 		}
-		if got := p["us_cnsa2"]; got.Status != "interim" || !strings.Contains(got.Summary, "Category 3") {
+		if got := p["us_cnsa2"]; got.Status != "action_required" || !strings.Contains(got.Summary, "Category 3") {
 			t.Fatalf("us_cnsa2: got %+v", got)
 		}
 	})
