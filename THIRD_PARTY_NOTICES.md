@@ -44,3 +44,11 @@ Earlier commits (the former `prototype/` folder and older `public/assets/fonts/`
 also bundled Bodoni Moda, IBM Plex Sans, IM Fell French Canon, Instrument Serif,
 Martian Mono and Nunito. Each is licensed by its copyright holders under the same
 SIL Open Font License 1.1, whose full text is in `public/assets/fonts/OFL.txt`.
+
+## Trademarks
+
+`public/assets/brands/` contains the logos of Anthropic (Claude), OpenAI
+(ChatGPT) and Anysphere (Cursor, shown for Grok Build). They are used only to
+name the coding agents a reader can paste instructions into, remain the
+trademarks of their owners, and are not covered by this repository's MIT
+licence.
