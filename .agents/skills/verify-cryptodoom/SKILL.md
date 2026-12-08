@@ -37,6 +37,8 @@ Run after `pnpm run deploy`:
 
 ```sh
 BASE="https://cryptodoom.hazem.sa"
+# Tag our traffic so `pnpm usage` leaves it out of visitor reports.
+curl() { command curl -A "cryptodoom-verify/1" "$@"; }
 curl -sf "$BASE/health"
 curl -sfI -H "Accept: text/markdown" "$BASE/" | grep -iE 'content-type: text/markdown|vary:.*accept'
 curl -sfI -H "Accept: text/markdown" "$BASE/guide" | grep -iE 'content-type: text/markdown|vary:.*accept'
@@ -51,6 +53,8 @@ curl -sf -X POST "$BASE/mcp" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | grep -q 'check_domain'
 ```
+
+Usage analytics: Workers Logs (dashboard → Workers → cryptodoom → Logs) should show the requests above, and within a few minutes `pnpm usage --all` should list `check_api`, `mcp`, and `health` rows tagged with the `cryptodoom-verify/1` user agent (`pnpm usage clients --all`).
 
 ## 4. Honesty Rule
 

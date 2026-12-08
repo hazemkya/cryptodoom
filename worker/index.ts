@@ -1,10 +1,11 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { ProbeContainer } from "./container.ts";
 import { formatReportMarkdown } from "./markdown.ts";
 import { buildMcpHandler } from "./mcp.ts";
 import { coordinatorName, ProbeCoordinator, type ProbeJob, type ProbeOutcome } from "./probe-coordinator.ts";
 import type { Env, ProbeReport } from "./types.ts";
+import { type AppEnv, recordCheck, usageMiddleware } from "./usage.ts";
 import {
   prefersMarkdown,
   problemResponse,
@@ -31,7 +32,10 @@ const postSSHSchema = z.object({
   format: z.enum(["json", "md", "markdown"]).optional(),
 });
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<AppEnv>();
+
+// Outermost, so it measures the whole request and sees the final response, including onError.
+app.use("*", usageMiddleware());
 
 // Baseline security headers on every Worker-served response.
 app.use("*", async (c, next) => {
@@ -42,6 +46,7 @@ app.use("*", async (c, next) => {
 });
 
 app.onError((err, c) => {
+  console.error(JSON.stringify({ event: "unhandled_error", path: new URL(c.req.url).pathname, error: err.stack ?? String(err) }));
   if (new URL(c.req.url).pathname.startsWith("/api/")) {
     return problemResponse(500, "internal-error", "Internal Server Error", err.message || "Unexpected error.");
   }
@@ -56,12 +61,23 @@ app.get("/health", (c) =>
   }),
 );
 
-async function executeProbe(
-  env: Env,
-  clientIP: string,
-  job: ProbeJob,
-  refresh: boolean,
-): Promise<ProbeOutcome> {
+// Runs a probe for any surface (API or MCP) and records the check in usage analytics.
+async function executeProbe(c: Context<AppEnv>, job: ProbeJob, refresh: boolean): Promise<ProbeOutcome> {
+  const started = Date.now();
+  const res = await runProbe(c.env, getClientIP(c.req.raw), job, refresh);
+  const durationMs = Date.now() - started;
+  if (res.ok) {
+    recordCheck(c, { mode: job.mode, outcome: res.report.grade, cache: res.cached ? "HIT" : "MISS", status: 200, durationMs });
+  } else {
+    recordCheck(c, { mode: job.mode, outcome: res.slug, cache: "", status: res.status, durationMs });
+    if (res.status >= 500) {
+      console.error(JSON.stringify({ event: "probe_failed", mode: job.mode, status: res.status, slug: res.slug, detail: res.detail }));
+    }
+  }
+  return res;
+}
+
+async function runProbe(env: Env, clientIP: string, job: ProbeJob, refresh: boolean): Promise<ProbeOutcome> {
   try {
     return await coordinate(env, clientIP, job, refresh);
   } catch (err) {
@@ -143,10 +159,7 @@ function formatProbeResponse(
 }
 
 async function handleCheckRequest(
-  c: {
-    req: { raw: Request; url: string; query(name: string): string | undefined };
-    env: Env;
-  },
+  c: Context<AppEnv>,
   rawHost: string | undefined,
   includeSSH: boolean,
   refresh: boolean,
@@ -157,12 +170,7 @@ async function handleCheckRequest(
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const result = await executeProbe(
-    c.env,
-    getClientIP(c.req.raw),
-    { mode: "web", host: valid.host, includeSSH },
-    refresh,
-  );
+  const result = await executeProbe(c, { mode: "web", host: valid.host, includeSSH }, refresh);
 
   if (!result.ok) {
     return problemResponse(
@@ -178,10 +186,7 @@ async function handleCheckRequest(
 }
 
 async function handleSSHRequest(
-  c: {
-    req: { raw: Request; url: string; query(name: string): string | undefined };
-    env: Env;
-  },
+  c: Context<AppEnv>,
   rawTarget: string | undefined,
   rawPort: number | string | undefined,
   refresh: boolean,
@@ -192,12 +197,7 @@ async function handleSSHRequest(
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const result = await executeProbe(
-    c.env,
-    getClientIP(c.req.raw),
-    { mode: "ssh", host: valid.host, port: valid.port },
-    refresh,
-  );
+  const result = await executeProbe(c, { mode: "ssh", host: valid.host, port: valid.port }, refresh);
 
   if (!result.ok) {
     return problemResponse(
@@ -313,19 +313,18 @@ app.all("/api/*", () =>
 // Stateless Remote MCP endpoint (/mcp) for AI coding agents.
 app.all("/mcp", async (c) => {
   const origin = new URL(c.req.url).origin;
-  const clientIP = getClientIP(c.req.raw);
   const handler = buildMcpHandler(
     c.env,
     origin,
     async ({ refresh, ...target }) => {
-      const res = await executeProbe(c.env, clientIP, { mode: "web", ...target }, refresh);
+      const res = await executeProbe(c, { mode: "web", ...target }, refresh);
       if (!res.ok) {
         return { ok: false, status: res.status, detail: res.detail };
       }
       return { ok: true, report: res.report, cached: res.cached };
     },
     async ({ refresh, ...target }) => {
-      const res = await executeProbe(c.env, clientIP, { mode: "ssh", ...target }, refresh);
+      const res = await executeProbe(c, { mode: "ssh", ...target }, refresh);
       if (!res.ok) {
         return { ok: false, status: res.status, detail: res.detail };
       }
