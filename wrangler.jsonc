@@ -21,7 +21,12 @@
       "class_name": "ProbeContainer",
       "image": "./Dockerfile",
       "instance_type": "lite",
-      "max_instances": 2
+      "max_instances": 2,
+      "observability": {
+        "logs": {
+          "enabled": true
+        }
+      }
     }
   ],
   "durable_objects": {
