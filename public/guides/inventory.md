@@ -8,8 +8,8 @@ permitted past 2035).
 
 Following **NSA Advisory PP-26-4956** (December 2026, directing NSS operators
 to inventory elliptic curves outside P-384/P-521 and EdDSA, analyzed by
-cryptographers as pointing to 256-bit ECC), **Chrome and Edge stop trusting
-ECDSA P-256 CA keys on 15 March 2027** (Firefox has no hard cutoff yet but
+cryptographers as pointing to 256-bit ECC), **Chrome plans to stop trusting
+ECDSA P-256 CA keys on 15 March 2027, and Edge by that date** (Firefox has no hard cutoff yet but
 prioritized P-384 ahead of X25519/P-256 for classical fallback; Safari has not
 announced a cutoff).
 
@@ -19,7 +19,7 @@ announced a cutoff).
 | :--- | :--- | :--- | :--- |
 | Ephemeral key exchange | TLS ECDHE (`X25519`, `P-256`, `P-384`), QUIC, SMTP STARTTLS, SSH `curve25519`, IKEv2 DH | Vulnerable to harvest-now, decrypt-later | **1 (Urgent)** |
 | Static key wrapping / KEM | RSA-OAEP, ECIES, HPKE classical KEM, `age` / OpenPGP recipients | Vulnerable to harvest-now, decrypt-later | **1 (Urgent)** |
-| Public CA chains & pins | ECDSA P-256 intermediate/root CAs, hardcoded SPKI/cert pins, DANE TLSA pins | **Chrome/Edge distrust P-256 CAs on 15 Mar 2027** | **1 (Immediate if P-256 CA or pinned)** |
+| Public CA chains & pins | ECDSA P-256 intermediate/root CAs, hardcoded SPKI/cert pins, DANE TLSA pins | **Chrome/Edge plan to distrust P-256 CAs on 15 Mar 2027** | **1 (Immediate if P-256 CA or pinned)** |
 | Digital signatures | RSA-PSS/PKCS1v15, ECDSA, Ed25519, JWT `RS256`/`ES256`, SSH host/user keys, code signing | Vulnerable once quantum computers exist (256-bit ECC flagged for priority audit) | **2 (Plan dual-verify cutover)** |
 | Symmetric encryption | AES-128/256-GCM, ChaCha20-Poly1305 | **NIST IR 8547:** AES-128 & AES-256 approved (ChaCha20-Poly1305 is IETF RFC 8439, quantum-resistant for non-FIPS TLS). **CNSA 2.0 (NSS):** AES-256 required (AES-128 disallowed). | Keep (replace 3DES/RC4 only; upgrade AES-128 only for CNSA 2.0) |
 | Cryptographic hashes | SHA-256, SHA-384, SHA-512, SHA-3 | **NIST IR 8547:** SHA-256+ approved. **CNSA 2.0 (NSS):** SHA-384/512 required (SHA-256 disallowed). | Keep (replace SHA-1/MD5/SHA-224 only; upgrade SHA-256 only for CNSA 2.0) |

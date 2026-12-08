@@ -166,9 +166,9 @@
                 <span>Browser cutoff</span>
               </span>
               <p class="timeline-action">
-                Chrome and Edge stop trusting ECDSA P-256 CA keys, and public
-                TLS leaf lifetimes drop to 100 days. Reissue under P-384 or
-                RSA-3072+.
+                Chrome plans to stop trusting ECDSA P-256 CA keys (Edge by
+                this date), and new public TLS certificates are capped at 100
+                days. Renew under P-384 or RSA-3072+.
               </p>
             </li>
             <li class="timeline-row">
@@ -205,7 +205,7 @@
               <ul class="sources-list">
                 <li><strong>NIST FIPS 203, 204, 205, and IR 8547.</strong> Published 27 Oct 2026. Standardizes ML-KEM, ML-DSA, and SLH-DSA, deprecates classical public-key algorithms after 31 Dec 2030, and disallows them after 31 Dec 2035.</li>
                 <li><strong>RFC 10024 and RFC 10042.</strong> Define hybrid TLS 1.3 key exchange with <code>X25519MLKEM768</code> at <code>0x11EC</code> and hybrid SSH key exchange with <code>mlkem768x25519-sha256</code>.</li>
-                <li><strong>Chrome, Edge, and CA/B Forum SC-081.</strong> ECDSA P-256 CA distrust and the 100-day leaf cap begin 15 Mar 2027 ahead of Merkle Tree Certificates in late 2027. The leaf cap drops to 47 days in Mar 2029.</li>
+                <li><strong>Chrome, Edge, and CA/B Forum SC-081.</strong> Chrome plans to stop trusting ECDSA P-256 CA keys on 15 Mar 2027 (Edge by then), the day the 100-day cap on new certificates begins. Merkle Tree Certificates arrive during 2027. The cap drops to 47 days in Mar 2029.</li>
                 <li><strong>US CNSA 2.0.</strong> New national security acquisitions require Category 5 ML-KEM-1024 and ML-DSA-87 starting 1 Jan 2027.</li>
                 <li><strong>EU, UK NCSC, and Australia ASD ISM.</strong> EU inventories are due end of 2026, ANSSI ends non-PQC certifications in 2027, ASD ISM disallows classical public-key crypto by end of 2030, and UK NCSC targets high-priority systems by 2031.</li>
               </ul>
