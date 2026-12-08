@@ -506,7 +506,7 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 			Label:    "Warning",
 			Impact:   "-10 pts",
 			Title:    "Deprecated OpenSSH 10.4 and 10.5 experimental @openssh.com ML-DSA algorithm advertised",
-			Detail:   "Found " + strings.Join(s.LegacyExperimentalDrafts, ", ") + ". OpenSSH 10.6 standardized ssh-mldsa44-ed25519 and drops the experimental @openssh.com names.",
+			Detail:   "Found " + strings.Join(s.LegacyExperimentalDrafts, ", ") + ". OpenSSH 10.6 dropped the experimental @openssh.com suffix (ssh-mldsa44-ed25519, IETF draft-ietf-sshm-composite-sigs) and no longer recognises the old names.",
 			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
 			FixLabel: "OpenSSH 10.6 guide",
 		})
@@ -605,9 +605,20 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 			Status:  "aligned",
 			Summary: "Negotiates RFC 10042 hybrid ML-KEM-768 SSH key exchange with clean hygiene; plan OpenSSH 10.6 ssh-mldsa44-ed25519 host keys ahead of 2030.",
 		}
+		// BSI TR-02102-4 names only the NIST-curve hybrids (mlkem768nistp256-sha256,
+		// mlkem1024nistp384-sha384), and Australia's ASD ISM stops approving ML-KEM-768
+		// after 2030 and does not recommend hybrids, so this is interim, not aligned.
+		eu := "Hybrid ML-KEM SSH key exchange follows EU and UK hybrid recommendations"
+		if strings.Contains(s.NegotiatedKEX, "nistp") {
+			eu = "Hybrid ML-KEM SSH key exchange with a NIST curve follows BSI TR-02102-4 and other EU and UK hybrid recommendations"
+		}
+		au := "; Australia's ASD ISM stops approving ML-KEM-768 and classical host keys after 2030 and does not recommend hybrids (target ML-KEM-1024 and ML-DSA-87), so plan both before 2030."
+		if strings.HasPrefix(s.NegotiatedKEX, "mlkem1024") {
+			au = "; Australia's ASD ISM stops approving classical host keys after 2030 and does not recommend hybrids (target ML-DSA-87 host keys), so plan host key migration before 2030."
+		}
 		profiles["eu_uk_au"] = ComplianceVerdict{
-			Status:  "aligned",
-			Summary: "Hybrid ML-KEM-768 SSH key exchange satisfies BSI/ANSSI hybrid transport requirements; plan host key migration before 2030.",
+			Status:  "interim",
+			Summary: eu + au,
 		}
 	} else {
 		profiles["commercial_nist"] = ComplianceVerdict{
@@ -616,16 +627,24 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 		}
 		profiles["eu_uk_au"] = ComplianceVerdict{
 			Status:  "action_required",
-			Summary: "Enable standardized hybrid ML-KEM SSH key exchange (RFC 10042) and remove weak algorithms ahead of EU/UK/AU 2027-2030 milestones.",
+			Summary: "Enable hybrid ML-KEM SSH key exchange (RFC 10042 mlkem768x25519-sha256, or the NIST-curve variants BSI TR-02102-4 names) and remove weak algorithms ahead of EU, UK, and Australian 2027-2031 milestones.",
 		}
 	}
 
-	if strings.HasPrefix(s.NegotiatedKEX, "mlkem1024") && s.IsPQHostKey && len(s.WeakAlgorithms) == 0 {
+	cat5KEX := strings.HasPrefix(s.NegotiatedKEX, "mlkem1024") && len(s.WeakAlgorithms) == 0
+	switch {
+	case cat5KEX && s.HostKeyAlgorithm == ssh.KeyAlgoMLDSA87:
 		profiles["us_cnsa2"] = ComplianceVerdict{
 			Status:  "aligned",
-			Summary: "ML-KEM-1024 KEX and ML-DSA host key align with CNSA 2.0 Category 5 direction.",
+			Summary: "ML-KEM-1024 KEX and ML-DSA-87 host key align with CNSA 2.0 Category 5 direction.",
 		}
-	} else {
+	case cat5KEX:
+		// CNSA 2.0 requires ML-DSA-87; ML-DSA-44/65 and composites with Ed25519 are not CNSA algorithms.
+		profiles["us_cnsa2"] = ComplianceVerdict{
+			Status:  "interim",
+			Summary: fmt.Sprintf("ML-KEM-1024 key exchange meets CNSA 2.0 Category 5, but the host key (%s) is not ML-DSA-87, which CNSA 2.0 requires for signatures.", nonEmpty(s.HostKeyAlgorithm, "unknown")),
+		}
+	default:
 		profiles["us_cnsa2"] = ComplianceVerdict{
 			Status:  "interim",
 			Summary: "CNSA 2.0 NSS acquisitions require Category 5 (ML-KEM-1024 / ML-DSA-87) starting 1 Jan 2027; commercial OpenSSH defaults use Category 3 mlkem768x25519-sha256.",

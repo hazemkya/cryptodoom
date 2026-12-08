@@ -112,11 +112,11 @@
     },
     "eu_uk_au": {
       "status": "action_required",
-      "summary": "BSI/ANSSI mandate hybrid PQC (ANSSI ends non-PQC certifications in 2027) and Australia ASD ISM disallows classical public-key crypto by end-2030."
+      "summary": "BSI and ANSSI recommend hybrid PQC (ANSSI aims to require PQC for products entering its qualification scheme from 2027), and Australia's ASD ISM stops approving classical public-key algorithms after 2030."
     },
     "us_cnsa2": {
       "status": "action_required",
-      "summary": "CNSA 2.0 (new acquisitions 1 Jan 2027) requires Category 5 ML-KEM-1024 (SecP384r1MLKEM1024 or MLKEM1024), AES-256, SHA-384+, and ML-DSA-87."
+      "summary": "CNSA 2.0 (US National Security Systems; new acquisitions from 1 Jan 2027) requires Category 5 ML-KEM-1024 (SecP384r1MLKEM1024 or MLKEM1024), AES-256, SHA-384+, and ML-DSA-87."
     }
   },
   "openssl_verify_commands": [

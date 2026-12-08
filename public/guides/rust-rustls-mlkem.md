@@ -61,7 +61,7 @@ Check ecosystem crate features carefully so outbound HTTP/QUIC clients also nego
 ## 2. Application ML-KEM & ML-DSA in Rust
 
 - **Never implement ML-KEM or ML-DSA from scratch** (constant-time guarantees cannot be validated by unit tests).
-- Prefer **`aws-lc-rs`** (FIPS-validated C/asm backend already in your `rustls` dependency tree) or the audited **RustCrypto** crates (`ml-kem`, `ml-dsa`, `slh-dsa`) paired with a standardized hybrid combiner (`x-wing` / HPKE per `/guides/envelope-hybrid-kem.md`).
+- Prefer **`aws-lc-rs`** (C/asm backend already in your `rustls` dependency tree; FIPS-validated only when built with its `fips` feature). The **RustCrypto** crates (`ml-kem`, `ml-dsa`, `slh-dsa`) are not independently audited, so use them only if `aws-lc-rs` is unavailable, paired with a published hybrid combiner (X-Wing or HPKE, both still Internet-Drafts, per `/guides/envelope-hybrid-kem.md`).
 - **Always pair ML-KEM with AEAD** (`aes-gcm`, `chacha20poly1305`, or `aws_lc_rs::aead`) because FIPS 203 implicit rejection returns a pseudorandom shared secret on corrupted 1,088-byte ciphertexts without returning `Err`.
 
 ## 3. Mandatory Verification Gate

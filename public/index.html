@@ -137,7 +137,7 @@
           <h2>Post-quantum transition schedule</h2>
           <ol class="timeline-ledger">
             <li class="timeline-row">
-              <span class="timeline-date tabular">By Jan 2027</span>
+              <span class="timeline-date tabular">Now</span>
               <span class="state state-fail">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
                 <span>Urgent</span>
@@ -145,6 +145,18 @@
               <p class="timeline-action">
                 Enable hybrid <code>X25519MLKEM768</code> and <code>ML-KEM</code>
                 with classical fallback, and complete cryptographic inventories.
+              </p>
+            </li>
+            <li class="timeline-row">
+              <span class="timeline-date tabular">15 Dec 2026</span>
+              <span class="state state-warn">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8Z"/><line x1="8" y1="6.3" x2="8" y2="9.4"/><circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"/></svg>
+                <span>Renewal point</span>
+              </span>
+              <p class="timeline-action">
+                A 90-day certificate issued from an ECDSA P-256 CA from this
+                date is still valid at the browser cutoff. Renew under P-384
+                or RSA-3072+.
               </p>
             </li>
             <li class="timeline-row">
@@ -191,11 +203,11 @@
             </summary>
             <div class="disclosure-body">
               <ul class="sources-list">
-                <li><strong>NIST FIPS 203, 204, 205, and IR 8547.</strong> Published 27 Oct 2026. Standardizes ML-KEM, ML-DSA, and SLH-DSA, deprecates classical public-key algorithms after 31 Dec 2030, and disallows them after 31 Dec 2035.</li>
+                <li><strong>NIST FIPS 203, 204, 205, and IR 8547.</strong> FIPS 203, 204, and 205 (13 Aug 2024) standardize ML-KEM, ML-DSA, and SLH-DSA. IR 8547 (final, 27 Oct 2026) deprecates classical public-key algorithms after 31 Dec 2030 and disallows them after 31 Dec 2035.</li>
                 <li><strong>RFC 10024 and RFC 10042.</strong> Define hybrid TLS 1.3 key exchange with <code>X25519MLKEM768</code> at <code>0x11EC</code> and hybrid SSH key exchange with <code>mlkem768x25519-sha256</code>.</li>
-                <li><strong>Chrome, Edge, and CA/B Forum SC-081.</strong> Chrome plans to stop trusting ECDSA P-256 CA keys on 15 Mar 2027 (Edge by then), the day the 100-day cap on new certificates begins. Merkle Tree Certificates arrive during 2027. The cap drops to 47 days in Mar 2029.</li>
+                <li><strong>Chrome, Edge, and CA/B Forum SC-081.</strong> Chrome plans to stop trusting ECDSA P-256 CA keys on 15 Mar 2027 (Edge by then), the day the 100-day cap on new certificates begins. Chrome and Edge plan to support Merkle Tree Certificates from early 2027. The cap drops to 47 days in Mar 2029.</li>
                 <li><strong>US CNSA 2.0.</strong> New national security acquisitions require Category 5 ML-KEM-1024 and ML-DSA-87 starting 1 Jan 2027.</li>
-                <li><strong>EU, UK NCSC, and Australia ASD ISM.</strong> EU inventories are due end of 2026, ANSSI ends non-PQC certifications in 2027, ASD ISM disallows classical public-key crypto by end of 2030, and UK NCSC targets high-priority systems by 2031.</li>
+                <li><strong>EU, UK NCSC, and Australia ASD ISM.</strong> The EU roadmap asks Member States for first steps and national roadmaps by end of 2026. ANSSI aims to require PQC for products entering its qualification scheme from 2027. ASD ISM stops approving classical public-key algorithms, ML-KEM-768, and ML-DSA-65 after 2030. UK NCSC targets highest-priority migrations by 2031.</li>
               </ul>
             </div>
           </details>

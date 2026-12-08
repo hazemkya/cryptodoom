@@ -93,8 +93,9 @@
             <p>
               Migrate asymmetric public-key schemes first. Under final NIST IR
               8547, AES-128, AES-256, and SHA-256 through SHA-512 stay approved.
-              Only CNSA 2.0 requires moving from AES-128 and SHA-256 to AES-256
-              and SHA-384+.
+              CNSA 2.0 (US national security systems) and, beyond 2030,
+              Australia's ASD ISM require moving from AES-128 and SHA-256 to
+              AES-256 and SHA-384+.
             </p>
             <div class="flat-table-wrap">
               <table class="responsive-table">
@@ -109,7 +110,7 @@
                 <tbody>
                   <tr>
                     <th scope="row">TLS key exchange</th>
-                    <td data-label="Packages"><code>crypto/tls</code> servers and clients, pinned <code>CurvePreferences</code>, cert or SPKI pins, <code>GODEBUG=tlsmlkem=0</code></td>
+                    <td data-label="Packages"><code>crypto/tls</code> servers and clients, the <code>go.mod</code> <code>go</code> line, pinned <code>CurvePreferences</code>, cert or SPKI pins, <code>GODEBUG=tlsmlkem=0</code></td>
                     <td data-label="Priority">
                       <span class="state state-fail">
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
@@ -156,12 +157,19 @@
             <h2>2. Unblock <code>tls.X25519MLKEM768</code></h2>
             <p>
               Leave <code>CurvePreferences</code> set to <code>nil</code> so Go
-              1.24 to 1.27+ automatically prefers <code>tls.X25519MLKEM768</code>
-              at code point <code>0x11EC</code>, keeps Go 1.26+ SecP ML-KEM
-              hybrids and classical fallbacks, and preserves TLS 1.2
-              compatibility. In Go 1.27+, an explicit slice overrides
-              <code>GODEBUG=tlsmlkem=0</code>, while <code>nil</code> respects
-              it.
+              automatically prefers <code>tls.X25519MLKEM768</code> at code
+              point <code>0x11EC</code>, keeps the SecP ML-KEM hybrids and
+              classical fallbacks, and preserves TLS 1.2 compatibility. In Go
+              1.27+, an explicit slice overrides <code>GODEBUG=tlsmlkem=0</code>,
+              while <code>nil</code> respects it.
+            </p>
+            <p>
+              These defaults follow the main module's <code>go.mod</code>
+              <code>go</code> line, not the toolchain: it must say
+              <code>go 1.24</code> or later for <code>X25519MLKEM768</code> and
+              <code>go 1.26</code> or later for the SecP hybrids. With an older
+              line, Go applies <code>tlsmlkem=0</code> and
+              <code>tlssecpmlkem=0</code> even on Go 1.27.
             </p>
 
             <div class="code-block code-block-fail">
@@ -198,8 +206,8 @@
               <pre tabindex="0"><code id="code-tls-after">tlsConfig := &amp;tls.Config{
     // Keeps TLS 1.2 compatibility and prefers TLS 1.3 X25519MLKEM768.
     MinVersion: tls.VersionTLS12,
-    // Leave CurvePreferences nil so Go 1.24+ enables X25519MLKEM768,
-    // Go 1.26+ adds SecP hybrids, and classical fallback stays intact.
+    // Leave CurvePreferences nil: with go.mod at go 1.24+ Go enables
+    // X25519MLKEM768, at go 1.26+ the SecP hybrids; classical fallback stays.
 }</code></pre>
             </div>
           </section>
@@ -298,7 +306,9 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ct []byte) ([]byte, error) {
             <p>
               Commit permanent tests that check default
               <code>tls.X25519MLKEM768</code> negotiation on Go 1.25+, classical
-              TLS 1.3 and TLS 1.2 fallback, cross-implementation checks with
+              TLS 1.3 (X25519, P-256, and P-384) and TLS 1.2 fallback, a
+              <code>go.mod</code> <code>go</code> line of 1.24 or later,
+              cross-implementation checks with
               <code>crypto/mlkem/mlkemtest</code> or OpenSSL 3.5+, malformed
               input rejection, and serialization paths. Then verify the live
               socket with both OpenSSL commands below.
@@ -367,9 +377,11 @@ openssl s_client -connect example.com:443 -servername example.com \
               </summary>
               <div class="disclosure-body">
                 <p>
-                  Public WebPKI moves to Merkle Tree Certificates during 2027,
-                  and Chrome plans to stop trusting ECDSA P-256 CAs on 15 March
-                  2027 (Edge by then). Use P-384 or RSA-3072+ interim chains until then. For
+                  Chrome and Edge plan to support Merkle Tree Certificates from
+                  early 2027, and Chrome plans to stop trusting ECDSA P-256 CAs
+                  on 15 March 2027 (Edge by then). Use P-384 or RSA-3072+
+                  interim chains until then, and move your own leaf key off
+                  P-256. For
                   private PKI and application signatures, Go 1.27+ provides
                   stdlib <code>crypto/mldsa</code> with ML-DSA-65 at 1,952 bytes
                   per public key and 3,309 bytes per signature, plus

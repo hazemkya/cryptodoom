@@ -6,14 +6,14 @@ Standards referenced:
 - **IETF RFC 9964** (ML-DSA for JOSE / JWT and COSE using `"kty": "AKP"`)
 - **NIST SP 800-208** (`LMS` / `XMSS` stateful hash-based signatures — **HSM-only**)
 
-In `PQCMigrate-Bench`, digital signature migration had the steepest defect rate on verification (**33% pass on signing, 40% pass on verification** for GPT-6.2) primarily because agents omitted **negative malformed-signature tests** and missed **key-encoding / size migrations**.
+In `PQCMigrate-Bench`, GPT-6.2 Sol passed only **1 of 3 signing** and **2 of 5 signature-verification** component variants (33% and 40%), both models failed the `x/crypto/ssh` ML-DSA checks that reject malformed signatures, and one patch left wallet serialization limited to the classical key. Write **negative malformed-signature tests** and migrate **key encoding and sizes** along with the signature calls.
 
 ## 1. Choose the Right Algorithm
 
 | Use case | Algorithm | Public key | Signature | Private key / seed |
 | :--- | :--- | :---: | :---: | :---: |
 | **Commercial default (APIs, tokens, private PKI, artifacts)** | `ML-DSA-65` (FIPS 204) | 1,952 B | 3,309 B | 32 B seed |
-| **US Federal / CNSA 2.0 (Category 5)** | `ML-DSA-87` (FIPS 204) | 2,592 B | 4,627 B | 32 B seed |
+| **US National Security Systems / CNSA 2.0 (Category 5)** | `ML-DSA-87` (FIPS 204) | 2,592 B | 4,627 B | 32 B seed |
 | **Conservative hash-based fallback (long-lived roots, offline signing)** | `SLH-DSA-SHA2-128s` / `192s` / `256s` (FIPS 205) | 32–64 B | 7,856–29,792 B | 64–128 B key (48–96 B seed) |
 | **Firmware / boot ROM (CNSA 2.0, HSM only)** | Single-tree `LMS` / `XMSS` (SP 800-208) | — | — | **Monotonic HSM counter ONLY** |
 

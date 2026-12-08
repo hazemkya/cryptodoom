@@ -69,7 +69,7 @@ For CNSA 2.0 (Category 5), use `mlkem.MLKEM1024PrivateKey` with `hashes.SHA384()
 
 ## 4. FIPS 204 ML-DSA & X.509 Certificates (`cryptography.hazmat.primitives.asymmetric.mldsa`)
 
-*(Version gating: raw `ML-DSA` signing/verification landed in `cryptography` **v48.0+**, X.509 ML-DSA certificate signing/loading requires **v49.0+**, default `x509.verification` acceptance requires **v50.0+**, and OpenSSH `ssh-mldsa44-ed25519` serialization requires **v51.0+**.)*
+*(Version gating: raw `ML-DSA` signing/verification landed in `cryptography` **v48.0+** for the standard OpenSSL-backed wheels (v47.0 for AWS-LC/BoringSSL builds), X.509 ML-DSA certificate signing/loading requires **v49.0+**, default `x509.verification` acceptance requires **v50.0+**, and OpenSSH `ssh-mldsa44-ed25519` serialization requires **v51.0+**.)*
 
 ```python
 from cryptography.hazmat.primitives.asymmetric import mldsa

@@ -1011,7 +1011,7 @@ function initScanAndChecker() {
     const defs = [
       { key: 'commercial_nist', name: 'Commercial web (NIST IR 8547)' },
       { key: 'eu_uk_au', name: 'EU, UK, and Australia' },
-      { key: 'us_cnsa2', name: 'US federal (CNSA 2.0)' },
+      { key: 'us_cnsa2', name: 'US national security (CNSA 2.0)' },
     ];
 
     const entries = defs.filter((d) => profiles[d.key]);
