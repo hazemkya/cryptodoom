@@ -68,6 +68,7 @@ cryptodoom runs our own Go 1.27 probe engine on Cloudflare Containers (reusing t
   - Tools: `check_domain` (`host`, optional `include_ssh`, `refresh`), `check_ssh` (`target`, optional `port`, `refresh`), `list_guides`, and `get_guide` (`path`).
 - **Local CLI (private origins, internal services, staging):**
   - Run the exact same Go 1.27 engine locally: `go run ./cmd/cryptodoom check <host> --allow-private [--port 443] [--ssh] [--json]`.
+  - Standalone SSH host on any port: `go run ./cmd/cryptodoom ssh <host[:port]> --allow-private [--json]`.
 
 When you also want an independent local TLS handshake check from a shell with OpenSSL 3.5+ installed, run **both** probes:
 
