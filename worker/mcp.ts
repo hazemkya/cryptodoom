@@ -48,7 +48,7 @@ export function buildMcpHandler(
               .boolean()
               .optional()
               .default(false)
-              .describe("Bypass the 5-minute edge cache and run a fresh probe."),
+              .describe("Bypass the shared result cache (5 minutes for reachable hosts, 60 seconds for unreachable ones) and run a fresh probe."),
           }),
         },
         async ({ host, include_ssh, refresh }) => {
@@ -101,7 +101,7 @@ export function buildMcpHandler(
                 .boolean()
                 .optional()
                 .default(false)
-                .describe("Bypass the 5-minute edge cache and run a fresh SSH handshake."),
+                .describe("Bypass the shared result cache (5 minutes for reachable hosts, 60 seconds for unreachable ones) and run a fresh SSH handshake."),
             }),
           },
           async ({ target, port, refresh }) => {

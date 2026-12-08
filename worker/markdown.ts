@@ -14,6 +14,11 @@ export function formatReportMarkdown(r: ProbeReport): string {
     return formatSSHReportMarkdown(r);
   }
 
+  // Checks that timed out twice carry no information; say so instead of printing their default.
+  const timedOut = new Set(r.tls.inconclusive_checks ?? []);
+  const state = (id: string, yes: boolean, yesText: string, noText: string) =>
+    timedOut.has(id) ? "UNKNOWN (timed out)" : yes ? yesText : noText;
+
   const lines: string[] = [
     `# Post-Quantum Readiness Check: ${cleanInline(r.host)}`,
     "",
@@ -27,9 +32,15 @@ export function formatReportMarkdown(r: ProbeReport): string {
     "",
     `- **Protocol / Cipher:** ${cleanInline(r.tls.protocol, 32) || "unreachable"} / ${cleanInline(r.tls.cipher_suite, 80) || "n/a"}`,
     `- **Negotiated group:** ${cleanInline(r.tls.negotiated_group, 48) || "none"} ${r.tls.negotiated_group_id ? `(${cleanInline(r.tls.negotiated_group_id, 16)})` : ""}`.trim(),
-    `- **Classical TLS 1.3 fallback:** ${r.tls.classical_tls13_fallback_ok ? "OK" : "FAILED"}`,
-    `- **Legacy hygiene:** TLS 1.0=${r.tls.tls10_accepted ? "ACCEPTED" : "off"}, TLS 1.1=${r.tls.tls11_accepted ? "ACCEPTED" : "off"}, Static RSA=${r.tls.static_rsa_accepted ? "ACCEPTED" : "off"}, Middlebox MTU drop=${r.tls.middlebox_mtu_drop ? "DETECTED" : "no"}`,
+    `- **Classical TLS 1.3 fallback:** ${state("classical_tls13_fallback", r.tls.classical_tls13_fallback_ok, "OK", "FAILED")}`,
+    `- **Legacy hygiene:** TLS 1.0=${state("tls10", r.tls.tls10_accepted, "ACCEPTED", "off")}, TLS 1.1=${state("tls11", r.tls.tls11_accepted, "ACCEPTED", "off")}, Static RSA=${state("static_rsa", r.tls.static_rsa_accepted, "ACCEPTED", "off")}, Middlebox MTU drop=${state("pq_clienthello_drop", r.tls.middlebox_mtu_drop, "DETECTED", "no")}`,
   ];
+
+  if (timedOut.size > 0) {
+    lines.push(
+      `- **Not confirmed (timed out twice, not scored):** ${[...timedOut].map((id) => cleanInline(id, 48)).join(", ")}. Re-run with refresh=true.`,
+    );
+  }
 
   if (r.tls.cdn_edge_only && r.tls.edge_provider) {
     lines.push(`- **CDN edge caveat:** ${cleanInline(r.tls.edge_provider, 60)} edge detected. Verify origin and internal services separately.`);
