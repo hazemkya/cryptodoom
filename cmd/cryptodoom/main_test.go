@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"cryptodoom/probe"
+	"github.com/hazemkya/cryptodoom/probe"
 )
 
 func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {

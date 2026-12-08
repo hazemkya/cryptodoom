@@ -1,4 +1,4 @@
-module cryptodoom
+module github.com/hazemkya/cryptodoom
 
 go 1.27.3
 

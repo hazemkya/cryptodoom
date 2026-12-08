@@ -567,23 +567,11 @@ main {
   display: inline-block;
 }
 
+/* Agent names the copied prompt works with, quieter than the "Fix it" action. */
 .fix-marks {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.fix-marks img {
-  display: block;
-  inline-size: 0.92rem;
-  block-size: 0.92rem;
-  object-fit: contain;
-}
-
-.fix-marks img.mark-openai {
-  inline-size: 1.44rem;
-  block-size: 1.44rem;
-  margin: -0.26rem -0.22rem;
+  color: color-mix(in srgb, var(--bg) 62%, var(--ink));
+  font-size: 0.8em;
+  white-space: nowrap;
 }
 
 @media (max-width: 680px) {
@@ -619,18 +607,6 @@ main {
   .fix-it-btn .icon-fail {
     inline-size: 0.82rem;
     block-size: 0.82rem;
-  }
-  .fix-marks {
-    gap: 0.2rem;
-  }
-  .fix-marks img {
-    inline-size: 0.8rem;
-    block-size: 0.8rem;
-  }
-  .fix-marks img.mark-openai {
-    inline-size: 1.26rem;
-    block-size: 1.26rem;
-    margin: -0.22rem -0.18rem;
   }
 }
 
