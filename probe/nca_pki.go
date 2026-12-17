@@ -12,8 +12,8 @@ func (a *NCAAssessment) certificates(c CertificateResult) {
 	if c.Verified {
 		trust, observed = pass, "Trusted by checker"
 	}
-	a.add("Local X.509 path", "5-1-8", observed, trust, trust,
-		"PKI owner — verify the intended trust store, authentication, hash strength, CRLs and revocation checks separately.")
+	a.add("PKI operator", "", NCACheck{"Local X.509 path", "5-1-8", observed, trust, trust,
+		"Verify the intended trust store, authentication, hash strength, CRLs and revocation checks separately."})
 	// Paths can share a leaf or intermediate. Retain conflicting observations even
 	// when the browser-oriented display prefers a different chain.
 	seen := map[CertSummary]bool{}
@@ -26,9 +26,13 @@ func (a *NCAAssessment) certificates(c CertificateResult) {
 			seen[cert] = true
 			root = root || cert.Role == "root"
 			item := fmt.Sprintf("%s %d · %s", name, i+1, cert.Role)
+			kind, owner := "CA", "Certificate authority"
+			if cert.Role == "leaf" {
+				kind, owner = "Leaf certificate", "PKI operator"
+			}
 			m, h := certificateKey(cert)
-			a.add(item+" key", "5-1-1–6", nonEmpty(cert.KeyBitsOrCurve, cert.PublicKeyAlgorithm), m, h,
-				"PKI owner — check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters.")
+			a.add(owner, kind+" keys", NCACheck{item + " key", "5-1-1–6", nonEmpty(cert.KeyBitsOrCurve, cert.PublicKeyAlgorithm), m, h,
+				"Check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."})
 			m, h = signatureLevels(cert.SignatureAlgorithm)
 			if cert.Role == "root" {
 				m = h
@@ -43,11 +47,11 @@ func (a *NCAAssessment) certificates(c CertificateResult) {
 					h = review
 				}
 			}
-			a.add(item+" CA signature algorithm", "5-1-7", nonEmpty(cert.SignatureAlgorithm, "Unknown"), m, h,
-				"CA — verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence.")
+			a.add("Certificate authority", "CA signatures", NCACheck{item + " CA signature algorithm", "5-1-7", nonEmpty(cert.SignatureAlgorithm, "Unknown"), m, h,
+				"Verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."})
 			m, h = certificateTerm(cert)
-			a.add(item+" validity", "5-2", cert.NotBefore+" to "+cert.NotAfter, m, h,
-				"PKI owner — cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced).")
+			a.add(owner, kind+" validity", NCACheck{item + " validity", "5-2", cert.NotBefore + " to " + cert.NotAfter, m, h,
+				"Cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced)."})
 		}
 	}
 	path("Certificate", c.Chain, c.Verified)
@@ -56,7 +60,7 @@ func (a *NCAAssessment) certificates(c CertificateResult) {
 	}
 	path("Presented", c.PresentedChain, false)
 	if !root || !c.Verified {
-		a.add("Trust anchor", "5-1", "Trusted root unconfirmed", missing, missing, "PKI owner — supply the full trusted path including the root and verify every signature.")
+		a.add("PKI operator", "", NCACheck{"Trust anchor", "5-1", "Trusted root unconfirmed", missing, missing, "Supply the full trusted path including the root and verify every signature."})
 	}
 }
 

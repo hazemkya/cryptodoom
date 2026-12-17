@@ -6,7 +6,7 @@
  * - Filterable guides ledger, scroll-spy TOC, and quiet WCAG 2.2.2 motion toggle
  */
 
-import { hasCompleteHandshake, isCurrentReport, labels, ncaMarkdown, reportView, selectedLevels, staleAssessment } from './nca.js?v=1.1';
+import { evidenceGroups, hasCompleteHandshake, isCurrentReport, labels, ncaMarkdown, reportView, selectedLevels, staleAssessment } from './nca.js?v=1.2';
 
 export const LLMS_PATH = '/llms.txt';
 export const DEFAULT_ORIGIN = 'https://cryptodoom.hazem.sa';
@@ -1109,9 +1109,8 @@ function initScanAndChecker() {
   function renderNCA(view) {
     const levels = selectedLevels(view.nca_target);
     const summary = levels.map((level) => `${labels[level]} — ${view.compliance_profiles['nca_' + level].summary}`).join(' ');
-    const failed = (check) => levels.some((level) => check[level] === 'fail');
-    const checks = view.nca.checks.toSorted((a, b) => Number(failed(b)) - Number(failed(a)));
-    const tone = checks.some(failed) ? 'fail' : 'warn';
+    const groups = evidenceGroups(view.nca, levels);
+    const tone = groups.some(g => g.states.some(s => s.status === 'fail')) ? 'fail' : 'warn';
     const badge = makeStateBadge(tone, tone === 'fail' ? 'NCA · Action required' : 'NCA · Incomplete');
     badge.dataset.resStatus = '';
     statusSlot.replaceChildren(badge);
@@ -1122,21 +1121,35 @@ function initScanAndChecker() {
     document.getElementById('nca-title').textContent = `${view.nca.edition} · ${levels.map((level) => labels[level]).join(' and ')}`;
     document.getElementById('nca-scope').textContent = `${view.mode.toUpperCase()} · port ${view.port} · ${view.checked_at} · revision ${view.nca.revision}. ${view.nca.scope}`;
     const tones = { pass: 'pass', fail: 'fail', review: 'warn' };
-    document.getElementById('nca-list').replaceChildren(...checks.map((c) => {
+    document.getElementById('nca-list').replaceChildren(...groups.map(({ issue, owner, members, states, actions }) => {
       const row = document.createElement('li');
       row.className = 'compliance-row';
       const head = document.createElement('div');
       head.className = 'compliance-row-head';
       const name = document.createElement('strong');
       name.className = 'compliance-name';
-      name.textContent = `${c.item} · §${c.clause}`;
+      name.textContent = `${issue} — ${owner}`;
       head.append(name);
-      for (const level of levels) {
-        head.append(makeStateBadge(tones[c[level]] || 'info', `${labels[level]} · ${c[level].replaceAll('_', ' ')}`));
+      for (const { level, status } of states) {
+        head.append(makeStateBadge(tones[status] || 'info', `${labels[level]} · ${status.replaceAll('_', ' ')}`));
       }
-      const detail = document.createElement('p');
-      detail.textContent = `${c.observed} — ${c.action}`;
-      row.append(head, detail);
+      const action = document.createElement('p');
+      action.textContent = actions.join(' ');
+      row.append(head, action);
+      let evidence = row;
+      if (members.length > 1) {
+        evidence = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = `${members.length} checks`;
+        evidence.append(summary);
+        row.append(evidence);
+      }
+      for (const c of members) {
+        const detail = document.createElement('p');
+        const states = members.length > 1 ? levels.map(level => `${labels[level]} ${c[level].replaceAll('_', ' ')}`) : [];
+        detail.textContent = [`§${c.clause}`, c.item === issue ? '' : c.item, c.observed, ...states].filter(Boolean).join(' · ');
+        evidence.append(detail);
+      }
       return row;
     }));
     if (announceEl) announceEl.textContent = `${view.host}. ${summary}`;

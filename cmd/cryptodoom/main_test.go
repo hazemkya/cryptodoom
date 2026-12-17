@@ -93,12 +93,13 @@ func TestCheckLocalTLSServer(t *testing.T) {
 		NCA    probe.NCAAssessment `json:"nca"`
 	}
 	if code != 0 || json.Unmarshal([]byte(stdout), &view) != nil || view.Target != "advanced" ||
-		len(view.NCA.Checks) == 0 || strings.Contains(stdout, "fix_goal") {
+		len(view.NCA.Checks) == 0 || len(view.NCA.Groups) == 0 || strings.Contains(stdout, "fix_goal") {
 		t.Fatalf("NCA view: exit %d, stderr %q, %s", code, stderr, stdout)
 	}
 	var text bytes.Buffer
 	writeNCA(&text, &rep, "both", false)
-	if !strings.Contains(text.String(), "moderate fail / advanced fail") || strings.Contains(text.String(), "  grade "+rep.Grade+" (") {
+	if !strings.Contains(text.String(), "moderate fail / advanced fail") || strings.Contains(text.String(), "  grade "+rep.Grade+" (") ||
+		strings.Count(text.String(), "TLS cipher suites — TLS operator") != 1 {
 		t.Fatal(text.String())
 	}
 

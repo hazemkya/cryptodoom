@@ -4,7 +4,8 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": true,
+  "workers_dev": false,
+  "preview_urls": false,
   // Keep only the Worker's own console logs (errors such as probe_failed). Per-request
   // invocation logs would store each visitor's IP, location, and the host they checked.
   "observability": {
@@ -33,22 +34,18 @@
   },
   "containers": [
     {
-      "class_name": "ProbeContainer",
-      "image": "./Dockerfile",
-      "instance_type": "lite",
-      "max_instances": 2,
-      "observability": {
-        "logs": {
-          "enabled": true
-        }
-      }
+      "name": "cryptodoom-probes",
+      "class_name": "ProbeRunner",
+      "scheduling_policy": "durable_object",
+      "images": { "probe": { "dockerfile": "./Dockerfile" } },
+      "observability": { "logs": { "enabled": true } }
     }
   ],
   "durable_objects": {
     "bindings": [
       {
-        "name": "PROBE_CONTAINER",
-        "class_name": "ProbeContainer"
+        "name": "PROBE_RUNNER",
+        "class_name": "ProbeRunner"
       },
       {
         "name": "PROBE_COORDINATOR",
@@ -64,6 +61,14 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["ProbeCoordinator"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["ProbeRunner"]
+    },
+    {
+      "tag": "v4",
+      "deleted_classes": ["ProbeContainer"]
     }
   ],
   "ratelimits": [

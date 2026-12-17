@@ -120,25 +120,39 @@
   ],
   "nca": {
     "edition": "NCS-2:2026",
-    "revision": 2,
-    "scope": "Sampled connections only. Confirm the target level, enabled options and private controls with the owner. No certification. Up to four TLS addresses, two mail hosts and advertised HTTP/3. Certificate details cover the primary TLS path and available alternatives. Verify the origin separately.",
+    "revision": 3,
+    "scope": "Sampled connections only. Confirm the target level, enabled options and private controls with the owner. No certification. Up to four TLS addresses, two mail hosts and advertised HTTP/3. Certificate paths for the primary TLS connection can include roots from the checker's trust store. Verify the origin separately.",
     "checks": [
-      {"item": "TLS suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.3 TLS_AES_256_GCM_SHA384", "moderate": "pass", "advanced": "pass", "action": "TLS owner — verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."},
-      {"item": "TLS group", "clause": "2-4-3, 2-5-1–3", "observed": "X25519", "moderate": "fail", "advanced": "fail", "action": "TLS owner — verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."},
-      {"item": "TLS 1.3 fallback suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.3 TLS_AES_256_GCM_SHA384", "moderate": "pass", "advanced": "pass", "action": "TLS owner — verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."},
-      {"item": "TLS 1.3 fallback group", "clause": "2-4-3, 2-5-1–3", "observed": "X25519", "moderate": "fail", "advanced": "fail", "action": "TLS owner — verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."},
-      {"item": "TLS 1.2 fallback suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.2 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "moderate": "review", "advanced": "review", "action": "TLS owner — verify legacy need, §4-1 quantum safety, Encrypt-then-MAC for CBC and the Advanced CA restriction for RSA."},
-      {"item": "TLS 1.2 fallback group", "clause": "2-4-3, 2-5-1–3", "observed": "P-384", "moderate": "review", "advanced": "review", "action": "TLS owner — establish whether a separate quantum-safe scheme protects this classical path under §2-5-1."},
-      {"item": "Downgrade protection", "clause": "4-3-2", "observed": "Effective policy unavailable", "moderate": "not_assessed", "advanced": "not_assessed", "action": "TLS owner — verify every enabled version and suite, downgrade controls and HSTS where applicable."},
-      {"item": "Local X.509 path", "clause": "5-1-8", "observed": "Trusted by checker", "moderate": "pass", "advanced": "pass", "action": "PKI owner — verify the intended trust store, authentication, hash strength, CRLs and revocation checks separately."},
-      {"item": "Certificate 1 · leaf key", "clause": "5-1-1–6", "observed": "RSA-2048", "moderate": "fail", "advanced": "fail", "action": "PKI owner — check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."},
-      {"item": "Certificate 1 · leaf CA signature algorithm", "clause": "5-1-7", "observed": "SHA256-RSA", "moderate": "fail", "advanced": "fail", "action": "CA — verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."},
-      {"item": "Certificate 1 · leaf validity", "clause": "5-2", "observed": "2026-11-01T00:00:00Z to 2027-01-29T00:00:00Z", "moderate": "pass", "advanced": "pass", "action": "PKI owner — cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced)."},
-      {"item": "Certificate 2 · root key", "clause": "5-1-1–6", "observed": "RSA-4096", "moderate": "pass", "advanced": "review", "action": "PKI owner — check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."},
-      {"item": "Certificate 2 · root CA signature algorithm", "clause": "5-1-7", "observed": "SHA256-RSA", "moderate": "fail", "advanced": "fail", "action": "CA — verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."},
-      {"item": "Certificate 2 · root validity", "clause": "5-2", "observed": "2021-01-01T00:00:00Z to 2031-01-01T00:00:00Z", "moderate": "pass", "advanced": "pass", "action": "PKI owner — cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced)."},
-      {"item": "Outside sample", "clause": "4-1", "observed": "HTTP/3, MX, SSH, DNSSEC, OIDC", "moderate": "not_assessed", "advanced": "not_assessed", "action": "Owner — confirm applicability and obtain evidence for services in use."},
-      {"item": "Owner evidence", "clause": "1-2, 2–3, 4-1, 6–8", "observed": "Local review required", "moderate": "not_assessed", "advanced": "not_assessed", "action": "Owner — verify scope, code, other protocols, key protection and lifetime, revocation, randomness and any QKD in /guides/nca.md. Advanced excludes software key modules."}
+      {"item": "TLS suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.3 TLS_AES_256_GCM_SHA384", "moderate": "pass", "advanced": "pass", "action": "Verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."},
+      {"item": "TLS group", "clause": "2-4-3, 2-5-1–3", "observed": "X25519", "moderate": "fail", "advanced": "fail", "action": "Verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."},
+      {"item": "TLS 1.3 fallback suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.3 TLS_AES_256_GCM_SHA384", "moderate": "pass", "advanced": "pass", "action": "Verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."},
+      {"item": "TLS 1.3 fallback group", "clause": "2-4-3, 2-5-1–3", "observed": "X25519", "moderate": "fail", "advanced": "fail", "action": "Verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."},
+      {"item": "TLS 1.2 fallback suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.2 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "moderate": "review", "advanced": "review", "action": "For TLS 1.2, verify legacy need, §4-1 quantum safety, Encrypt-then-MAC for CBC and the Advanced CA restriction for RSA."},
+      {"item": "TLS 1.2 fallback group", "clause": "2-4-3, 2-5-1–3", "observed": "P-384", "moderate": "review", "advanced": "review", "action": "Establish whether a separate quantum-safe scheme protects this classical path under §2-5-1."},
+      {"item": "Downgrade protection", "clause": "4-3-2", "observed": "Effective policy unavailable", "moderate": "not_assessed", "advanced": "not_assessed", "action": "Verify every enabled version and suite, downgrade controls and HSTS where applicable."},
+      {"item": "Local X.509 path", "clause": "5-1-8", "observed": "Trusted by checker", "moderate": "pass", "advanced": "pass", "action": "Verify the intended trust store, authentication, hash strength, CRLs and revocation checks separately."},
+      {"item": "Certificate 1 · leaf key", "clause": "5-1-1–6", "observed": "RSA-2048", "moderate": "fail", "advanced": "fail", "action": "Check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."},
+      {"item": "Certificate 1 · leaf CA signature algorithm", "clause": "5-1-7", "observed": "SHA256-RSA", "moderate": "fail", "advanced": "fail", "action": "Verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."},
+      {"item": "Certificate 1 · leaf validity", "clause": "5-2", "observed": "2026-11-01T00:00:00Z to 2027-01-29T00:00:00Z", "moderate": "pass", "advanced": "pass", "action": "Cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced)."},
+      {"item": "Certificate 2 · root key", "clause": "5-1-1–6", "observed": "RSA-4096", "moderate": "pass", "advanced": "review", "action": "Check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."},
+      {"item": "Certificate 2 · root CA signature algorithm", "clause": "5-1-7", "observed": "SHA256-RSA", "moderate": "fail", "advanced": "fail", "action": "Verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."},
+      {"item": "Certificate 2 · root validity", "clause": "5-2", "observed": "2021-01-01T00:00:00Z to 2031-01-01T00:00:00Z", "moderate": "pass", "advanced": "pass", "action": "Cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced)."},
+      {"item": "Outside sample", "clause": "4-1", "observed": "HTTP/3, MX, SSH, DNSSEC, OIDC", "moderate": "not_assessed", "advanced": "not_assessed", "action": "Confirm applicability and obtain evidence for services in use."},
+      {"item": "Owner evidence", "clause": "1-2, 2–3, 4-1, 6–8", "observed": "Local review required", "moderate": "not_assessed", "advanced": "not_assessed", "action": "Verify scope, code, other protocols, key protection and lifetime, revocation, randomness and any QKD in /guides/nca.md. Advanced excludes software key modules."}
+    ],
+    "groups": [
+      {"owner": "TLS operator", "issue": "TLS cipher suites", "checks": [0, 2, 4]},
+      {"owner": "TLS operator", "issue": "Key exchange · X25519", "checks": [1, 3]},
+      {"owner": "TLS operator", "issue": "Key exchange · P-384", "checks": [5]},
+      {"owner": "TLS operator", "issue": "Downgrade protection", "checks": [6]},
+      {"owner": "PKI operator", "issue": "Local X.509 path", "checks": [7]},
+      {"owner": "PKI operator", "issue": "Leaf certificate keys", "checks": [8]},
+      {"owner": "Certificate authority", "issue": "CA signatures", "checks": [9, 12]},
+      {"owner": "PKI operator", "issue": "Leaf certificate validity", "checks": [10]},
+      {"owner": "Certificate authority", "issue": "CA keys", "checks": [11]},
+      {"owner": "Certificate authority", "issue": "CA validity", "checks": [13]},
+      {"owner": "Service owner", "issue": "Outside sample", "checks": [14]},
+      {"owner": "Service owner", "issue": "Owner evidence", "checks": [15]}
     ]
   },
   "compliance_profiles": {
@@ -152,11 +166,11 @@
     },
     "nca_advanced": {
       "status": "action_required",
-      "summary": "5 failed in the sample. Owner review remains open."
+      "summary": "3 issues across 5 failed checks. Owner review remains open."
     },
     "nca_moderate": {
       "status": "action_required",
-      "summary": "5 failed in the sample. Owner review remains open."
+      "summary": "3 issues across 5 failed checks. Owner review remains open."
     },
     "us_cnsa2": {
       "status": "action_required",

@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -151,15 +152,23 @@ func writeNCA(w io.Writer, r *probe.Report, target string, asJSON bool) int {
 			fmt.Fprintf(w, "%s — %s\n", level, r.ComplianceProfiles["nca_"+level].Summary)
 		}
 	}
-	for _, c := range r.NCA.Checks {
-		state := c.Moderate
-		if target == "advanced" {
-			state = c.Advanced
+	for _, group := range r.NCA.Groups {
+		fmt.Fprintf(w, "\n%s — %s\n", group.Issue, group.Owner)
+		var actions []string
+		for _, index := range group.Checks {
+			c := r.NCA.Checks[index]
+			state := c.Moderate
+			if target == "advanced" {
+				state = c.Advanced
+			} else if target == "both" {
+				state = "moderate " + c.Moderate + " / advanced " + c.Advanced
+			}
+			fmt.Fprintf(w, "  [%s] §%s %s — %s\n", state, c.Clause, c.Item, c.Observed)
+			if !slices.Contains(actions, c.Action) {
+				actions = append(actions, c.Action)
+			}
 		}
-		if target == "both" {
-			state = "moderate " + c.Moderate + " / advanced " + c.Advanced
-		}
-		fmt.Fprintf(w, "\n[%s] §%s %s — %s\n  %s\n", state, c.Clause, c.Item, c.Observed, c.Action)
+		fmt.Fprintln(w, " ", strings.Join(actions, " "))
 	}
 	fmt.Fprintln(w, "\nhttps://cryptodoom.hazem.sa/guides/nca.md")
 	return 0

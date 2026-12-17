@@ -12,6 +12,8 @@ Use this guide before applying any stack example or general readiness fix. The [
 
 Use `nca=moderate`, `nca=advanced` or `nca=both` for a checker request. The CLI takes `--nca` with the same values. Targeted JSON retains both levels. Keep `nca_target`, `checked_at`, `nca.edition`, `nca.revision` and `nca.scope`. Read `compliance_profiles.nca_moderate` or `compliance_profiles.nca_advanced` and each `nca.checks` entry for the selected level.
 
+Each `nca.groups` entry gives the issue, suggested owner and zero-based indices into `nca.checks`. Count an issue once per level if any member fails. Keep each failing path as evidence and verify who operates it. For example, the same X25519 exchange on two addresses can be one issue with two failed checks.
+
 `action_required` means the sample contains a confirmed failure. Otherwise the summary stays `incomplete`. The owner assesses the remaining controls locally. The checker cannot certify compliance.
 
 - Keep default negotiation, optional support, advertised choices and effective configuration separate. A sampled endpoint cannot prove that only approved options are enabled. Account for every edge, origin, client, mail host, trust path and unchecked service separately.

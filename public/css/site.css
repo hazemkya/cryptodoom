@@ -2759,6 +2759,17 @@ body.is-motion-paused .skel-bar {
   overflow-wrap: anywhere;
 }
 
+#nca-list summary {
+  cursor: pointer;
+  padding-block: 0.5rem;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+#nca-list p + p {
+  margin-block-start: 0.4rem;
+}
+
 .compliance-list {
   list-style: none;
   margin: 0;

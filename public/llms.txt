@@ -63,7 +63,7 @@ cryptodoom runs our own Go 1.27 probe engine on Cloudflare Containers (reusing t
 
 For Saudi NCA, set `nca` to `moderate`, `advanced` or `both` in the query string, JSON body or MCP arguments. The CLI accepts `--nca` with the same values. Targeted JSON identifies the selection in `nca_target`, retains both levels and omits the general grade and `fix_goal`. Markdown and CLI text show the selection.
 
-Read `nca.edition`, `nca.scope` and `nca.checks`. In `compliance_profiles.nca_moderate` and `compliance_profiles.nca_advanced`, `action_required` means at least one confirmed failure. Otherwise the summary stays `incomplete`, even if all sampled observations pass. Retry inconclusive checks and complete the [owner checklist](/guides/nca.md).
+Read `nca.edition`, `nca.revision` and `nca.scope`. Each `nca.groups` entry identifies an issue and suggested owner. Its `checks` are zero-based indices into `nca.checks`. Keep every observation. For each level, a group counts once if any member fails. The corresponding `compliance_profiles.nca_moderate` or `compliance_profiles.nca_advanced` status is then `action_required`. Otherwise it stays `incomplete`. Retry inconclusive checks and complete the [owner checklist](/guides/nca.md).
 
 - **HTTP API (JSON or Markdown):**
   - `GET https://cryptodoom.hazem.sa/api/v1/check?host=<domain>` (optional `&ssh=true` for same-host port 22 pre-auth KEX, `&refresh=true` to bypass the shared result cache (up to five minutes, shortened to 60 seconds for incomplete TLS or SSH handshakes, including optional SSH), `&format=md` or `Accept: text/markdown` for Markdown output).

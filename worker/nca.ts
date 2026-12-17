@@ -11,6 +11,7 @@ export interface NCAAssessment {
   edition: string;
   revision: number;
   scope: string;
+  groups: Array<{ owner: string; issue: string; checks: number[] }>;
   checks: Array<{
     item: string;
     clause: string;
