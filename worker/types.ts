@@ -1,4 +1,4 @@
-import type { ProbeContainer } from "./container.ts";
+import type { ProbeRunner } from "./container.ts";
 import type { NCAAssessment } from "./nca.ts";
 import type { ProbeCoordinator } from "./probe-coordinator.ts";
 
@@ -8,7 +8,7 @@ export interface RateLimitBinding {
 
 export interface Env {
   ASSETS: Fetcher;
-  PROBE_CONTAINER: DurableObjectNamespace<ProbeContainer>;
+  PROBE_RUNNER: DurableObjectNamespace<ProbeRunner>;
   PROBE_COORDINATOR: DurableObjectNamespace<ProbeCoordinator>;
   CHECK_IP_LIMITER: RateLimitBinding;
   USAGE: AnalyticsEngineDataset;

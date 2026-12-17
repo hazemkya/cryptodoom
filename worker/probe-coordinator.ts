@@ -1,10 +1,9 @@
-import { getContainer } from "@cloudflare/containers";
 import { DurableObject } from "cloudflare:workers";
 import { hasCompleteHandshake, isCurrentReport } from "../public/js/nca.js";
 import type { Env, ProbeReport } from "./types.ts";
 
 /**
- * Number of probe containers. Keep equal to `max_instances` in wrangler.jsonc.
+ * The two fixed Durable Object names cap the pool under native scheduling.
  * Each lite container runs at most 5 probes at once (cmd/probe-server), so this
  * sets the site-wide probe capacity and the container cost ceiling.
  */
@@ -124,7 +123,8 @@ async function runOnPool(env: Env, job: ProbeJob): Promise<ProbeOutcome> {
   let busy: Response | undefined;
 
   for (let i = 0; i < CONTAINER_POOL_SIZE; i++) {
-    const container = getContainer(env.PROBE_CONTAINER, `instance-${(start + i) % CONTAINER_POOL_SIZE}`);
+    const name = `instance-${(start + i) % CONTAINER_POOL_SIZE}`;
+    const container = env.PROBE_RUNNER.getByName(name);
     let res: Response;
     try {
       res = await container.fetch("http://probe/probe", {

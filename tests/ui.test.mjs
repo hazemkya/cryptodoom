@@ -4,7 +4,7 @@ import test from "node:test";
 import zlib from "node:zlib";
 import { decodeSkullPoints } from "../public/js/ossuary-gl.js";
 import { buildFixPrompt, buildProtocolRows, cleanHostname, cleanSSHTarget } from "../public/js/site.js";
-import { ncaMarkdown, reportView } from "../public/js/nca.js";
+import { evidenceGroups, ncaMarkdown, reportView } from "../public/js/nca.js";
 
 const guidePaths = fs.readdirSync("public/guides").filter(name => name.endsWith(".md")).map(name => "/guides/" + name).sort();
 
@@ -79,6 +79,9 @@ test("NCA reports preserve the sample and keep general fixes out of exports and 
     const view = reportView(sample, level);
     const md = ncaMarkdown(view);
     assert.ok(md.includes(sample.checked_at) && md.includes(sample.host) && md.includes("§5-1-7"));
+    assert.equal(md.match(/^## /gm).length, sample.nca.groups.length);
+    assert.equal(md.match(/^- \*\*§/gm).length, sample.nca.checks.length);
+    assert.equal(md.match(/Verify an approved hybrid/g).length, 1);
     assert.ok(!md.includes(sample.fix_goal) && !("grade" in view));
     const args = { nca: level, host: sample.host, page: "checker", fixGoal: "general fix" };
     const prompt = buildFixPrompt({ ...args, includeSSH: true });
@@ -88,6 +91,19 @@ test("NCA reports preserve the sample and keep general fixes out of exports and 
     assert.match(buildFixPrompt({ ...args, mode: "ssh", port: 2222 }), /api\/v1\/ssh\?.*port=2222/);
   }
   assert.match(buildFixPrompt({ guidePath: "/guides/nca.md" }), /Confirm the required level/);
+});
+
+test("NCA group badges preserve mixed evidence and prioritize failures by selected level", () => {
+  const { nca } = JSON.parse(fs.readFileSync("public/checker/sample-result.json", "utf8"));
+  const suites = nca.groups.find(g => g.issue === "TLS cipher suites");
+  const fallback = nca.checks[suites.checks.at(-1)];
+  fallback.moderate = "inconclusive";
+  fallback.advanced = "fail";
+  const both = evidenceGroups(nca, ["moderate", "advanced"]);
+  assert.equal(both[0].issue, suites.issue);
+  assert.deepEqual(both[0].states.map(s => s.status), ["inconclusive", "fail"]);
+  assert.equal(both[0].actions.length, 2);
+  assert.notEqual(evidenceGroups(nca, ["moderate"])[0].issue, suites.issue);
 });
 
 test("cleanHostname validates public domains and blocks injection / SSRF targets", () => {
@@ -273,9 +289,9 @@ test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, an
     assert.match(head, /<link rel="preload" href="\/assets\/fonts\/quicksand-latin\.woff2" as="font" type="font\/woff2" crossorigin>/, `${file}: missing font preload`);
     assert.match(head, /<link rel="modulepreload" href="\/js\/ossuary-gl\.js">/, `${file}: missing ossuary-gl modulepreload`);
     assert.match(head, /<link rel="preload" href="\/assets\/skull-points\.v1\.bin" as="fetch" crossorigin media="\(prefers-reduced-motion: no-preference\)">/, `${file}: missing skull-points preload`);
-    assert.match(head, /<script type="module" src="\/js\/site\.js\?v=1\.1"><\/script>/, `${file}: site.js should be in <head>`);
+    assert.match(head, /<script type="module" src="\/js\/site\.js\?v=1\.2"><\/script>/, `${file}: site.js should be in <head>`);
     assert.match(head, /<noscript><style>\.js-only\{display:none!important\}<\/style><\/noscript>/, `${file}: missing js-only noscript style`);
-    const cssIndex = head.indexOf('<link rel="stylesheet" href="/css/site.css?v=1.1">');
+    const cssIndex = head.indexOf('<link rel="stylesheet" href="/css/site.css?v=1.2">');
     assert.ok(
       cssIndex >= 0 && cssIndex < head.indexOf('rel="preload"'),
       `${file}: stylesheet should appear before preloads to avoid competing on first paint`,

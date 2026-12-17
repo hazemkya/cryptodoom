@@ -1,7 +1,6 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { hasCompleteHandshake } from "../public/js/nca.js";
-import { ProbeContainer } from "./container.ts";
 import { formatReportMarkdown } from "./markdown.ts";
 import { buildMcpHandler } from "./mcp.ts";
 import { isCurrentReport, ncaOption, reportView, staleAssessment } from "./nca.ts";
@@ -352,5 +351,6 @@ app.get("*", async (c) => {
   return res;
 });
 
-export { ProbeContainer, ProbeCoordinator };
+export { ProbeCoordinator };
+export { ProbeRunner } from "./container.ts";
 export default app;

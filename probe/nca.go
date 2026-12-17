@@ -13,6 +13,14 @@ type NCAAssessment struct {
 	Revision int        `json:"revision"`
 	Scope    string     `json:"scope"`
 	Checks   []NCACheck `json:"checks"`
+	Groups   []NCAGroup `json:"groups"`
+}
+
+// Checks are zero-based indices into the original evidence, in observation order.
+type NCAGroup struct {
+	Owner  string `json:"owner"`
+	Issue  string `json:"issue"`
+	Checks []int  `json:"checks"`
 }
 
 type NCACheck struct {
@@ -32,40 +40,64 @@ const (
 	missing = "not_assessed"
 )
 
-func (a *NCAAssessment) add(item, clause, observed, moderate, advanced, action string) {
-	a.Checks = append(a.Checks, NCACheck{item, clause, observed, moderate, advanced, action})
+func (a *NCAAssessment) add(owner, issue string, check NCACheck) {
+	if issue == "" {
+		issue = check.Item
+	}
+	index := len(a.Checks)
+	a.Checks = append(a.Checks, check)
+	for i := range a.Groups {
+		g := &a.Groups[i]
+		if g.Owner == owner && g.Issue == issue {
+			g.Checks = append(g.Checks, index)
+			return
+		}
+	}
+	a.Groups = append(a.Groups, NCAGroup{owner, issue, []int{index}})
 }
 
 func assessNCA(r *Report) {
-	a := &NCAAssessment{Edition: "NCS-2:2026", Revision: 2,
+	a := &NCAAssessment{Edition: "NCS-2:2026", Revision: 3,
 		Scope: "Sampled connections only. Confirm the target level, enabled options and private controls with the owner. No certification."}
 	if r.Mode != "ssh" {
-		a.Scope += " Up to four TLS addresses, two mail hosts and advertised HTTP/3. Certificate details cover the primary TLS path and available alternatives. Verify the origin separately."
+		a.Scope += " Up to four TLS addresses, two mail hosts and advertised HTTP/3. Certificate paths for the primary TLS connection can include roots from the checker's trust store. Verify the origin separately."
+		if r.TLS.EdgeProvider != "" {
+			a.Scope += " " + r.TLS.EdgeProvider + " detected on primary HTTPS. Confirm the operator for each endpoint."
+		}
 		a.web(r)
 	}
 	if r.SSH != nil || r.Mode == "ssh" {
 		a.ssh(r.SSH)
 	}
-	a.add("Owner evidence", "1-2, 2–3, 4-1, 6–8", "Local review required", missing, missing,
-		"Owner — verify scope, code, other protocols, key protection and lifetime, revocation, randomness and any QKD in /guides/nca.md. Advanced excludes software key modules.")
+	a.add("Service owner", "", NCACheck{"Owner evidence", "1-2, 2–3, 4-1, 6–8", "Local review required", missing, missing,
+		"Verify scope, code, other protocols, key protection and lifetime, revocation, randomness and any QKD in /guides/nca.md. Advanced excludes software key modules."})
 	r.NCA = a
 	if r.ComplianceProfiles == nil {
 		r.ComplianceProfiles = make(map[string]ComplianceVerdict)
 	}
 	for _, level := range []string{"moderate", "advanced"} {
-		gaps := 0
-		for _, c := range a.Checks {
-			status := c.Moderate
-			if level == "advanced" {
-				status = c.Advanced
+		issues, failures := 0, 0
+		for _, group := range a.Groups {
+			before := failures
+			for _, index := range group.Checks {
+				c := a.Checks[index]
+				if (level == "moderate" && c.Moderate == fail) || (level == "advanced" && c.Advanced == fail) {
+					failures++
+				}
 			}
-			if status == fail {
-				gaps++
+			if failures > before {
+				issues++
 			}
 		}
 		verdict := ComplianceVerdict{Status: "incomplete", Summary: "No confirmed gaps in sampled evidence. Owner review remains open."}
-		if gaps > 0 {
-			verdict = ComplianceVerdict{Status: "action_required", Summary: fmt.Sprintf("%d failed in the sample. Owner review remains open.", gaps)}
+		if issues > 0 {
+			count := func(n int, noun string) string {
+				if n != 1 {
+					noun += "s"
+				}
+				return fmt.Sprintf("%d %s", n, noun)
+			}
+			verdict = ComplianceVerdict{Status: "action_required", Summary: count(issues, "issue") + " across " + count(failures, "failed check") + ". Owner review remains open."}
 		} else if (r.Mode == "ssh" && (r.SSH == nil || r.SSH.NegotiatedKEX == "")) || (r.Mode != "ssh" && !r.TLS.Reachable) {
 			verdict.Summary = "No completed primary handshake. Evidence is incomplete."
 		}
@@ -75,8 +107,9 @@ func assessNCA(r *Report) {
 
 func (a *NCAAssessment) web(r *Report) {
 	t := r.TLS
+	const owner = "TLS operator"
 	if !t.Reachable {
-		a.add("TLS and certificates", "4-3, 5", "No completed handshake", unknown, unknown, "Service owner — verify availability and obtain the chain locally.")
+		a.add(owner, "", NCACheck{"TLS and certificates", "4-3, 5", "No completed handshake", unknown, unknown, "Verify availability and obtain the chain locally."})
 	} else {
 		name := "TLS"
 		for _, ip := range t.IPResults {
@@ -85,20 +118,20 @@ func (a *NCAAssessment) web(r *Report) {
 			}
 		}
 		if t.UsedClassicalFallback {
-			a.add(name+" default", "4-1", "Only fallback completed", unknown, unknown, "Service owner — verify the default client and server configuration.")
+			a.add(owner, "", NCACheck{name + " default", "4-1", "Only fallback completed", unknown, unknown, "Verify the default client and server configuration."})
 			name += " fallback"
 		}
-		a.connection(name, t.Protocol, t.CipherSuite, t.NegotiatedGroup)
+		a.connection(owner, name, t.Protocol, t.CipherSuite, t.NegotiatedGroup)
 		for _, g := range t.SupportedPQGroups {
 			if g.Supported && !g.Inconclusive && g.Name != t.NegotiatedGroup {
-				a.connection("TLS optional "+g.Name, "TLSv1.3", g.CipherSuite, g.Name)
+				a.connection(owner, "TLS optional "+g.Name, "TLSv1.3", g.CipherSuite, g.Name)
 			}
 		}
 		for _, ip := range t.IPResults {
 			if ip.Primary {
 				continue
 			}
-			a.connection("TLS "+ip.IP, ip.Protocol, ip.CipherSuite, ip.NegotiatedGroup)
+			a.connection(owner, "TLS "+ip.IP, ip.Protocol, ip.CipherSuite, ip.NegotiatedGroup)
 		}
 		var legacy []string
 		if t.TLS10Accepted {
@@ -114,36 +147,36 @@ func (a *NCAAssessment) web(r *Report) {
 			legacy = append(legacy, "draft Kyber")
 		}
 		if len(legacy) > 0 {
-			a.add("Other accepted options", "4-1, 4-3-2", strings.Join(legacy, ", "), fail, fail, "TLS owner — remove unlisted options and verify the effective allowlist.")
+			a.add(owner, "", NCACheck{"Other accepted options", "4-1, 4-3-2", strings.Join(legacy, ", "), fail, fail, "Remove unlisted options and verify the effective allowlist."})
 		}
 		if len(t.InconclusiveChecks) > 0 {
-			a.add("TLS evidence", "4-3", strings.Join(t.InconclusiveChecks, ", "), unknown, unknown, "TLS owner — resolve timeouts before relying on these results.")
+			a.add(owner, "", NCACheck{"TLS evidence", "4-3", strings.Join(t.InconclusiveChecks, ", "), unknown, unknown, "Resolve timeouts before relying on these results."})
 		}
 		// A successful fallback that supplied the primary result is already covered above.
 		if f := t.ClassicalTLS13Fallback; f != nil && !t.UsedClassicalFallback {
-			a.connection("TLS 1.3 fallback", "TLSv1.3", f.CipherSuite, f.NegotiatedGroup)
+			a.connection(owner, "TLS 1.3 fallback", "TLSv1.3", f.CipherSuite, f.NegotiatedGroup)
 		}
 		if f := t.ClassicalTLS12; f != nil && !(t.UsedClassicalFallback && t.Protocol == "TLSv1.2") {
-			a.connection("TLS 1.2 fallback", "TLSv1.2", f.CipherSuite, f.NegotiatedGroup)
+			a.connection(owner, "TLS 1.2 fallback", "TLSv1.2", f.CipherSuite, f.NegotiatedGroup)
 		}
-		a.add("Downgrade protection", "4-3-2", "Effective policy unavailable", missing, missing, "TLS owner — verify every enabled version and suite, downgrade controls and HSTS where applicable.")
+		a.add(owner, "", NCACheck{"Downgrade protection", "4-3-2", "Effective policy unavailable", missing, missing, "Verify every enabled version and suite, downgrade controls and HSTS where applicable."})
 		a.certificates(r.Certificates)
 	}
 	var skipped []string
 	if h := r.HTTP3; h != nil && h.Advertised {
 		if h.Error != "" || !h.Reachable {
-			a.add("HTTP/3 default", "4-1", "Handshake incomplete", unknown, unknown, "Edge owner — confirm the default QUIC configuration.")
+			a.add(owner, "", NCACheck{"HTTP/3 default", "4-1", "Handshake incomplete", unknown, unknown, "Confirm the default QUIC configuration."})
 		}
 		if h.Reachable {
 			label := "HTTP/3"
 			if h.Error != "" {
 				label += " fallback"
 			}
-			a.connection(label, "TLSv1.3", h.CipherSuite, h.NegotiatedGroup)
+			a.connection(owner, label, "TLSv1.3", h.CipherSuite, h.NegotiatedGroup)
 			if f := h.ClassicalFallback; f != nil && h.Error == "" {
-				a.connection("HTTP/3 fallback", "TLSv1.3", f.CipherSuite, f.NegotiatedGroup)
+				a.connection(owner, "HTTP/3 fallback", "TLSv1.3", f.CipherSuite, f.NegotiatedGroup)
 			} else if h.ClassicalFallbackInconclusive {
-				a.add("HTTP/3 fallback", "4-3", "Handshake incomplete", unknown, unknown, "Edge owner — verify the QUIC fallback configuration.")
+				a.add(owner, "", NCACheck{"HTTP/3 fallback", "4-3", "Handshake incomplete", unknown, unknown, "Verify the QUIC fallback configuration."})
 			}
 		}
 	} else {
@@ -151,13 +184,13 @@ func (a *NCAAssessment) web(r *Report) {
 	}
 	if mx := r.EmailMX; mx != nil && len(mx.Hosts) > 0 {
 		for _, h := range mx.Hosts {
-			a.connection("MX "+h.Host, h.Protocol, h.CipherSuite, h.NegotiatedGroup)
+			a.connection("Mail operator", "MX "+h.Host, h.Protocol, h.CipherSuite, h.NegotiatedGroup)
 			if h.HasP256CA {
-				a.add("MX "+h.Host+" CA", "5-1", "P-256", fail, fail, "Mail owner — obtain a chain using listed CA keys and verify all issuer signatures.")
+				a.add("Mail operator", "Mail CA keys", NCACheck{"MX " + h.Host + " CA", "5-1", "P-256", fail, fail, "Obtain a chain using listed CA keys and verify all issuer signatures."})
 			}
 		}
 	} else if mx != nil && mx.Error != "" {
-		a.add("MX", "4-3", "Mail lookup unconfirmed", unknown, unknown, "Mail owner — confirm mail routing and transport protection.")
+		a.add("Mail operator", "", NCACheck{"MX", "4-3", "Mail lookup unconfirmed", unknown, unknown, "Confirm mail routing and transport protection."})
 	} else {
 		skipped = append(skipped, "MX")
 	}
@@ -169,8 +202,8 @@ func (a *NCAAssessment) web(r *Report) {
 		if d.Error != "" {
 			state = unknown
 		}
-		a.add("DNSSEC", "4-4", "DNSKEY: "+nonEmpty(strings.Join(d.Algorithms, ", "), "unconfirmed"), state, state,
-			"DNS owner — verify actual zone signatures (P-384/SHA-384 or Ed448), message authentication and §4-1. DNSKEY and DS alone cannot prove use.")
+		a.add("DNS operator", "", NCACheck{"DNSSEC", "4-4", "DNSKEY: " + nonEmpty(strings.Join(d.Algorithms, ", "), "unconfirmed"), state, state,
+			"Verify actual zone signatures (P-384/SHA-384 or Ed448), message authentication and §4-1. DNSKEY and DS alone cannot prove use."})
 	} else {
 		skipped = append(skipped, "DNSSEC")
 	}
@@ -179,43 +212,43 @@ func (a *NCAAssessment) web(r *Report) {
 		if o.Error != "" || len(o.KeyAlgorithms) == 0 {
 			state = unknown
 		}
-		a.add("OIDC", "3-8, 4-1", "JWKS: "+nonEmpty(strings.Join(o.KeyAlgorithms, ", "), "unconfirmed"), state, state, "Identity owner — verify actual token signatures, validation and rotation locally. Published keys alone are insufficient.")
+		a.add("Identity provider", "", NCACheck{"OIDC", "3-8, 4-1", "JWKS: " + nonEmpty(strings.Join(o.KeyAlgorithms, ", "), "unconfirmed"), state, state, "Verify actual token signatures, validation and rotation locally. Published keys alone are insufficient."})
 	} else {
 		skipped = append(skipped, "OIDC")
 	}
 	if len(skipped) > 0 {
-		a.add("Outside sample", "4-1", strings.Join(skipped, ", "), missing, missing, "Owner — confirm applicability and obtain evidence for services in use.")
+		a.add("Service owner", "", NCACheck{"Outside sample", "4-1", strings.Join(skipped, ", "), missing, missing, "Confirm applicability and obtain evidence for services in use."})
 	}
 }
 
-func (a *NCAAssessment) connection(name, version, suite, group string) {
+func (a *NCAAssessment) connection(owner, name, version, suite, group string) {
 	if version == "" {
-		a.add(name, "4-3", "TLS unconfirmed", unknown, unknown, "Service owner — confirm transport protection locally.")
+		a.add(owner, "TLS availability", NCACheck{name, "4-3", "TLS unconfirmed", unknown, unknown, "Confirm transport protection locally."})
 		return
 	}
 	m, h := tlsSuite(version, suite)
-	action := "TLS owner — verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."
+	action := "Verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."
 	if version == "TLSv1.2" {
-		action = "TLS owner — verify legacy need, §4-1 quantum safety, Encrypt-then-MAC for CBC and the Advanced CA restriction for RSA."
+		action = "For TLS 1.2, verify legacy need, §4-1 quantum safety, Encrypt-then-MAC for CBC and the Advanced CA restriction for RSA."
 	}
-	a.add(name+" suite", "4-3-1, 4-3-3–6", version+" "+suite, m, h, action)
-	a.group(name, group)
+	a.add(owner, "TLS cipher suites", NCACheck{name + " suite", "4-3-1, 4-3-3–6", version + " " + suite, m, h, action})
+	a.group(owner, name, group)
 }
 
-func (a *NCAAssessment) group(name, group string) {
+func (a *NCAAssessment) group(owner, name, group string) {
 	m, h := unknown, unknown
-	action := "TLS owner — verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."
+	action := "Verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."
 	switch group {
 	case "SecP384r1MLKEM1024":
 		m, h = pass, review
-		action = "TLS owner — confirm the combiner. For Advanced document why the other approved curves are infeasible and assess residual risk (footnote 8)."
+		action = "Confirm the combiner. For Advanced document why the other approved curves are infeasible and assess residual risk (footnote 8)."
 	case "X25519MLKEM768", "SecP256r1MLKEM768", "MLKEM1024", "X25519", "P-256":
 		m, h = fail, fail
 	case "P-384", "P-521":
 		m, h = review, review
-		action = "TLS owner — establish whether a separate quantum-safe scheme protects this classical path under §2-5-1."
+		action = "Establish whether a separate quantum-safe scheme protects this classical path under §2-5-1."
 	}
-	a.add(name+" group", "2-4-3, 2-5-1–3", nonEmpty(group, "Unknown"), m, h, action)
+	a.add(owner, "Key exchange · "+nonEmpty(group, "Unknown"), NCACheck{name + " group", "2-4-3, 2-5-1–3", nonEmpty(group, "Unknown"), m, h, action})
 }
 
 // §1-2 permits an Advanced component at Moderate. TLS 1.2 has additional
@@ -252,15 +285,15 @@ func tlsSuite(version, suite string) (string, string) {
 
 func (a *NCAAssessment) ssh(s *SSHResult) {
 	if s == nil || s.NegotiatedKEX == "" {
-		a.add("SSH", "4-5", "No completed key exchange", unknown, unknown, "SSH owner — obtain the negotiated algorithms and effective configuration.")
+		a.add("SSH operator", "", NCACheck{"SSH", "4-5", "No completed key exchange", unknown, unknown, "Obtain the negotiated algorithms and effective configuration."})
 		return
 	}
-	a.add("SSH version", "4-5-1", "SSH-2 handshake", pass, pass, "SSH owner — allow only SSH-2.")
+	a.add("SSH operator", "", NCACheck{"SSH version", "4-5-1", "SSH-2 handshake", pass, pass, "Allow only SSH-2."})
 	a.sshAlgorithms("SSH", SSHAlgorithms{s.NegotiatedKEX, s.HostKeyAlgorithm, s.ReadCipher, s.WriteCipher})
 	if s.ClassicalFallback != nil {
 		a.sshAlgorithms("SSH fallback", *s.ClassicalFallback)
 	} else if s.ClassicalFallbackInconclusive {
-		a.add("SSH fallback", "4-5", "No completed fallback exchange", unknown, unknown, "SSH owner — confirm the fallback algorithms locally.")
+		a.add("SSH operator", "", NCACheck{"SSH fallback", "4-5", "No completed fallback exchange", unknown, unknown, "Confirm the fallback algorithms locally."})
 	}
 }
 
@@ -275,15 +308,15 @@ func (a *NCAAssessment) sshAlgorithms(name string, s SSHAlgorithms) {
 	case "mlkem1024nistp384-sha384":
 		m, h = pass, review
 	}
-	a.add(name+" key exchange", "4-5-3, 4-1", s.NegotiatedKEX, m, h, "SSH owner — check the exact SSH list and reconcile listed exceptions with §2-5 hybrid rules and footnotes 8 and 10.")
+	a.add("SSH operator", "SSH key exchange", NCACheck{name + " key exchange", "4-5-3, 4-1", s.NegotiatedKEX, m, h, "Check the exact SSH list and reconcile listed exceptions with §2-5 hybrid rules and footnotes 8 and 10."})
 	m, h = listed(s.HostKeyAlgorithm, "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-ed448")
 	if strings.HasSuffix(s.HostKeyAlgorithm, "-cert-v01@openssh.com") {
 		m, h = review, review
 	}
-	a.add(name+" host key", "4-5-2", nonEmpty(s.HostKeyAlgorithm, "Unknown"), m, h, "SSH owner — verify listed host and user key types and assess quantum safety separately.")
+	a.add("SSH operator", "SSH host keys", NCACheck{name + " host key", "4-5-2", nonEmpty(s.HostKeyAlgorithm, "Unknown"), m, h, "Verify listed host and user key types and assess quantum safety separately."})
 	cipher := func(direction, value string) {
 		m, h := listed(value, "aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com")
-		a.add(name+" "+direction, "4-5-4", nonEmpty(value, "Unknown"), m, h, "SSH owner — confirm listed authenticated encryption in both directions.")
+		a.add("SSH operator", "SSH ciphers", NCACheck{name + " " + direction, "4-5-4", nonEmpty(value, "Unknown"), m, h, "Confirm listed authenticated encryption in both directions."})
 	}
 	if s.ReadCipher == s.WriteCipher {
 		cipher("both directions", s.ReadCipher)

@@ -116,6 +116,40 @@ func TestNCAFallbackIsSeparateFromDefault(t *testing.T) {
 	}
 }
 
+func TestNCAIssuesKeepEveryCheckAndSeparateOwners(t *testing.T) {
+	r := hybridTLSReport()
+	r.TLS.EdgeProvider = "Cloudflare"
+	r.TLS.CipherSuite = "TLS_AES_256_GCM_SHA384"
+	r.TLS.ClassicalTLS13Fallback = &TLSAlgorithms{"TLS_AES_128_GCM_SHA256", "X25519"}
+	r.HTTP3 = &HTTP3Result{Advertised: true, Reachable: true, CipherSuite: "TLS_AES_128_GCM_SHA256", NegotiatedGroup: r.TLS.NegotiatedGroup}
+	r.EmailMX = &MXResult{Hosts: []MXHostResult{{Host: "mx", Protocol: "TLSv1.3", CipherSuite: r.TLS.CipherSuite, NegotiatedGroup: r.TLS.NegotiatedGroup}}}
+	assessNCA(r)
+
+	seen := make([]int, len(r.NCA.Checks))
+	owners := map[string]int{}
+	for _, group := range r.NCA.Groups {
+		for _, index := range group.Checks {
+			seen[index]++
+			if r.NCA.Checks[index].Observed == r.TLS.NegotiatedGroup {
+				owners[group.Owner]++
+			}
+		}
+	}
+	for i, n := range seen {
+		if n != 1 {
+			t.Fatalf("check %d appeared %d times", i, n)
+		}
+	}
+	if owners["TLS operator"] != 2 || owners["Mail operator"] != 1 || !strings.Contains(r.NCA.Scope, "Cloudflare detected on primary HTTPS") {
+		t.Fatal(owners, r.NCA.Scope)
+	}
+	for level, want := range map[string]string{"moderate": "3 issues across 4 failed checks", "advanced": "4 issues across 6 failed checks"} {
+		if summary := r.ComplianceProfiles["nca_"+level].Summary; !strings.HasPrefix(summary, want) {
+			t.Errorf("%s got %q, want %q", level, summary, want)
+		}
+	}
+}
+
 func TestNCALookupErrors(t *testing.T) {
 	r := hybridTLSReport()
 	r.EmailMX = &MXResult{Checked: true, Error: "timeout"}

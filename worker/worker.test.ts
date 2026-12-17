@@ -164,7 +164,8 @@ function sampleReport(): ProbeReport {
       nca_advanced: { status: "action_required", summary: "One gap." },
     },
     nca: {
-      edition: "NCS-2:2026", revision: 2, scope: "Sampled connections only.",
+      edition: "NCS-2:2026", revision: 3, scope: "Sampled connections only.",
+      groups: [{ owner: "TLS operator", issue: "Cipher suites", checks: [0] }],
       checks: [{
         item: "TLS suite", clause: "4-3-5", observed: "TLS_AES_128_GCM_SHA256",
         moderate: "pass", advanced: "fail", action: "Verify enabled suites.",
@@ -192,7 +193,10 @@ test("NCA never projects stale reports or overwrites the original assessment", (
   for (const old of [
     { ...r, schema_version: "1.0" }, { ...r, nca: undefined },
     { ...r, nca: { ...r.nca!, edition: "NCS-1:2020" } },
-    { ...r, nca: { ...r.nca!, revision: 1 } },
+    { ...r, nca: { ...r.nca!, revision: 2 } },
+    { ...r, nca: { ...r.nca!, groups: [] } },
+    { ...r, nca: { ...r.nca!, groups: [...r.nca!.groups, ...r.nca!.groups] } },
+    { ...r, nca: { ...r.nca!, checks: [...r.nca!.checks, ...r.nca!.checks] } },
     { ...r, nca: { ...r.nca!, checks: [] } }, { ...r, compliance_profiles: {} },
   ]) {
     assert.equal(isCurrentReport(old), false);
@@ -201,14 +205,45 @@ test("NCA never projects stale reports or overwrites the original assessment", (
 });
 
 async function loadWorker() {
-  // Node has no Workers runtime. Only the two platform imports need stubs for cached reads.
+  // Node has no Workers runtime. Stub the Durable Object base class.
   const hooks = registerHooks({ resolve(id, ctx, next) {
-    if (id === "cloudflare:workers") return { url: "data:text/javascript,export class DurableObject {}", shortCircuit: true };
-    if (id === "@cloudflare/containers") return { url: "data:text/javascript,export class Container {} export function getContainer() {}", shortCircuit: true };
+    if (id === "cloudflare:workers") return { url: "data:text/javascript,export class DurableObject { constructor(ctx) { this.ctx = ctx } }", shortCircuit: true };
     return next(id, ctx);
   } });
   return import("./index.ts").finally(() => hooks.deregister());
 }
+
+test("the probe pool replaces stale images, shares startup and never replays a submitted job", async () => {
+  const { ProbeRunner } = await loadWorker();
+  const calls: string[] = [];
+  const container = {
+    running: true,
+    images: { probe: "new" },
+    async inspect() { return { image: "old" }; },
+    async destroy() { calls.push("stop"); this.running = false; },
+    start(options: unknown) {
+      assert.deepEqual(options, { image: "new", instance: "lite", enableInternet: true });
+      calls.push("start");
+      this.running = true;
+    },
+    async setInactivityTimeout(ms: number) { assert.equal(ms, 300_000); },
+    getTcpPort(port: number) {
+      assert.equal(port, 8080);
+      return { async fetch(input: string | Request) {
+        const req = new Request(input);
+        calls.push(req.method + " " + new URL(req.url).pathname);
+        return new Response(null, { status: req.method === "POST" ? 503 : 200 });
+      } };
+    },
+  };
+  let init;
+  const runner = new ProbeRunner({ container, blockConcurrencyWhile(fn) { init = fn(); } }, {});
+  await init;
+  const send = () => runner.fetch(new Request("http://probe/probe", { method: "POST" }));
+  const results = await Promise.all([send(), send()]);
+  assert.deepEqual(results.map(r => r.status), [503, 503]);
+  assert.deepEqual(calls, ["stop", "start", "GET /healthz", "POST /probe", "POST /probe"]);
+});
 
 test("API and MCP use one cached report for every NCA view of each web or SSH target", async () => {
   const { default: app } = await loadWorker();

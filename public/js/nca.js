@@ -7,9 +7,20 @@
 /** @param {ProbeReport} r
  * @returns {r is ProbeReport & { nca: NCAAssessment }} */
 export function isCurrentReport(r) {
-  return r.schema_version === "1.1" && r.nca?.edition === "NCS-2:2026" && r.nca.revision === 2
-    && Array.isArray(r.nca.checks) && r.nca.checks.length > 0
-    && !!r.compliance_profiles?.nca_moderate && !!r.compliance_profiles.nca_advanced;
+  const a = r.nca;
+  if (r.schema_version !== "1.1" || a?.edition !== "NCS-2:2026" || a.revision !== 3
+    || !r.compliance_profiles?.nca_moderate || !r.compliance_profiles.nca_advanced
+    || !Array.isArray(a.checks) || !a.checks.length || !Array.isArray(a.groups)) return false;
+  // A broken index could hide a failed observation in every rendered view.
+  const seen = new Set();
+  for (const group of a.groups) {
+    if (!group?.owner || !group.issue || !Array.isArray(group.checks) || !group.checks.length) return false;
+    for (const i of group.checks) {
+      if (!Number.isInteger(i) || !a.checks[i] || seen.has(i)) return false;
+      seen.add(i);
+    }
+  }
+  return seen.size === a.checks.length;
 }
 
 /** Only completed checks qualify for the normal cache lifetime.
@@ -47,6 +58,22 @@ export function selectedLevels(target) {
   return target === "both" ? ["moderate", "advanced"] : [target];
 }
 
+/** @param {NCAAssessment} assessment
+ * @param {ReturnType<typeof selectedLevels>} levels */
+export function evidenceGroups(assessment, levels) {
+  const priority = ["fail", "inconclusive", "not_assessed", "review", "not_applicable", "pass"];
+  return assessment.groups.map(({ owner, issue, checks }) => {
+    const members = checks.map(i => assessment.checks[i]);
+    const states = levels.map(level => {
+      const status = priority.find(s => members.some(c => c[level] === s)) ?? "inconclusive";
+      return { level, status };
+    });
+    const rank = Math.min(...states.map(s => priority.indexOf(s.status)));
+    const actions = [...new Set(members.map(c => c.action))];
+    return { owner, issue, members, states, rank, actions };
+  }).sort((a, b) => a.rank - b.rank);
+}
+
 /** @param {Exclude<ReturnType<typeof reportView>, ProbeReport | undefined>} r */
 export function ncaMarkdown(r) {
   const levels = selectedLevels(r.nca_target);
@@ -61,11 +88,14 @@ export function ncaMarkdown(r) {
     ...levels.map((level) => `- **${labels[level]}** — ${r.compliance_profiles[`nca_${level}`].summary}`),
     "",
   ];
-  for (const check of r.nca.checks) {
-    const states = levels.map((level) => `${labels[level]} ${check[level].replaceAll("_", " ")}`);
-    const observed = check.observed.replace(/[\x00-\x1f\x7f]+/g, " ").trim().replaceAll("`", "'");
-    lines.push(`- **§${check.clause} · ${check.item}** — ${states.join(" · ")}`,
-      `  - Observed \`${observed}\``, `  - ${check.action}`);
+  for (const { owner, issue, members, actions } of evidenceGroups(r.nca, levels)) {
+    lines.push(`## ${issue} — ${owner}`, "");
+    for (const check of members) {
+      const states = levels.map((level) => `${labels[level]} ${check[level].replaceAll("_", " ")}`);
+      const observed = check.observed.replace(/[\x00-\x1f\x7f]+/g, " ").trim().replaceAll("`", "'");
+      lines.push(`- **§${check.clause} · ${check.item}** — ${states.join(" · ")} — \`${observed}\``);
+    }
+    lines.push("", ...actions, "");
   }
-  return [...lines, "", "[NCA guide and owner checklist](https://cryptodoom.hazem.sa/guides/nca.md)", ""].join("\n");
+  return [...lines, "[NCA guide and owner checklist](https://cryptodoom.hazem.sa/guides/nca.md)", ""].join("\n");
 }

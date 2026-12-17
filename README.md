@@ -53,20 +53,37 @@ Select **NCA Moderate**, **NCA Advanced** or **Compare NCA levels** in the check
 Both levels use the same evidence. The CLI accepts `--nca moderate`, `--nca advanced`
 or `--nca both` for both commands. Use the same values for `nca` in API queries,
 POST bodies or MCP arguments. JSON retains both levels and identifies the target.
-Markdown and text focus on the selection. Downloaded NCA reports preserve the
-original timestamp. Shared links and prompts request the current report.
+Markdown and text focus on the selection. Reports group repeated checks by issue
+and suggested owner. Expand a group to see each observation and its outcome.
+Downloads preserve the original timestamp. Shared links request the current report.
 
 The [NCS-2:2026 guide](public/guides/nca.md) and [clause index](public/guides/nca-coverage.txt)
 cover the full target state regardless of transition dates. A failed observation
 requires action. Missing evidence stays open even when every sampled rule passes.
 Keep the owner's worksheet local. The public result cannot certify an organization.
 
-For cryptodoom itself, review the Cloudflare edge and the Worker-to-container
-connection independently. The repository configures a managed domain, short-lived
-report storage in Durable Objects and usage analytics. It does not establish
-provider-managed TLS or storage settings, CA signatures, private-key custody,
-key rotation or entropy validation. Obtain provider evidence for §§4–7 before
-claiming alignment. Recheck the policy revision when NCA publishes amendments.
+### Operating cryptodoom.hazem.sa
+
+Wrangler disables the `workers.dev` alias and version URLs so the site is served
+only on `cryptodoom.hazem.sa`. Two Cloudflare rules outside Wrangler protect it.
+HTTP redirects to HTTPS with status 308, preserving the path and query.
+HTTPS responses set `Strict-Transport-Security: max-age=86400` for one day.
+Recheck both after edge changes. These cover part of §4-3-2. The checker
+leaves effective downgrade policy open for owner review.
+
+The 17 December 2026 self-check left these decisions open.
+
+- **Edge operator** — keep hybrid protection while seeking an approved curve
+  and combiner, removal of draft Kyber and control over classical fallback.
+  Cloudflare documents its [edge groups](https://developers.cloudflare.com/ssl/post-quantum-cryptography/)
+  and [TLS 1.3 cipher restrictions](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/cipher-suites/customize-cipher-suites/api/).
+  Advanced also needs the observed AES-128 suites addressed.
+- **PKI operator and CA** — obtain a listed leaf key, qualifying issuer
+  signatures and CA validity periods. Check local trust anchors separately
+  from certificates sent by the server.
+- **Service and DNS owners** — confirm the zone signing plan against §4-4
+  before changing shared DNS. Obtain evidence for Worker-to-container
+  transport, storage, key custody, rotation and randomness under §§4–7.
 
 ## Develop
 
@@ -88,8 +105,9 @@ pnpm dev       # local Worker, Durable Objects and probe container (needs Docker
 | `public/` | site, guides, and `llms.txt` |
 | `tests/guides/` | Go, Node.js and Python sample tests, with OpenSSL interoperability checks |
 
-The site, API, MCP server and probe container deploy together to Cloudflare
-Workers and Containers with `pnpm run deploy`.
+The site, API, MCP server and probe container deploy together with `pnpm run deploy`.
+Two named Durable Objects start the probe image on demand and stop it after five
+idle minutes. The separate per-target coordinator owns caching and rate limits.
 
 ## Licence
 
