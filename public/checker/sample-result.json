@@ -1,7 +1,7 @@
 {
   "prototype_sample": true,
   "disclaimer": "Static schema example for payments.northstar-example.test. Call GET /api/v1/check?host=<domain> for live scans.",
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "host": "payments.northstar-example.test",
   "port": 443,
   "checked_at": "2026-12-06T10:42:18Z",
@@ -12,18 +12,18 @@
   "status": "vulnerable",
   "status_label": "Vulnerable",
   "tone": "fail",
-  "verdict": "TLSv1.3 negotiates classical X25519 only. Recorded traffic can be decrypted later.",
+  "verdict": "The observed TLSv1.3 session used classical X25519. Recorded traffic is at risk.",
   "fix_goal": "enable TLS 1.3 X25519MLKEM768 (preserving TLS 1.2 and classical fallback) and plan a P-384 or RSA-3072+ interim certificate chain with automated short-lived renewal",
   "breakdown": {
     "traffic_encryption": {
       "score": 15,
       "max": 60,
-      "detail": "TLS 1.3 active, but declined X25519MLKEM768 (0x11EC) and negotiated classical X25519."
+      "detail": "The observed TLSv1.3 handshake negotiated X25519."
     },
     "certificate_chain": {
       "score": 30,
       "max": 40,
-      "detail": "RSA RSA-2048 leaf (89-day lifetime; no P-256 CA)."
+      "detail": "RSA-2048 leaf (89-day lifetime; no P-256 CA)."
     }
   },
   "tls": {
@@ -35,15 +35,24 @@
     "negotiated_group_id": "0x001D",
     "is_pq_hybrid": false,
     "is_browser_default_pq": false,
+    "server_prefers_classical_over_pq": false,
     "pqc_level": "classical_only",
     "supported_pq_groups": [
-      { "name": "X25519MLKEM768", "code_point": "0x11EC", "supported": false, "standard": "RFC 10024 (browser default)" },
-      { "name": "SecP256r1MLKEM768", "code_point": "0x11EB", "supported": false, "standard": "RFC 10024 (FIPS hybrid)" },
-      { "name": "SecP384r1MLKEM1024", "code_point": "0x11ED", "supported": false, "standard": "RFC 10024 (CNSA 2.0 hybrid)" },
-      { "name": "MLKEM1024", "code_point": "0x0202", "supported": false, "standard": "FIPS 203 pure ML-KEM-1024" }
+      {"name": "X25519MLKEM768", "code_point": "0x11EC", "supported": false, "standard": "RFC 10024 (browser default)"},
+      {"name": "SecP256r1MLKEM768", "code_point": "0x11EB", "supported": false, "standard": "RFC 10024 (FIPS hybrid)"},
+      {"name": "SecP384r1MLKEM1024", "code_point": "0x11ED", "supported": false, "standard": "RFC 10024 (P-384 hybrid)"},
+      {"name": "MLKEM1024", "code_point": "0x0202", "supported": false, "standard": "FIPS 203 pure ML-KEM-1024"}
     ],
     "classical_tls13_fallback_ok": true,
     "classical_tls12_ok": true,
+    "classical_tls13_fallback": {
+      "cipher_suite": "TLS_AES_256_GCM_SHA384",
+      "negotiated_group": "X25519"
+    },
+    "classical_tls12": {
+      "cipher_suite": "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+      "negotiated_group": "P-384"
+    },
     "middlebox_mtu_drop": false,
     "hello_retry_request": false,
     "tls10_accepted": false,
@@ -71,6 +80,10 @@
       "is_p256_ca": false,
       "is_pq": false
     },
+    "chain": [
+      {"role": "leaf", "subject": "payments.northstar-example.test", "issuer": "Northstar Example RSA CA", "public_key_algorithm": "RSA", "key_bits_or_curve": "RSA-2048", "signature_algorithm": "SHA256-RSA", "not_before": "2026-11-01T00:00:00Z", "not_after": "2027-01-29T00:00:00Z", "lifetime_days": 89, "is_ca": false, "is_p256_ca": false, "is_pq": false},
+      {"role": "root", "subject": "Northstar Example RSA CA", "issuer": "Northstar Example RSA CA", "public_key_algorithm": "RSA", "key_bits_or_curve": "RSA-4096", "signature_algorithm": "SHA256-RSA", "not_before": "2021-01-01T00:00:00Z", "not_after": "2031-01-01T00:00:00Z", "lifetime_days": 3652, "is_ca": true, "is_p256_ca": false, "is_pq": false}
+    ],
     "has_p256_ca": false,
     "has_pq_signature": false,
     "leaf_lifetime_days": 89,
@@ -87,8 +100,8 @@
       "severity": "fail",
       "label": "Fail",
       "impact": "-45 pts",
-      "title": "No post-quantum hybrid key exchange",
-      "detail": "Server declined X25519MLKEM768 (RFC 10024, 0x11EC) and negotiated X25519 (TLSv1.3). Recorded encrypted traffic remains vulnerable to harvest-now, decrypt-later.",
+      "title": "Classical key exchange negotiated",
+      "detail": "The observed TLSv1.3 handshake negotiated X25519. Recorded traffic from classical sessions remains at risk.",
       "fix_href": "/guide/go-tls-mlkem/",
       "fix_label": "Go TLS & ML-KEM guide",
       "ref_href": "/guides/openssl-tls-mlkem.md",
@@ -99,12 +112,35 @@
       "severity": "warn",
       "label": "Warning",
       "impact": "-6 pts vs interim",
-      "title": "Classical chain trusted past Mar 2027; move to P-384 or RSA-3072+ interim",
-      "detail": "RSA RSA-2048 leaf avoids the 15 March 2027 P-256 CA cutoff, but final NIST IR 8547 (Oct 2026) deprecates all covered classical public-key algorithms after 31 December 2030 regardless of key size. Move to a P-384 or RSA-3072+ interim chain (+6 pts; remaining 4 pts await 2027 Merkle Tree Certificates).",
+      "title": "Classical chain passes Mar 2027 cutoff; move to P-384 or RSA-3072+ interim",
+      "detail": "RSA-2048 leaf avoids the 15 March 2027 P-256 CA cutoff, but final NIST IR 8547 (Oct 2026) deprecates all covered classical public-key algorithms after 31 December 2030 regardless of key size. Move to a P-384 or RSA-3072+ interim chain (+6 pts).",
       "fix_href": "/guides/inventory.md",
       "fix_label": "Inventory procedure"
     }
   ],
+  "nca": {
+    "edition": "NCS-2:2026",
+    "revision": 2,
+    "scope": "Sampled connections only. Confirm the target level, enabled options and private controls with the owner. No certification. Up to four TLS addresses, two mail hosts and advertised HTTP/3. Certificate details cover the primary TLS path and available alternatives. Verify the origin separately.",
+    "checks": [
+      {"item": "TLS suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.3 TLS_AES_256_GCM_SHA384", "moderate": "pass", "advanced": "pass", "action": "TLS owner — verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."},
+      {"item": "TLS group", "clause": "2-4-3, 2-5-1–3", "observed": "X25519", "moderate": "fail", "advanced": "fail", "action": "TLS owner — verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."},
+      {"item": "TLS 1.3 fallback suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.3 TLS_AES_256_GCM_SHA384", "moderate": "pass", "advanced": "pass", "action": "TLS owner — verify the negotiated suite against the target list. Prefer TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305."},
+      {"item": "TLS 1.3 fallback group", "clause": "2-4-3, 2-5-1–3", "observed": "X25519", "moderate": "fail", "advanced": "fail", "action": "TLS owner — verify an approved hybrid, both components and the combiner. Standalone ML-KEM and X25519 or P-256 hybrids do not satisfy §2-5-2."},
+      {"item": "TLS 1.2 fallback suite", "clause": "4-3-1, 4-3-3–6", "observed": "TLSv1.2 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "moderate": "review", "advanced": "review", "action": "TLS owner — verify legacy need, §4-1 quantum safety, Encrypt-then-MAC for CBC and the Advanced CA restriction for RSA."},
+      {"item": "TLS 1.2 fallback group", "clause": "2-4-3, 2-5-1–3", "observed": "P-384", "moderate": "review", "advanced": "review", "action": "TLS owner — establish whether a separate quantum-safe scheme protects this classical path under §2-5-1."},
+      {"item": "Downgrade protection", "clause": "4-3-2", "observed": "Effective policy unavailable", "moderate": "not_assessed", "advanced": "not_assessed", "action": "TLS owner — verify every enabled version and suite, downgrade controls and HSTS where applicable."},
+      {"item": "Local X.509 path", "clause": "5-1-8", "observed": "Trusted by checker", "moderate": "pass", "advanced": "pass", "action": "PKI owner — verify the intended trust store, authentication, hash strength, CRLs and revocation checks separately."},
+      {"item": "Certificate 1 · leaf key", "clause": "5-1-1–6", "observed": "RSA-2048", "moderate": "fail", "advanced": "fail", "action": "PKI owner — check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."},
+      {"item": "Certificate 1 · leaf CA signature algorithm", "clause": "5-1-7", "observed": "SHA256-RSA", "moderate": "fail", "advanced": "fail", "action": "CA — verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."},
+      {"item": "Certificate 1 · leaf validity", "clause": "5-2", "observed": "2026-11-01T00:00:00Z to 2027-01-29T00:00:00Z", "moderate": "pass", "advanced": "pass", "action": "PKI owner — cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced)."},
+      {"item": "Certificate 2 · root key", "clause": "5-1-1–6", "observed": "RSA-4096", "moderate": "pass", "advanced": "review", "action": "PKI owner — check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."},
+      {"item": "Certificate 2 · root CA signature algorithm", "clause": "5-1-7", "observed": "SHA256-RSA", "moderate": "fail", "advanced": "fail", "action": "CA — verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."},
+      {"item": "Certificate 2 · root validity", "clause": "5-2", "observed": "2021-01-01T00:00:00Z to 2031-01-01T00:00:00Z", "moderate": "pass", "advanced": "pass", "action": "PKI owner — cap root validity at 20 years, intermediates at 5 and leaf certificates at 2 (Moderate) or 1 (Advanced)."},
+      {"item": "Outside sample", "clause": "4-1", "observed": "HTTP/3, MX, SSH, DNSSEC, OIDC", "moderate": "not_assessed", "advanced": "not_assessed", "action": "Owner — confirm applicability and obtain evidence for services in use."},
+      {"item": "Owner evidence", "clause": "1-2, 2–3, 4-1, 6–8", "observed": "Local review required", "moderate": "not_assessed", "advanced": "not_assessed", "action": "Owner — verify scope, code, other protocols, key protection and lifetime, revocation, randomness and any QKD in /guides/nca.md. Advanced excludes software key modules."}
+    ]
+  },
   "compliance_profiles": {
     "commercial_nist": {
       "status": "action_required",
@@ -114,13 +150,21 @@
       "status": "action_required",
       "summary": "BSI and ANSSI recommend hybrid PQC (ANSSI aims to require PQC for products entering its qualification scheme from 2027), and Australia's ASD ISM stops approving classical public-key algorithms after 2030."
     },
+    "nca_advanced": {
+      "status": "action_required",
+      "summary": "5 failed in the sample. Owner review remains open."
+    },
+    "nca_moderate": {
+      "status": "action_required",
+      "summary": "5 failed in the sample. Owner review remains open."
+    },
     "us_cnsa2": {
       "status": "action_required",
-      "summary": "CNSA 2.0 (US National Security Systems; new acquisitions from 1 Jan 2027) requires Category 5 ML-KEM-1024 (SecP384r1MLKEM1024 or MLKEM1024), AES-256, SHA-384+, and ML-DSA-87."
+      "summary": "The CNSA 2.0 TLS draft specifies standalone MLKEM1024 (0x0202), TLS_AES_256_GCM_SHA384 and ML-DSA-87."
     }
   },
   "openssl_verify_commands": [
     "openssl s_client -connect payments.northstar-example.test:443 -servername payments.northstar-example.test -tls1_3 -groups X25519MLKEM768 -brief </dev/null",
-    "openssl s_client -connect payments.northstar-example.test:443 -servername payments.northstar-example.test -tls1_3 -groups X25519:prime256v1 -brief </dev/null"
+    "openssl s_client -connect payments.northstar-example.test:443 -servername payments.northstar-example.test -tls1_3 -groups X25519:prime256v1:secp384r1 -brief </dev/null"
   ]
 }

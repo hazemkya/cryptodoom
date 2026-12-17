@@ -47,6 +47,27 @@ status is 0 when the check completed (an unreachable host still yields a
 report), 1 when the target was invalid or blocked or the probe failed, and 2 on
 usage errors.
 
+### Saudi NCA assessments
+
+Select **NCA Moderate**, **NCA Advanced** or **Compare NCA levels** in the checker.
+Both levels use the same evidence. The CLI accepts `--nca moderate`, `--nca advanced`
+or `--nca both` for both commands. Use the same values for `nca` in API queries,
+POST bodies or MCP arguments. JSON retains both levels and identifies the target.
+Markdown and text focus on the selection. Downloaded NCA reports preserve the
+original timestamp. Shared links and prompts request the current report.
+
+The [NCS-2:2026 guide](public/guides/nca.md) and [clause index](public/guides/nca-coverage.txt)
+cover the full target state regardless of transition dates. A failed observation
+requires action. Missing evidence stays open even when every sampled rule passes.
+Keep the owner's worksheet local. The public result cannot certify an organization.
+
+For cryptodoom itself, review the Cloudflare edge and the Worker-to-container
+connection independently. The repository configures a managed domain, short-lived
+report storage in Durable Objects and usage analytics. It does not establish
+provider-managed TLS or storage settings, CA signatures, private-key custody,
+key rotation or entropy validation. Obtain provider evidence for §§4–7 before
+claiming alignment. Recheck the policy revision when NCA publishes amendments.
+
 ## Develop
 
 Needs Go 1.27+, Node.js 24+, pnpm, OpenSSL 3.5+, Python 3 with `cryptography`
@@ -65,7 +86,7 @@ pnpm dev       # local Worker, Durable Objects and probe container (needs Docker
 | `cmd/probe-server/` | HTTP wrapper run in the Cloudflare Container |
 | `worker/` | Cloudflare Worker: API, MCP server, per-target probe coordinator |
 | `public/` | site, guides, and `llms.txt` |
-| `tests/guides/` | tests that run every guide's code against real libraries |
+| `tests/guides/` | Go, Node.js and Python sample tests, with OpenSSL interoperability checks |
 
 The site, API, MCP server and probe container deploy together to Cloudflare
 Workers and Containers with `pnpm run deploy`.

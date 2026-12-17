@@ -1,20 +1,32 @@
-import datetime
 import os
+import re
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
-from cryptography import x509
 from cryptography.exceptions import InvalidSignature, InvalidTag
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import mldsa, mlkem
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.x509.oid import NameOID
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import mlkem
+
+
+def run_example(module: str) -> dict:
+    """Run the same self-contained Python blocks that readers copy from the guide."""
+    guide = Path(__file__).resolve().parents[2] / "public/guides/python-cryptography-pqc.md"
+    for code in re.findall(r"^```python\n(.*?)^```$", guide.read_text(), re.MULTILINE | re.DOTALL):
+        namespace = {}
+        exec(compile(code, str(guide), "exec"), namespace)
+        if module in namespace:
+            return namespace
+    raise AssertionError(f"No example for {module} in {guide}")
 
 
 class PythonPQCGuidesTest(unittest.TestCase):
     def test_mlkem768_tuple_order_seed_reload_and_implicit_rejection(self) -> None:
+        sample = run_example("mlkem")
+        self.assertEqual(sample["plaintext"], b"example")
+
+        # Repeat with an independent recipient to catch accidental use of the demo key.
         priv = mlkem.MLKEM768PrivateKey.generate()
         seed = priv.private_bytes_raw()
         self.assertEqual(len(seed), 64)
@@ -23,11 +35,11 @@ class PythonPQCGuidesTest(unittest.TestCase):
         pub = reloaded.public_key()
         self.assertEqual(len(pub.public_bytes_raw()), 1184)
 
-        # Verify exact tuple order documented in /guides/python-cryptography-pqc.md: (ss, ct)
-        ss, ct = pub.encapsulate()
+        ct, nonce, encrypted = sample["encrypt"](pub, b"secret")
+        self.assertEqual(sample["decrypt"](reloaded, ct, nonce, encrypted), b"secret")
+        ss = reloaded.decapsulate(ct)
         self.assertEqual(len(ss), 32)
         self.assertEqual(len(ct), 1088)
-        self.assertEqual(reloaded.decapsulate(ct), ss)
 
         # FIPS 203 implicit rejection: 1-bit flip returns a different 32-byte key with no exception
         tampered = bytes([ct[0] ^ 1]) + ct[1:]
@@ -35,19 +47,14 @@ class PythonPQCGuidesTest(unittest.TestCase):
         self.assertEqual(len(bad_ss), 32)
         self.assertNotEqual(bad_ss, ss)
 
-        # AEAD rejects the implicit-rejection key
-        k_good = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"cryptodoom-v1").derive(ss)
-        k_bad = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"cryptodoom-v1").derive(bad_ss)
-        nonce = os.urandom(12)
-        encrypted = AESGCM(k_good).encrypt(nonce, b"secret", b"v1:mlkem768")
         with self.assertRaises(InvalidTag):
-            AESGCM(k_bad).decrypt(nonce, encrypted, b"v1:mlkem768")
+            sample["decrypt"](reloaded, tampered, nonce, encrypted)
+        with self.assertRaises(InvalidTag):
+            sample["decrypt"](reloaded, ct, nonce, encrypted[:-1])
 
     def test_mldsa65_negative_gate_x509_and_openssl_interop(self) -> None:
-        priv = mldsa.MLDSA65PrivateKey.generate()
-        pub = priv.public_key()
-        msg = b"cryptodoom-python-mldsa65-interop"
-        sig = priv.sign(msg)
+        sample = run_example("mldsa")
+        pub, msg, sig = sample["pub"], sample["message"], sample["sig"]
         self.assertEqual(len(sig), 3309)
         pub.verify(sig, msg)
 
@@ -64,19 +71,7 @@ class PythonPQCGuidesTest(unittest.TestCase):
             with self.assertRaises(InvalidSignature):
                 pub.verify(bad_sig, bad_msg)
 
-        # X.509 ML-DSA-65 cert generation + cross-runtime OpenSSL verification
-        now = datetime.datetime.now(datetime.timezone.utc)
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "pq-python.example.internal")])
-        cert = (
-            x509.CertificateBuilder()
-            .subject_name(name)
-            .issuer_name(name)
-            .public_key(pub)
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(minutes=5))
-            .not_valid_after(now + datetime.timedelta(days=30))
-            .sign(priv, None)
-        )
+        cert = sample["cert"]
         self.assertEqual(cert.signature_algorithm_oid.dotted_string, "2.16.840.1.101.3.4.3.18")
 
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,10 +1,12 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { hasCompleteHandshake } from "../public/js/nca.js";
 import { ProbeContainer } from "./container.ts";
 import { formatReportMarkdown } from "./markdown.ts";
 import { buildMcpHandler } from "./mcp.ts";
-import { coordinatorName, ProbeCoordinator, type ProbeJob, type ProbeOutcome } from "./probe-coordinator.ts";
-import type { Env, ProbeReport } from "./types.ts";
+import { isCurrentReport, ncaOption, reportView, staleAssessment } from "./nca.ts";
+import { COMPLETE_TTL_MS, coordinatorName, ProbeCoordinator, type ProbeJob, type ProbeOutcome } from "./probe-coordinator.ts";
+import type { Env } from "./types.ts";
 import { type AppEnv, recordCheck, usageMiddleware } from "./usage.ts";
 import {
   prefersMarkdown,
@@ -14,14 +16,13 @@ import {
   validatePublicSSHTarget,
 } from "./validation.ts";
 
-const CACHE_TTL_SECONDS = 300; // matches the coordinator's cache window for reachable results
-
 const postCheckSchema = z.object({
   host: z.string(),
   include_ssh: z.boolean().optional(),
   ssh: z.boolean().optional(),
   refresh: z.boolean().optional(),
   format: z.enum(["json", "md", "markdown"]).optional(),
+  nca: ncaOption,
 });
 
 const postSSHSchema = z.object({
@@ -30,6 +31,7 @@ const postSSHSchema = z.object({
   port: z.union([z.number().int(), z.string()]).optional(),
   refresh: z.boolean().optional(),
   format: z.enum(["json", "md", "markdown"]).optional(),
+  nca: ncaOption,
 });
 
 const app = new Hono<AppEnv>();
@@ -67,7 +69,7 @@ async function executeProbe(c: Context<AppEnv>, job: ProbeJob, refresh: boolean)
   const res = await runProbe(c.env, getClientIP(c.req.raw), job, refresh);
   const durationMs = Date.now() - started;
   if (res.ok) {
-    recordCheck(c, { mode: job.mode, outcome: res.report.grade, cache: res.cached ? "HIT" : "MISS", status: 200, durationMs });
+    recordCheck(c, { mode: job.mode, outcome: res.report.grade || res.report.status, cache: res.cached ? "HIT" : "MISS", status: 200, durationMs });
   } else {
     recordCheck(c, { mode: job.mode, outcome: res.slug, cache: "", status: res.status, durationMs });
     if (res.status >= 500) {
@@ -98,7 +100,7 @@ async function coordinate(env: Env, clientIP: string, job: ProbeJob, refresh: bo
   const coordinator = env.PROBE_COORDINATOR.getByName(coordinatorName(job));
 
   if (!refresh) {
-    const hit = await coordinator.cached();
+    const hit = await coordinator.cached(job.mode === "web" && job.includeSSH);
     if (hit) return { ok: true, report: hit, cached: true };
   }
 
@@ -123,35 +125,41 @@ function getClientIP(req: Request): string {
   return req.headers.get("CF-Connecting-IP") ?? "unknown";
 }
 
-function formatProbeResponse(
-  rawReq: Request,
-  report: ProbeReport,
-  cached: boolean,
+async function respondToCheck(
+  c: Context<AppEnv>,
+  job: ProbeJob,
   refresh: boolean,
-  formatParam: string | undefined,
-): Response {
-  const reachable = report.mode === "ssh" ? Boolean(report.ssh?.reachable) : Boolean(report.tls?.reachable);
-  // Never let browser or proxy caches store refresh=true requests or unreachable error reports.
-  const cacheControl = refresh || !reachable ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`;
-
-  const wantMd = formatParam === "md" || formatParam === "markdown" || prefersMarkdown(rawReq.headers.get("Accept"));
-  if (wantMd) {
-    return new Response(formatReportMarkdown(report), {
-      status: 200,
-      headers: {
-        "Content-Type": "text/markdown; charset=utf-8",
-        "Cache-Control": cacheControl,
-        "X-Cryptodoom-Cache": cached ? "HIT" : "MISS",
-        Vary: "Accept",
-      },
-    });
+  format: string | undefined,
+  bodyNCA?: string,
+): Promise<Response> {
+  const target = ncaOption.safeParse(bodyNCA ?? c.req.query("nca"));
+  if (!target.success) {
+    return problemResponse(400, "invalid-nca", "Invalid NCA level", "Choose moderate, advanced or both.");
   }
 
-  return new Response(JSON.stringify(report), {
-    status: 200,
+  const result = await executeProbe(c, job, refresh);
+  if (!result.ok) {
+    return problemResponse(
+      result.status,
+      result.slug,
+      result.title,
+      result.detail,
+      result.retryAfter ? { "Retry-After": result.retryAfter } : undefined,
+    );
+  }
+
+  const { report, cached } = result;
+  const view = reportView(report, target.data);
+  if (!view) return problemResponse(503, "nca-unavailable", "Assessment unavailable", staleAssessment, { "Retry-After": "5" });
+
+  // POST bodies are not part of an HTTP cache key. Share the coordinator's evidence only.
+  const cacheable = c.req.method === "GET" && !refresh && isCurrentReport(report)
+    && hasCompleteHandshake(report, job.mode === "web" && job.includeSSH);
+  const md = format === "md" || format === "markdown" || prefersMarkdown(c.req.header("Accept") ?? null);
+  return new Response(md ? formatReportMarkdown(view) : JSON.stringify(view), {
     headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": cacheControl,
+      "Content-Type": md ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8",
+      "Cache-Control": cacheable ? `public, max-age=${COMPLETE_TTL_MS / 1000}` : "no-store",
       "X-Cryptodoom-Cache": cached ? "HIT" : "MISS",
       Vary: "Accept",
     },
@@ -164,25 +172,14 @@ async function handleCheckRequest(
   includeSSH: boolean,
   refresh: boolean,
   formatParam: string | undefined,
+  nca?: string,
 ): Promise<Response> {
   const valid = validatePublicHost(rawHost);
   if (!valid.ok) {
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const result = await executeProbe(c, { mode: "web", host: valid.host, includeSSH }, refresh);
-
-  if (!result.ok) {
-    return problemResponse(
-      result.status,
-      result.slug,
-      result.title,
-      result.detail,
-      result.retryAfter ? { "Retry-After": result.retryAfter } : undefined,
-    );
-  }
-
-  return formatProbeResponse(c.req.raw, result.report, result.cached, refresh, formatParam);
+  return respondToCheck(c, { mode: "web", host: valid.host, includeSSH }, refresh, formatParam, nca);
 }
 
 async function handleSSHRequest(
@@ -191,25 +188,14 @@ async function handleSSHRequest(
   rawPort: number | string | undefined,
   refresh: boolean,
   formatParam: string | undefined,
+  nca?: string,
 ): Promise<Response> {
   const valid = validatePublicSSHTarget(rawTarget, rawPort);
   if (!valid.ok) {
     return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
   }
 
-  const result = await executeProbe(c, { mode: "ssh", host: valid.host, port: valid.port }, refresh);
-
-  if (!result.ok) {
-    return problemResponse(
-      result.status,
-      result.slug,
-      result.title,
-      result.detail,
-      result.retryAfter ? { "Retry-After": result.retryAfter } : undefined,
-    );
-  }
-
-  return formatProbeResponse(c.req.raw, result.report, result.cached, refresh, formatParam);
+  return respondToCheck(c, { mode: "ssh", host: valid.host, port: valid.port }, refresh, formatParam, nca);
 }
 
 // GET & POST /api/v1/check (+ /api/check alias)
@@ -237,7 +223,7 @@ for (const path of ["/api/v1/check", "/api/check"]) {
         400,
         "invalid-body",
         "Invalid Request Body",
-        'Expected JSON object {"host": string, "include_ssh"?: boolean, "refresh"?: boolean, "format"?: "json"|"md"}.',
+        'Expected JSON object {"host": string, "include_ssh"?: boolean, "refresh"?: boolean, "format"?: "json"|"md", "nca"?: "moderate"|"advanced"|"both"}.',
       );
     }
     const body = parsed.data;
@@ -247,6 +233,7 @@ for (const path of ["/api/v1/check", "/api/check"]) {
       Boolean(body.include_ssh ?? body.ssh),
       Boolean(body.refresh),
       body.format,
+      body.nca,
     );
   });
 
@@ -281,7 +268,7 @@ for (const path of ["/api/v1/ssh", "/api/ssh"]) {
         400,
         "invalid-body",
         "Invalid Request Body",
-        'Expected JSON object {"target": string, "port"?: number, "refresh"?: boolean, "format"?: "json"|"md"}.',
+        'Expected JSON object {"target": string, "port"?: number, "refresh"?: boolean, "format"?: "json"|"md", "nca"?: "moderate"|"advanced"|"both"}.',
       );
     }
     const body = parsed.data;
@@ -291,6 +278,7 @@ for (const path of ["/api/v1/ssh", "/api/ssh"]) {
       body.port,
       Boolean(body.refresh),
       body.format,
+      body.nca,
     );
   });
 

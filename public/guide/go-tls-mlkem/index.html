@@ -11,10 +11,10 @@
   <link rel="describedby" href="/llms.txt">
   <link rel="alternate" type="text/markdown" href="/guides/go-tls-mlkem.md">
   <style>html,body{background:#020203;color:#F4F1EA;margin:0}</style>
-  <link rel="stylesheet" href="/css/site.css">
+  <link rel="stylesheet" href="/css/site.css?v=1.1">
   <link rel="expect" href="#guide-head" blocking="render">
   <link rel="preload" href="/assets/fonts/quicksand-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <script type="module" src="/js/site.js"></script>
+  <script type="module" src="/js/site.js?v=1.1"></script>
   <link rel="modulepreload" href="/js/ossuary-gl.js">
   <link rel="preload" href="/assets/skull-points.v1.bin" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)">
   <noscript><style>.js-only{display:none!important}</style></noscript>
@@ -46,7 +46,7 @@
     </nav>
 
     <div class="corner-right">
-      <button type="button" id="fix-it-trigger" class="fix-it-btn js-only" data-copy-text="Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/go-tls-mlkem.md, then migrate this Go codebase to unpinned TLS 1.3 X25519MLKEM768 with classical fallback and FIPS 203 ML-KEM-768.">
+      <button type="button" id="fix-it-trigger" class="fix-it-btn js-only" data-copy-text="Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/go-tls-mlkem.md. Confirm the applicable policy, then migrate Go TLS and key establishment. Test permitted peers and verify that prohibited options are rejected.">
         <span class="fix-it-content fix-it-idle">
           <span>Fix it</span>
           <span class="fix-marks">
@@ -89,7 +89,7 @@
         <h1 id="main-content" tabindex="-1">Go TLS 1.3 and ML-KEM-768</h1>
         <p class="page-lead">
           Unblock RFC 10024 hybrid key exchange in <code>crypto/tls</code> and
-          move application key wrapping to <code>crypto/mlkem</code>.
+          establish application secrets with <code>crypto/mlkem</code>.
         </p>
         <div class="page-meta-row">
           <span><code>Go 1.24 to 1.27+</code> with <code>crypto/mldsa</code> in 1.27</span>
@@ -100,6 +100,7 @@
 
       <div class="guide-layout">
         <article class="guide-article">
+          <p>These examples use general web defaults. For Saudi systems, select the target in the <a href="/guides/nca.md">NCA guide</a> before applying the curve and fallback advice.</p>
           <section id="inventory">
             <h2>1. Inventory public-key calls</h2>
             <p>
@@ -152,7 +153,7 @@
                   </tr>
                   <tr>
                     <th scope="row">Symmetric and hashes</th>
-                    <td data-label="Packages"><code>crypto/aes</code> GCM, <code>crypto/sha256</code>, <code>crypto/sha384</code>, <code>crypto/sha512</code></td>
+                    <td data-label="Packages"><code>crypto/aes</code> GCM, <code>crypto/sha256</code>, <code>crypto/sha512</code> (includes SHA-384)</td>
                     <td data-label="Priority">
                       <span class="state state-pass">
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><polyline points="5.2,8.2 7.2,10.2 10.9,6"/></svg>
@@ -227,25 +228,23 @@
           </section>
 
           <section id="mlkem">
-            <h2>3. Wrap keys with <code>crypto/mlkem</code></h2>
+            <h2>3. Establish a shared secret with <code>crypto/mlkem</code></h2>
             <p>
-              Replace classical ECDH or RSA-OAEP key wrapping with standard
-              library FIPS 203 ML-KEM-768. Always authenticate wrapped payloads
-              with an AEAD cipher, because <code>Decapsulate</code> uses FIPS
-              203 implicit rejection and returns <code>err == nil</code> on
-              tampered 1,088-byte ciphertexts.
+              This example establishes a fresh shared secret. It cannot wrap
+              an existing data key or meet NCA’s hybrid requirement on its own.
+              To protect an existing key, use a policy-approved
+              <a href="/guides/envelope-hybrid-kem.md">hybrid envelope</a>
+              with authenticated encryption, such as Go 1.26+ <code>crypto/hpke</code>.
             </p>
             <p>
-              Do not invent a custom hybrid combiner. For hybrid application key
-              wrapping, use stdlib <code>crypto/hpke</code> with
-              <code>hpke.MLKEM768X25519()</code> in Go 1.26+, or another
-              construction that follows NIST SP 800-227. X-Wing is still an
-              Internet-Draft, not a standard.
+              A tampered 1,088-byte ciphertext can produce a different secret
+              with <code>err == nil</code>. Verify the authentication tag
+              before using any decrypted payload.
             </p>
 
             <div class="code-block">
               <div class="code-block-head">
-                <span class="code-head-label">pqc/wrap.go</span>
+                <span class="code-head-label">pqc/kem.go</span>
                 <span class="code-copy-wrap">
                   <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="code-mlkem" aria-label="Copy Go crypto/mlkem snippet">
                     <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
@@ -262,17 +261,17 @@ import (
     "fmt"
 )
 
-func WrapKey(recipientPubKey []byte) (sharedKey, ciphertext []byte, err error) {
+func Encapsulate(recipientPubKey []byte) (sharedKey, ciphertext []byte, err error) {
     ek, err := mlkem.NewEncapsulationKey768(recipientPubKey)
     if err != nil {
-        return nil, nil, fmt.Errorf("invalid ML-KEM-768 key: %w", err)
+        return nil, nil, fmt.Errorf("invalid ML-KEM-768 encapsulation key: %w", err)
     }
     sharedKey, ciphertext = ek.Encapsulate()
     return sharedKey, ciphertext, nil
 }
 
-func UnwrapKey(dk *mlkem.DecapsulationKey768, ct []byte) ([]byte, error) {
-    sharedKey, err := dk.Decapsulate(ct)
+func Decapsulate(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error) {
+    sharedKey, err := dk.Decapsulate(ciphertext)
     if err != nil {
         return nil, fmt.Errorf("ML-KEM-768 decapsulation failed: %w", err)
     }
@@ -319,14 +318,11 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ct []byte) ([]byte, error) {
           <section id="verify">
             <h2>4. Prove the change works</h2>
             <p>
-              Commit permanent tests that check default
-              <code>tls.X25519MLKEM768</code> negotiation on Go 1.25+, classical
-              TLS 1.3 (X25519, P-256, and P-384) and TLS 1.2 fallback, a
-              <code>go.mod</code> <code>go</code> line of 1.24 or later,
-              cross-implementation checks with
-              <code>crypto/mlkem/mlkemtest</code> or OpenSSL 3.5+, malformed
-              input rejection, and serialization paths. Then verify the live
-              socket with both OpenSSL commands below.
+              Test the allowed and prohibited groups for your policy. For general
+              web compatibility, check default <code>tls.X25519MLKEM768</code>
+              negotiation separately from forced group support and classical
+              fallback. Test malformed inputs and serialization. Use known-answer
+              vectors or an independent implementation to verify the results.
             </p>
 
             <div class="code-block">
@@ -367,7 +363,7 @@ openssl s_client -connect example.com:443 -servername example.com \
   -tls1_3 -groups X25519MLKEM768 -brief &lt;/dev/null
 # 2) Classical TLS 1.3 fallback
 openssl s_client -connect example.com:443 -servername example.com \
-  -tls1_3 -groups X25519:prime256v1 -brief &lt;/dev/null</code></pre>
+  -tls1_3 -groups X25519:prime256v1:secp384r1 -brief &lt;/dev/null</code></pre>
             </div>
 
             <details class="disclosure">
@@ -393,10 +389,9 @@ openssl s_client -connect example.com:443 -servername example.com \
               <div class="disclosure-body">
                 <p>
                   Chrome and Edge plan to support Merkle Tree Certificates from
-                  early 2027, and Chrome plans to stop trusting ECDSA P-256 CAs
-                  on 15 March 2027 (Edge by then). Use P-384 or RSA-3072+
-                  interim chains until then, and move your own leaf key off
-                  P-256. For
+                  early 2027. Chrome plans to stop trusting public chains with
+                  ECDSA P-256 CAs on 15 March 2027 (Edge by then). Inspect
+                  each client’s trust path through the root. For
                   private PKI and application signatures, Go 1.27+ provides
                   stdlib <code>crypto/mldsa</code> with ML-DSA-65 at 1,952 bytes
                   per public key and 3,309 bytes per signature, plus
@@ -413,7 +408,7 @@ openssl s_client -connect example.com:443 -servername example.com \
           <ol>
             <li><a href="#inventory">1. Inventory calls</a></li>
             <li><a href="#tls-config">2. Unblock crypto/tls</a></li>
-            <li><a href="#mlkem">3. Wrap with ML-KEM</a></li>
+            <li><a href="#mlkem">3. Establish a secret</a></li>
             <li><a href="#verify">4. Prove the fix</a></li>
           </ol>
         </aside>

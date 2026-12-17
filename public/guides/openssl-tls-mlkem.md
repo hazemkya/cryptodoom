@@ -1,5 +1,7 @@
 # Guide: OpenSSL 3.5+ & Reverse Proxy TLS 1.3 Hybrid Key Exchange
 
+> **[Saudi NCA](/guides/nca.md)** — Check each proxy listener and its origin connection separately. Review allowed groups, both TLS suite lists and every certificate path before using these browser examples.
+
 Standards referenced:
 - **NIST FIPS 203** (`ML-KEM-768` commercial default; `ML-KEM-1024` for CNSA 2.0)
 - **IETF RFC 10024** (`X25519MLKEM768` `0x11EC`, `SecP256r1MLKEM768` `0x11EB`, `SecP384r1MLKEM1024` `0x11ED`)
@@ -20,12 +22,12 @@ nginx -V 2>&1 | grep -i openssl
 
 ## 2. Configure Reverse Proxies & Terminators Safely
 
-Keep `TLSv1.2` alongside `TLSv1.3` unless you control every client and explicitly opt into `TLSv1.3`-only. Disable `TLSv1.0`, `TLSv1.1`, and static non-PFS `TLS_RSA_WITH_*` ciphers on TLS 1.2.
+Prefer TLS 1.3. Retain TLS 1.2 only where policy permits and legacy clients need it. Disable `TLSv1.0`, `TLSv1.1`, and static non-PFS `TLS_RSA_WITH_*` ciphers on TLS 1.2.
 
 ### Default group behavior by OpenSSL version
 - **OpenSSL 3.5 / 3.6:** Leaving groups unset enables `X25519MLKEM768` by default alongside classical groups.
 - **OpenSSL 4.0 / 4.1+:** Leaving groups unset enables `X25519MLKEM768` and `SecP256r1MLKEM768` by default, but **not** `SecP384r1MLKEM1024`.
-- **When configuring explicitly:** Put `X25519MLKEM768` first (browser 1-RTT default), include `SecP384r1MLKEM1024` and `SecP256r1MLKEM768` for FIPS peers (only `SecP384r1MLKEM1024` is relevant to CNSA 2.0), and keep classical curves (`secp384r1:X25519:prime256v1`) so unmigrated clients still connect cleanly.
+- **When configuring explicitly:** Put `X25519MLKEM768` first (browser 1-RTT default), include `SecP384r1MLKEM1024` and `SecP256r1MLKEM768` for FIPS peers, and keep classical curves (`secp384r1:X25519:prime256v1`) so unmigrated clients still connect cleanly.
 
 ### nginx (built against OpenSSL 3.5+ / 4.x)
 
@@ -63,9 +65,9 @@ Envoy uses BoringSSL, which supports `X25519MLKEM768`. **Envoy 1.40+** adds `X25
 ## 3. Middlebox MTU Sizing & Certificate Chain Hygiene
 
 - **ClientHello sizing:** `X25519MLKEM768` adds a 1,216-byte key share (~1.5 KB ClientHello), which spans two TCP segments on a 1,500-byte MTU link. If PQ probes time out or reset while classical TLS 1.3 succeeds, audit upstream firewalls, WAFs, load balancers, and PMTUD.
-- **Chrome/Edge 15 March 2027 P-256 CA cutoff:** Audit every intermediate and root CA in your served fullchain. If any CA uses ECDSA P-256, every certificate still valid on 15 March 2027 (including a 90-day renewal issued from 15 December 2026) must come from a chain with no P-256 CA; P-384 or RSA-3072+ is recommended. Check DANE TLSA and client SPKI pins first.
+- **Public TLS chains.** Inspect the paths built by each client, including intermediates and the root from its trust store. The server may omit the root. For [Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/) and [Edge](https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/), replace affected chains containing a P-256 CA before 15 March 2027. Check DANE TLSA and client SPKI pins first. Chrome excludes locally trusted private PKIs from this change.
 
-## 4. Mandatory Verification Probes
+## 4. Verify the general compatibility profile
 
 Run all five checks (default client offer, targeted PQ, classical TLS 1.3 fallback, TLS 1.2 ECDHE fallback, and negative static-RSA rejection):
 
@@ -77,7 +79,7 @@ openssl s_client -connect <host>:443 -servername <host> -tls1_3 -brief </dev/nul
 openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519MLKEM768 -brief </dev/null
 
 # 3) Classical TLS 1.3 fallback (must succeed for unmigrated peers)
-openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519:prime256v1 -brief </dev/null
+openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519:prime256v1:secp384r1 -brief </dev/null
 
 # 4) Classical TLS 1.2 fallback (must negotiate an ECDHE-* ciphersuite; skip only if TLS 1.3-only)
 openssl s_client -connect <host>:443 -servername <host> -tls1_2 -brief </dev/null

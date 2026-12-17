@@ -1,5 +1,7 @@
 # Guide: Python `cryptography` (v48–v51+) & TLS Post-Quantum Migration
 
+> **[Saudi NCA](/guides/nca.md)** — Assess both OpenSSL backends. The sample software keys and browser fallbacks do not establish Advanced protection.
+
 Standards referenced:
 - **NIST FIPS 203** (`ML-KEM-768` / `ML-KEM-1024`)
 - **NIST FIPS 204** (`ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`)
@@ -35,7 +37,7 @@ grep -rnE "set_ecdh_curve|set_ciphers|minimum_version|maximum_version|PROTOCOL_T
 
 ## 3. FIPS 203 ML-KEM (`cryptography.hazmat.primitives.asymmetric.mlkem`)
 
-**CRITICAL API ORDER WARNING:** In Python `cryptography`, `public_key.encapsulate()` returns **`(shared_secret, ciphertext)`** — shared secret FIRST (32 bytes), ciphertext SECOND (1,088 bytes for ML-KEM-768). Reversing the tuple silently passes the 32-byte key where the 1,088-byte ciphertext belongs!
+[`public_key.encapsulate()`](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/mlkem/) returns **`(shared_secret, ciphertext)`** in that order. For ML-KEM-768 the secret is 32 bytes and the ciphertext is 1,088 bytes. This standalone example assumes the sender has verified the recipient's public key. It demonstrates payload integrity only. Authenticate the sender separately and use a reviewed hybrid scheme where required.
 
 ```python
 from cryptography.hazmat.primitives.asymmetric import mlkem
@@ -44,25 +46,28 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
 import os
 
-# Key generation (store private_bytes_raw() 64-byte seed safely; rehydrate via from_seed_bytes)
+AAD = b"v1:mlkem768"
+
+def aead(secret):
+    key = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=None,
+        info=b"cryptodoom-envelope-v1",
+    ).derive(secret)
+    return AESGCM(key)
+
+def encrypt(pub, plaintext):
+    shared_secret, ciphertext = pub.encapsulate()
+    nonce = os.urandom(12)
+    encrypted = aead(shared_secret).encrypt(nonce, plaintext, AAD)
+    return ciphertext, nonce, encrypted
+
+def decrypt(priv, ciphertext, nonce, encrypted):
+    recovered = priv.decapsulate(ciphertext)
+    return aead(recovered).decrypt(nonce, encrypted, AAD)
+
 priv = mlkem.MLKEM768PrivateKey.generate()
-pub = priv.public_key()
-
-# Sender: note exact tuple order (shared_secret, ciphertext)!
-shared_secret, ciphertext = pub.encapsulate()
-
-# Receiver: FIPS 203 implicit rejection returns a pseudorandom 32-byte key on tampered
-# 1,088-byte ciphertexts WITHOUT raising an exception — always bind to AEAD!
-recovered = priv.decapsulate(ciphertext)
-
-aead_key = HKDF(
-    algorithm=hashes.SHA256(),
-    length=32,
-    salt=None,
-    info=b"cryptodoom-envelope-v1",
-).derive(recovered)
-nonce = os.urandom(12)
-encrypted = AESGCM(aead_key).encrypt(nonce, plaintext, associated_data=b"v1:mlkem768")
+ciphertext, nonce, encrypted = encrypt(priv.public_key(), b"example")
+plaintext = decrypt(priv, ciphertext, nonce, encrypted)
 ```
 
 For CNSA 2.0 (Category 5), use `mlkem.MLKEM1024PrivateKey` with `hashes.SHA384()`. For hybrid envelopes combining `ML-KEM-768` + `X25519`, follow `/guides/envelope-hybrid-kem.md` (NIST SP 800-227 / X-Wing / HPKE).
@@ -81,8 +86,9 @@ import datetime
 priv = mldsa.MLDSA65PrivateKey.generate()
 pub = priv.public_key()
 
-sig = priv.sign(b"release-manifest-v1")
-pub.verify(sig, b"release-manifest-v1")  # Raises InvalidSignature on any mismatch
+message = b"release-manifest-v1"
+sig = priv.sign(message)
+pub.verify(sig, message)  # Raises InvalidSignature on any mismatch
 
 # Self-signed / internal PKI X.509 certificate with ML-DSA-65 (algorithm=None required for ML-DSA!)
 now = datetime.datetime.now(datetime.timezone.utc)
@@ -101,9 +107,9 @@ cert = (
 
 *(On `cryptography` v51+, OpenSSH `ssh-mldsa44-ed25519` key serialization is also supported alongside standard PEM/DER SPKI/PKCS8.)*
 
-## 5. Mandatory Verification Gate
+## 5. Verify the general compatibility profile
 
-1. **Test ML-KEM implicit rejection + AEAD failure:** Flip 1 bit in `ciphertext` (`bytes([ct[0] ^ 1]) + ct[1:]`), confirm `priv.decapsulate(tampered)` returns a *different* 32-byte key (no exception), and confirm `AESGCM.decrypt(...)` raises `cryptography.exceptions.InvalidTag`.
+1. **Test ML-KEM implicit rejection.** In the ML-KEM example, set `tampered = bytes([ciphertext[0] ^ 1]) + ciphertext[1:]`. Decapsulation returns a different 32-byte secret. Confirm `decrypt(priv, tampered, nonce, encrypted)` raises `cryptography.exceptions.InvalidTag`.
 2. **Test ML-DSA negative inputs:** Verify `pub.verify(...)` raises `InvalidSignature` for `b""`, `sig[:-1]`, `sig + b"\x00"`, 1-bit-flipped `sig`, and 1-bit-flipped message.
 3. **Cross-implementation check:** Export PEM (`public_bytes` / `private_bytes`) and verify a signature or X.509 cert with `openssl` 3.5+ / 4.x.
 4. **TLS verification (if serving/calling TLS):** Verify default `ssl` context negotiates `X25519MLKEM768` AND falls back cleanly to classical `X25519`/`P-256`.

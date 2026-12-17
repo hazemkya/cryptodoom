@@ -1,5 +1,7 @@
 # Guide: Node.js TLS 1.3 & Post-Quantum Crypto (Node 22.20+ / 24.5+)
 
+> **[Saudi NCA](/guides/nca.md)** — Review the deployed TLS defaults and each application KEM and signature separately. Standalone ML-KEM examples only demonstrate the API.
+
 Standards referenced:
 - **IETF RFC 10024** (`X25519MLKEM768` `0x11EC`, `SecP256r1MLKEM768` `0x11EB`, `SecP384r1MLKEM1024` `0x11ED`)
 - **NIST FIPS 203** (`ML-KEM-768` / `ML-KEM-1024`) and **NIST FIPS 204** (`ML-DSA-44` / `65` / `87`)
@@ -96,7 +98,7 @@ const sig = crypto.sign(null, Buffer.from(payload), privateKey); // null digest 
 const valid = crypto.verify(null, Buffer.from(payload), publicKey, sig);
 ```
 
-## 4. Mandatory Verification Gate
+## 4. Verify the general compatibility profile
 
 1. **Default TLS negotiation against independent peer (OpenSSL 3.5+ / 4.x):**
    ```sh
@@ -105,7 +107,7 @@ const valid = crypto.verify(null, Buffer.from(payload), publicKey, sig);
    ```
 2. **Classical TLS 1.3 & TLS 1.2 fallback + static RSA rejection:**
    ```sh
-   openssl s_client -connect 127.0.0.1:<port> -tls1_3 -groups X25519:prime256v1 -brief </dev/null
+   openssl s_client -connect 127.0.0.1:<port> -tls1_3 -groups X25519:prime256v1:secp384r1 -brief </dev/null
    openssl s_client -connect 127.0.0.1:<port> -tls1_2 -brief </dev/null
    # Negative check: static non-PFS RSA on TLS 1.2 MUST fail handshake
    openssl s_client -connect 127.0.0.1:<port> -tls1_2 -cipher kRSA -brief </dev/null

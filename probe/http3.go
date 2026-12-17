@@ -56,12 +56,18 @@ func probeHTTP3(
 	clState, clMs, clErr := dialQUICOnce(ctx, udpNet, bindAddr, targetAddr, host, []tls.CurveID{tls.X25519, tls.CurveP256}, 3500*time.Millisecond)
 
 	res.ClassicalFallbackOK = clErr == nil
+	if clErr == nil {
+		res.ClassicalFallback = tlsAlgorithms(clState)
+	} else {
+		res.ClassicalFallbackInconclusive = isTimeoutErr(clErr)
+	}
 	// A lone PQ timeout may be the prober's own slowness; confirm before calling it fragmentation.
 	if pqErr != nil && clErr == nil && isTimeoutErr(pqErr) {
 		pqState, pqMs, pqErr = dialQUICOnce(ctx, udpNet, bindAddr, targetAddr, host, nil, retryTimeout)
 	}
 
 	if pqErr == nil {
+		res.CipherSuite = tls.CipherSuiteName(pqState.CipherSuite)
 		res.Reachable = true
 		res.NegotiatedGroup = curveName(pqState.CurveID)
 		res.NegotiatedGroupID = curveHex(pqState.CurveID)
@@ -72,6 +78,7 @@ func probeHTTP3(
 	}
 
 	if clErr == nil {
+		res.CipherSuite = tls.CipherSuiteName(clState.CipherSuite)
 		// Classical QUIC succeeded while PQ QUIC failed -> strong signal of QUIC Initial UDP fragmentation drop!
 		res.Reachable = true
 		res.UDPFragmentationSuspected = true

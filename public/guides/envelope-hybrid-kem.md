@@ -1,5 +1,7 @@
 # Guide: Envelope & Application Hybrid KEMs (NIST SP 800-227, HPKE, X-Wing)
 
+> **[Saudi NCA](/guides/nca.md)** — Check the classical component, PQ parameters, combiner, KDF and AEAD together. X-Wing uses X25519, outside the general §2-4-3 curve list.
+
 Standards and drafts referenced:
 - **NIST FIPS 203** (`ML-KEM-768` commercial default; `ML-KEM-1024` for CNSA 2.0)
 - **NIST SP 800-227** (Recommendations for Key-Encapsulation Mechanisms & hybrid combiners)
@@ -20,7 +22,7 @@ A standalone hybrid KEM (outside TLS 1.3) **cannot** simply concatenate or hash 
 Go 1.26+ ships RFC 9180 HPKE with built-in post-quantum hybrids in the standard library — **zero third-party dependencies**:
 - `hpke.MLKEM768X25519()` — X-Wing hybrid KEM (commercial default)
 - `hpke.MLKEM768P256()` — FIPS hybrid KEM
-- `hpke.MLKEM1024P384()` — CNSA 2.0 Category 5 hybrid KEM
+- `hpke.MLKEM1024P384()` — P-384 hybrid with ML-KEM-1024
 - `hpke.MLKEM768()` / `hpke.MLKEM1024()` — pure ML-KEM (when policy mandates pure PQC)
 
 ```go

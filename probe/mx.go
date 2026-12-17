@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,8 +25,9 @@ func probeEmailMX(ctx context.Context, guard *netGuard, domain string, now time.
 
 	records, err := net.DefaultResolver.LookupMX(mxCtx, domain)
 	if err != nil || len(records) == 0 {
-		if err != nil {
-			res.Error = fmt.Sprintf("no MX records: %v", err)
+		var dnsErr *net.DNSError
+		if err != nil && !(errors.As(err, &dnsErr) && dnsErr.IsNotFound) {
+			res.Error = "MX lookup failed: " + sanitizeProbeErr(err)
 		}
 		return res
 	}
@@ -83,7 +85,7 @@ func probeEmailMX(ctx context.Context, guard *netGuard, domain string, now time.
 
 	blockedCount := 0
 	for _, item := range results {
-		if !item.host.Reachable && isTimeoutErrStr(item.host.Error) {
+		if item.host.dialTimedOut {
 			blockedCount++
 		}
 		res.Hosts = append(res.Hosts, item.host)
@@ -117,6 +119,7 @@ func probeSingleMX(ctx context.Context, dialer *net.Dialer, mxHost string, pref 
 
 	conn, err := dialer.DialContext(pctx, "tcp", net.JoinHostPort(mxHost, "25"))
 	if err != nil {
+		hr.dialTimedOut = isTimeoutErr(err)
 		hr.Error = sanitizeProbeErr(err)
 		hr.LatencyMs = time.Since(start).Milliseconds()
 		return hr
@@ -160,6 +163,7 @@ func probeSingleMX(ctx context.Context, dialer *net.Dialer, mxHost string, pref 
 	hr.STARTTLS = true
 	if state, ok := client.TLSConnectionState(); ok {
 		hr.Protocol = tlsVersionString(state.Version)
+		hr.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
 		hr.NegotiatedGroup = curveName(state.CurveID)
 		hr.IsPQHybrid = isPQHybridCurve(state.CurveID)
 		certAudit := auditCertificateChain(state.PeerCertificates, mxHost, now)
@@ -208,9 +212,4 @@ func fetchMTASTS(ctx context.Context, guard *netGuard, domain string) (bool, str
 		return false, ""
 	}
 	return true, mode
-}
-
-func isTimeoutErrStr(msg string) bool {
-	low := strings.ToLower(msg)
-	return strings.Contains(low, "timeout") || strings.Contains(low, "deadline exceeded") || strings.Contains(low, "connection refused")
 }

@@ -1,5 +1,7 @@
 # Guide: Migrate Go TLS 1.3 & Key Encapsulation to ML-KEM-768
 
+> **[Saudi NCA](/guides/nca.md)** — Check the effective group list and permitted peers before using these commercial defaults. Neither Go's default offer nor a successful fallback establishes Saudi alignment.
+
 Standards referenced:
 - **NIST FIPS 203** — Module-Lattice-Based Key-Encapsulation Mechanism Standard (ML-KEM-768)
 - **NIST FIPS 204** — Module-Lattice-Based Digital Signature Standard (ML-DSA, native in Go 1.27 `crypto/mldsa`)
@@ -38,7 +40,7 @@ with the toolchain.
 Search the repository for:
 - `go ` version directive in `go.mod` (it sets the TLS defaults: `go 1.24`+ for `X25519MLKEM768`, `go 1.26`+ for the SecP hybrids), `godebug` lines in `go.mod`/`go.work`, `//go:debug` directives, and CI/Dockerfile toolchains.
 - Every `&tls.Config{...}` literal (both **servers** and **outbound `http.Client` / `tls.Dial` clients**).
-- Hardcoded certificate or SPKI pins (CA rotation off ECDSA P-256 before 15 March 2027 will break pinned clients).
+- Hardcoded certificate or SPKI pins that may need updates before rotating a public chain away from an ECDSA P-256 CA.
 - Any `GODEBUG` setting containing `tlsmlkem=0` or `tlssecpmlkem=0`, set explicitly or implied by an older `go.mod` `go` line (disables ML-KEM hybrid groups when `CurvePreferences` is `nil`; note that starting in Go 1.27, an explicit `CurvePreferences` list overrides these `GODEBUG` flags).
 
 Watch for the two most common silent blockers in Go codebases:
@@ -73,7 +75,7 @@ tlsConfig := &tls.Config{
 }
 ```
 
-If compliance requires an explicit allowlist, keep **all** standard hybrid groups plus classical fallbacks. Note that Go `crypto/tls` **ignores the slice order** of `CurvePreferences` and selects from the set using its fixed internal order (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, [`MLKEM1024` in Go 1.27 if opted in], then `X25519`, `CurveP256`, `CurveP384`, `CurveP521`). If policy requires `CurveP384` (or `SecP384r1MLKEM1024`) to be chosen ahead of 256-bit curves, omit the 256-bit groups from the allowlist rather than reordering the slice:
+For an explicit allowlist, include only the groups your policy permits. The example below targets commercial compatibility. Note that Go `crypto/tls` **ignores the slice order** of `CurvePreferences` and selects from the set using its fixed internal order (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, [`MLKEM1024` in Go 1.27 if opted in], then `X25519`, `CurveP256`, `CurveP384`, `CurveP521`). If policy requires `CurveP384` (or `SecP384r1MLKEM1024`) to be chosen ahead of 256-bit curves, omit the 256-bit groups from the allowlist rather than reordering the slice:
 
 ```go
 tlsConfig := &tls.Config{
@@ -81,7 +83,7 @@ tlsConfig := &tls.Config{
     CurvePreferences: []tls.CurveID{
         tls.X25519MLKEM768,    // RFC 10024 browser default (0x11EC)
         tls.SecP256r1MLKEM768,  // RFC 10024 NIST P-256 hybrid (0x11EB, Go 1.26+)
-        tls.SecP384r1MLKEM1024, // RFC 10024 Level 5 / CNSA-aligned hybrid (0x11ED, Go 1.26+)
+        tls.SecP384r1MLKEM1024, // RFC 10024 hybrid with ML-KEM-1024 (0x11ED, Go 1.26+)
         tls.X25519,             // Classical fallback for legacy peers
         tls.CurveP256,          // Classical fallback for legacy FIPS/TLS 1.2 peers
         tls.CurveP384,          // Classical interim fallback
@@ -95,11 +97,13 @@ share (1,184-byte ML-KEM-768 encapsulation key + 32-byte X25519 key) and a
 Verify that any middleboxes, firewalls, or custom TLS parsers in front of the
 service handle multi-packet TLS ClientHello messages cleanly.
 
-## Step 3: Replace application-level classical key wrapping with `crypto/mlkem`
+## Step 3: Establish a shared secret with `crypto/mlkem`
 
-Where application code uses classical ECDH or RSA-OAEP to establish a shared
-symmetric key (for example, wrapping an AES-256-GCM data encryption key), use
-Go's standard library `crypto/mlkem` (FIPS 203 ML-KEM-768):
+The [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) ML-KEM-768 example below
+establishes a fresh shared secret. It cannot wrap an existing data key or meet
+the NCA hybrid requirement on its own. To protect an existing key, encrypt it
+using a policy-approved [hybrid envelope](/guides/envelope-hybrid-kem.md)
+with authenticated encryption. Verify the recipient's public key first.
 
 - Encapsulation (public) key: `1,184` bytes (`mlkem.EncapsulationKeySize768`)
 - Ciphertext: `1,088` bytes (`mlkem.CiphertextSize768`)
@@ -116,7 +120,7 @@ import (
     "fmt"
 )
 
-func WrapKey(recipientPubKey []byte) (sharedKey, ciphertext []byte, err error) {
+func Encapsulate(recipientPubKey []byte) (sharedKey, ciphertext []byte, err error) {
     ek, err := mlkem.NewEncapsulationKey768(recipientPubKey)
     if err != nil {
         return nil, nil, fmt.Errorf("invalid ML-KEM-768 encapsulation key: %w", err)
@@ -125,7 +129,7 @@ func WrapKey(recipientPubKey []byte) (sharedKey, ciphertext []byte, err error) {
     return sharedKey, ciphertext, nil
 }
 
-func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error) {
+func Decapsulate(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error) {
     sharedKey, err := dk.Decapsulate(ciphertext)
     if err != nil {
         return nil, fmt.Errorf("ML-KEM-768 decapsulation failed: %w", err)
@@ -152,7 +156,7 @@ func UnwrapKey(dk *mlkem.DecapsulationKey768, ciphertext []byte) ([]byte, error)
 > standing), CFRG hybrid KEMs (`draft-irtf-cfrg-hybrid-kems`), or **HPKE-PQ**
 > (RFC 9180 + `draft-ietf-hpke-pq`). None of these drafts is a standard yet.
 
-## Step 4: Verify the migration
+## Step 4: Verify the general compatibility profile
 
 Commit permanent tests (do not delete temporary verification tests) and inspect
 complete, non-truncated test output before reporting done:
@@ -191,7 +195,7 @@ complete, non-truncated test output before reporting done:
    # 1) Confirm hybrid PQ negotiation (also test SecP384r1MLKEM1024 / SecP256r1MLKEM768 separately if enabled)
    openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519MLKEM768 -brief </dev/null
    # 2) Confirm classical TLS 1.3 fallback still connects for non-PQ peers
-   openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519:prime256v1 -brief </dev/null
+   openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519:prime256v1:secp384r1 -brief </dev/null
    ```
    Expected output for probe 1 includes `Protocol version: TLSv1.3` and `Negotiated TLS1.3 group: X25519MLKEM768`; probe 2 must complete cleanly over classical TLS 1.3.
 6. **Verify storage, serialization, and CLI paths end to end:** Ensure database

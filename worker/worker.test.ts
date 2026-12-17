@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import test from "node:test";
 import { Hono } from "hono";
 import { formatReportMarkdown } from "./markdown.ts";
+import { isCurrentReport, reportView } from "./nca.ts";
 import type { ProbeReport } from "./types.ts";
 import {
   normalizeGuidePath,
@@ -72,6 +74,8 @@ test("normalizeGuidePath enforces safe allowlist and blocks path traversal", () 
   assert.equal(normalizeGuidePath(""), "/llms.txt");
   assert.equal(normalizeGuidePath("/llms.txt"), "/llms.txt");
   assert.equal(normalizeGuidePath("go-tls-mlkem"), "/guides/go-tls-mlkem.md");
+  assert.equal(normalizeGuidePath("nca"), "/guides/nca.md");
+  assert.equal(normalizeGuidePath("nca-coverage.txt"), "/guides/nca-coverage.txt");
   assert.equal(normalizeGuidePath("/guides/inventory.md"), "/guides/inventory.md");
   assert.equal(normalizeGuidePath("/guides/index.txt"), "/guides/index.txt");
   assert.equal(normalizeGuidePath("../etc/passwd"), null);
@@ -90,9 +94,9 @@ test("problemResponse returns RFC 9457 application/problem+json", async () => {
   assert.equal(body.title, "Too Many Requests");
 });
 
-test("formatReportMarkdown includes grade, protocols, findings, and cryptodoom.hazem.sa action", () => {
-  const sample: ProbeReport = {
-    schema_version: "1.0",
+function sampleReport(): ProbeReport {
+  return {
+    schema_version: "1.1",
     host: "example.com",
     port: 443,
     checked_at: "2026-12-06T20:00:00Z",
@@ -142,6 +146,7 @@ test("formatReportMarkdown includes grade, protocols, findings, and cryptodoom.h
       meets_mar2027_sc081: true,
       interim_strength_ok: true,
       chrome_p256_cutoff_risk: false,
+      p256_cutoff: "none",
     },
     findings: [
       {
@@ -153,15 +158,103 @@ test("formatReportMarkdown includes grade, protocols, findings, and cryptodoom.h
         detail: "Confirmed hybrid key exchange.",
       },
     ],
-    compliance_profiles: {},
+    compliance_profiles: {
+      commercial_nist: { status: "aligned", summary: "General guidance" },
+      nca_moderate: { status: "incomplete", summary: "Owner review required." },
+      nca_advanced: { status: "action_required", summary: "One gap." },
+    },
+    nca: {
+      edition: "NCS-2:2026", revision: 2, scope: "Sampled connections only.",
+      checks: [{
+        item: "TLS suite", clause: "4-3-5", observed: "TLS_AES_128_GCM_SHA256",
+        moderate: "pass", advanced: "fail", action: "Verify enabled suites.",
+      }],
+    },
     openssl_verify_commands: ["openssl s_client -connect example.com:443 -tls1_3 -groups X25519MLKEM768 -brief </dev/null"],
   };
+}
 
+test("formatReportMarkdown includes grade, protocols, findings, and cryptodoom.hazem.sa action", () => {
+  const sample = sampleReport();
   const md = formatReportMarkdown(sample);
   assert.match(md, /# Post-Quantum Readiness Check: example\.com/);
   assert.match(md, /\*\*Grade:\*\* A \(96 \/ 100\)/);
   assert.match(md, /Cloudflare edge detected/);
   assert.match(md, /https:\/\/cryptodoom\.hazem\.sa\/llms\.txt/);
+  assert.match(md, /nca=both/);
+  assert.doesNotMatch(md, /Verify enabled suites/);
+});
+
+test("NCA never projects stale reports or overwrites the original assessment", () => {
+  const r = sampleReport();
+  assert.equal(reportView(r), r);
+  assert.equal(isCurrentReport(r), true);
+  for (const old of [
+    { ...r, schema_version: "1.0" }, { ...r, nca: undefined },
+    { ...r, nca: { ...r.nca!, edition: "NCS-1:2020" } },
+    { ...r, nca: { ...r.nca!, revision: 1 } },
+    { ...r, nca: { ...r.nca!, checks: [] } }, { ...r, compliance_profiles: {} },
+  ]) {
+    assert.equal(isCurrentReport(old), false);
+    assert.equal(reportView(old, "both"), undefined);
+  }
+});
+
+async function loadWorker() {
+  // Node has no Workers runtime. Only the two platform imports need stubs for cached reads.
+  const hooks = registerHooks({ resolve(id, ctx, next) {
+    if (id === "cloudflare:workers") return { url: "data:text/javascript,export class DurableObject {}", shortCircuit: true };
+    if (id === "@cloudflare/containers") return { url: "data:text/javascript,export class Container {} export function getContainer() {}", shortCircuit: true };
+    return next(id, ctx);
+  } });
+  return import("./index.ts").finally(() => hooks.deregister());
+}
+
+test("API and MCP use one cached report for every NCA view of each web or SSH target", async () => {
+  const { default: app } = await loadWorker();
+  for (const mode of ["web", "ssh"] as const) {
+    const web = mode === "web";
+    const report = web ? sampleReport() : sampleSSHReport();
+    const keys = new Set<string>();
+    const env = {
+      USAGE: { writeDataPoint() {} },
+      PROBE_COORDINATOR: { getByName(key: string) {
+        keys.add(key);
+        return { cached: async () => report };
+      } },
+    };
+    const args = web ? { host: report.host } : { target: `${report.host}:${report.port}` };
+    const path = web ? "/api/v1/check" : "/api/v1/ssh";
+    const query = path + "?" + new URLSearchParams(args);
+    assert.equal((await app.request(query + "&nca=typo", {}, env)).status, 400);
+    assert.equal(keys.size, 0);
+    const general = await app.request(query, {}, env);
+    assert.equal(general.headers.get("Cache-Control"), "public, max-age=300");
+    assert.deepEqual(await general.json(), report);
+    const res = await app.request(query + "&nca=moderate", {}, env);
+    const json = await res.json();
+    assert.deepEqual(Object.keys(json).sort(), ["checked_at", "compliance_profiles", "host", "mode", "nca", "nca_target", "port", "schema_version"]);
+    assert.deepEqual(Object.keys(json.compliance_profiles).sort(), ["nca_advanced", "nca_moderate"]);
+    assert.equal(json.nca_target, "moderate");
+    const md = await (await app.request(path, mcpPost({ ...args, nca: "both", format: "md" }), env)).text();
+    assert.match(md, /Moderate pass · Advanced fail/);
+    assert.match(md, /Sampled connections only\./);
+    assert.match(md, /§4-3-5.*TLS suite[\s\S]*TLS_AES_128_GCM_SHA256[\s\S]*Verify enabled suites\.[\s\S]*\/guides\/nca\.md/);
+    assert.doesNotMatch(md, /Grade|General guidance|audit origin/);
+
+    const params = { name: web ? "check_domain" : "check_ssh", arguments: { ...args, nca: "advanced" } };
+    const req = mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+    req.headers = { ...req.headers, Host: "example.com", Accept: "application/json, text/event-stream" };
+    const rpc = await app.request("https://example.com/mcp", req, env, { waitUntil() {} });
+    const event = (await rpc.text()).split("\n").find(line => line.startsWith("data: "))!;
+    const [text, data] = JSON.parse(event.slice(6)).result.content;
+    assert.match(text.text, /Advanced fail/);
+    assert.doesNotMatch(text.text, /Moderate|Grade/);
+    assert.deepEqual(JSON.parse(data.text), { ...json, nca_target: "advanced" });
+    assert.equal(keys.size, 1);
+    report.schema_version = "1.0";
+    assert.equal((await app.request(query + "&nca=both", {}, env)).status, 503);
+  }
 });
 
 test("validatePublicSSHTarget accepts public hostnames, IPs, ssh:// URLs, and safe ports while blocking SSRF", () => {
@@ -212,54 +305,17 @@ test("validatePublicSSHTarget accepts public hostnames, IPs, ssh:// URLs, and sa
   }
 });
 
-test("formatReportMarkdown formats standalone SSH reports cleanly", () => {
-  const sshReport: ProbeReport = {
-    schema_version: "1.0",
+function sampleSSHReport(): ProbeReport {
+  return {
+    ...sampleReport(),
     mode: "ssh",
     host: "bastion.example.com",
     port: 2222,
-    checked_at: "2026-12-07T12:00:00Z",
-    duration_ms: 180,
-    resolved_ips: ["1.1.1.1"],
-    grade: "A",
-    score: 96,
-    status: "ready",
-    status_label: "Ready",
-    tone: "pass",
-    verdict: "SSH on bastion.example.com:2222 negotiates mlkem768x25519-sha256 with ssh-ed25519 host key and classical fallback.",
+    verdict: "SSH key exchange succeeded.",
     fix_goal: "audit internal SSH bastions",
     breakdown: {
-      traffic_encryption: { label: "Key exchange", score: 60, max: 60, detail: "Negotiated mlkem768x25519-sha256." },
-      certificate_chain: { label: "Host keys and hygiene", score: 36, max: 40, detail: "Modern classical host key." },
-    },
-    tls: {
-      reachable: false,
-      offered_pq_group: "",
-      is_pq_hybrid: false,
-      is_browser_default_pq: false,
-      pqc_level: "",
-      classical_tls13_fallback_ok: false,
-      classical_tls12_ok: false,
-      middlebox_mtu_drop: false,
-      hello_retry_request: false,
-      tls10_accepted: false,
-      tls11_accepted: false,
-      static_rsa_accepted: false,
-      draft_kyber_accepted: false,
-      cdn_edge_only: false,
-      handshake_ms: 0,
-      split_rollout_detected: false,
-    },
-    certificates: {
-      verified: false,
-      has_p256_ca: false,
-      has_pq_signature: false,
-      leaf_lifetime_days: 0,
-      days_until_expiry: 0,
-      meets_current_sc081: false,
-      meets_mar2027_sc081: false,
-      interim_strength_ok: false,
-      chrome_p256_cutoff_risk: false,
+      traffic_encryption: { score: 60, max: 60, detail: "Negotiated mlkem768x25519-sha256." },
+      certificate_chain: { score: 36, max: 40, detail: "Modern classical host key." },
     },
     ssh: {
       checked: true,
@@ -271,15 +327,59 @@ test("formatReportMarkdown formats standalone SSH reports cleanly", () => {
       host_key_algorithm: "ssh-ed25519",
       is_pq_host_key: false,
     },
-    findings: [],
-    compliance_profiles: {},
+    findings: null,
     openssl_verify_commands: ["ssh -vvv -p 2222 bastion.example.com"],
   };
+}
 
-  const md = formatReportMarkdown(sshReport);
+test("SSH Markdown tolerates null findings and distinguishes a timeout from a failed fallback", () => {
+  const r = sampleSSHReport();
+  const md = formatReportMarkdown(r);
   assert.match(md, /# Post-Quantum SSH Check: bastion\.example\.com:2222/);
   assert.match(md, /\*\*Negotiated KEX:\*\* mlkem768x25519-sha256/);
   assert.match(md, /\/guides\/ssh-openssh-and-libs-pqc\.md/);
+  assert.doesNotMatch(md, /## Findings/);
+  r.ssh!.classical_fallback_ok = false;
+  assert.match(formatReportMarkdown(r), /fallback:\*\* FAILED/);
+  r.ssh!.classical_fallback_inconclusive = true;
+  assert.match(formatReportMarkdown(r), /fallback:\*\* UNKNOWN/);
+});
+
+test("banner-only SSH stays unconfirmed in both reports and receives only the short coordinator cache", async () => {
+  const { default: app, ProbeCoordinator } = await loadWorker();
+  const banner = { checked: true, reachable: true, banner: "SSH-2.0-test", is_pq_kex: false, is_pq_host_key: false, classical_fallback_ok: false };
+  for (const standalone of [true, false]) {
+    const report = standalone ? sampleSSHReport() : sampleReport();
+    report.ssh = banner;
+    if (standalone) Object.assign(report, { status: "incomplete", status_label: "Incomplete", grade: "", verdict: "No key exchange." });
+    const entry = { report, storedAt: Date.now() };
+    let ready!: Promise<void>;
+    const coordinator = new ProbeCoordinator({
+      blockConcurrencyWhile(fn: () => Promise<void>) { ready = fn(); },
+      storage: { get: async (key: string) => key === "entry" ? entry : [] },
+    }, {});
+    await ready;
+    const env = { USAGE: { writeDataPoint() {} }, PROBE_COORDINATOR: { getByName: () => coordinator } };
+    const path = standalone ? "/api/v1/ssh?target=bastion.example.com:2222" : "/api/v1/check?host=example.com&ssh=true";
+    const response = await app.request(path + "&format=md", {}, env);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    const md = await response.text();
+    assert.match(md, /No completed key exchange/);
+    assert.doesNotMatch(md, /pq=false|fallback:\*\* FAILED|Modern classical host key/);
+    if (standalone) {
+      assert.match(md, /Incomplete \(ungraded\)/);
+      assert.doesNotMatch(md, /Grade|\/ 100|\/ 60/);
+    }
+    entry.storedAt -= 61_000;
+    assert.equal(coordinator.cached(!standalone), null);
+    entry.report = standalone ? sampleSSHReport() : { ...sampleReport(), ssh: sampleSSHReport().ssh };
+    assert.equal(coordinator.cached(!standalone), entry.report);
+    if (!standalone) {
+      entry.report.status = "vulnerable";
+      entry.report.tls.inconclusive_checks = ["classical_tls13_fallback"];
+      assert.equal(coordinator.cached(true), null, "a confirmed failure cannot hide an incomplete fallback");
+    }
+  }
 });
 
 test("classifyPath maps every Worker route to a usage surface", () => {
@@ -425,62 +525,30 @@ test("validatePublicSSHTarget gives every spelling of one IPv6 address the same 
   assert.equal(mapped.ok && mapped.host, "1.1.1.1");
 });
 
-test("formatReportMarkdown marks timed-out checks as unknown, not as failed or off", () => {
-  const md = formatReportMarkdown({
-    schema_version: "1.0",
-    host: "slow.example.com",
-    port: 443,
-    checked_at: "2026-12-08T10:00:00Z",
-    duration_ms: 9000,
-    resolved_ips: [],
-    grade: "A",
-    score: 96,
-    status: "ready",
-    status_label: "Ready",
-    tone: "pass",
-    verdict: "",
-    fix_goal: "",
-    breakdown: {
-      traffic_encryption: { score: 60, max: 60, detail: "" },
-      certificate_chain: { score: 36, max: 40, detail: "" },
-    },
-    tls: {
-      reachable: true,
-      protocol: "TLSv1.3",
-      offered_pq_group: "X25519MLKEM768 (0x11EC)",
-      is_pq_hybrid: true,
-      is_browser_default_pq: true,
-      pqc_level: "hybrid_mlkem768",
-      classical_tls13_fallback_ok: false,
-      classical_tls12_ok: true,
-      middlebox_mtu_drop: false,
-      hello_retry_request: false,
-      tls10_accepted: false,
-      tls11_accepted: false,
-      static_rsa_accepted: false,
-      draft_kyber_accepted: false,
-      cdn_edge_only: false,
-      handshake_ms: 40,
-      split_rollout_detected: false,
-      inconclusive_checks: ["classical_tls13_fallback", "tls10"],
-    },
-    certificates: {
-      verified: true,
-      has_p256_ca: false,
-      has_pq_signature: false,
-      leaf_lifetime_days: 45,
-      days_until_expiry: 30,
-      meets_current_sc081: true,
-      meets_mar2027_sc081: true,
-      interim_strength_ok: true,
-      chrome_p256_cutoff_risk: false,
-    },
-    findings: [],
-    compliance_profiles: {},
-    openssl_verify_commands: [],
-  });
+test("TLS timeouts leave measured checks intact", () => {
+  const r = sampleReport();
+  r.tls.classical_tls12 = { negotiated_group: "P-384", cipher_suite: "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384" };
+  r.tls.classical_tls13_fallback_ok = false;
+  r.tls.inconclusive_checks = ["classical_tls13_fallback", "tls10"];
+  const md = formatReportMarkdown(r);
   assert.match(md, /Classical TLS 1\.3 fallback:\*\* UNKNOWN \(timed out\)/);
   assert.doesNotMatch(md, /FAILED/);
   assert.match(md, /TLS 1\.0=UNKNOWN \(timed out\), TLS 1\.1=off/);
-  assert.match(md, /Not confirmed \(timed out twice, not scored\):\*\* classical_tls13_fallback, tls10/);
+  assert.match(md, /classical_tls13_fallback, tls10/);
+  assert.match(md, /Classical TLS 1\.2.*P-384, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384/);
+});
+
+test("missing handshakes and lookup errors do not become negative protocol claims", () => {
+  const r = sampleReport();
+  r.tls.reachable = false;
+  r.findings = null;
+  r.http3 = { advertised: true, reachable: false, is_pq_hybrid: false, classical_fallback_ok: false, udp_fragmentation_suspected: false };
+  r.email_mx = { checked: true, error: "timeout", mta_sts_found: false, dane_rotation_hazard: false };
+  r.oidc = { checked: true, discovered: true, error: "timeout", has_pq_jwk: false };
+  r.dnssec = { checked: true, error: "timeout", signed: false, validated_ad: false, has_tlsa_pins: false, https_record_h3: false };
+  const md = formatReportMarkdown(r);
+  for (const label of ["TLS", "HTTP/3", "Email MX", "OIDC / JWKS", "DNSSEC"]) {
+    assert.ok(md.split("\n").some(line => line.includes("**" + label) && line.includes("unconfirmed")), label);
+  }
+  assert.doesNotMatch(md, /FAILED|=off|=false/);
 });

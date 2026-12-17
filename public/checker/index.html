@@ -10,10 +10,10 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
   <style>html,body{background:#020203;color:#F4F1EA;margin:0}</style>
-  <link rel="stylesheet" href="/css/site.css">
+  <link rel="stylesheet" href="/css/site.css?v=1.1">
   <link rel="expect" href="#checker-skeleton" blocking="render">
   <link rel="preload" href="/assets/fonts/quicksand-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <script type="module" src="/js/site.js"></script>
+  <script type="module" src="/js/site.js?v=1.1"></script>
   <link rel="modulepreload" href="/js/ossuary-gl.js">
   <link rel="preload" href="/assets/skull-points.v1.bin" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)">
   <noscript><style>.js-only{display:none!important}</style></noscript>
@@ -149,9 +149,17 @@
         </div>
 
         <search class="checker-search">
-          <div class="mode-switch" role="group" aria-label="Check target type">
-            <button type="button" class="mode-btn" data-check-mode="web" aria-pressed="true">Web (HTTPS)</button>
-            <button type="button" class="mode-btn" data-check-mode="ssh" aria-pressed="false">SSH host</button>
+          <div class="check-options">
+            <div class="mode-switch" role="group" aria-label="Check target type">
+              <button type="button" class="mode-btn" data-check-mode="web" aria-pressed="true">Web (HTTPS)</button>
+              <button type="button" class="mode-btn" data-check-mode="ssh" aria-pressed="false">SSH host</button>
+            </div>
+            <select id="report-target" class="quiet-btn js-only" aria-label="Assessment profile">
+              <option value="">General readiness</option>
+              <option value="moderate">NCA Moderate</option>
+              <option value="advanced">NCA Advanced</option>
+              <option value="both">Compare NCA levels</option>
+            </select>
           </div>
 
           <form class="scan-form checker-scan-form" action="/checker/" method="get">
@@ -272,6 +280,12 @@
 
     <div id="check-result" class="below-fold checker-below" hidden>
       <div class="refresh-beam" aria-hidden="true"></div>
+      <section id="nca-report" class="shell checker-report" aria-labelledby="nca-title" hidden>
+        <h2 class="checker-section-heading" id="nca-title"></h2>
+        <p class="verify-scope-note" id="nca-scope"></p>
+        <a class="inline-cta" href="/guides/nca.md">NCA guide and owner checklist</a>
+        <ul id="nca-list" class="compliance-list"></ul>
+      </section>
       <div class="shell checker-report">
         <section class="score-pillars" aria-label="Score breakdown">
           <div class="score-pillar">

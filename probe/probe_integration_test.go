@@ -142,8 +142,8 @@ func TestProbeLocalMockTLSServers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse ML-DSA-65 cert: %v", err)
 	}
-	if !isPQCert(mlCert) {
-		t.Fatalf("expected isPQCert == true for Go 1.27 ML-DSA-65 certificate")
+	if summary := summarizeCert(mlCert, "root"); !summary.IsPQ || summary.SignatureAlgorithm != "ML-DSA-65" {
+		t.Fatalf("expected ML-DSA-65 issuer signature, got %+v", summary)
 	}
 
 	noAux := false
@@ -172,6 +172,16 @@ func TestProbeLocalMockTLSServers(t *testing.T) {
 		}
 		if !rep.TLS.ClassicalTLS13FallbackOK || !rep.TLS.ClassicalTLS12OK {
 			t.Fatalf("expected both TLS 1.3 and TLS 1.2 classical fallback OK, got 1.3=%v 1.2=%v", rep.TLS.ClassicalTLS13FallbackOK, rep.TLS.ClassicalTLS12OK)
+		}
+		for _, f := range []*TLSAlgorithms{rep.TLS.ClassicalTLS13Fallback, rep.TLS.ClassicalTLS12} {
+			if f == nil || f.NegotiatedGroup == "" || f.CipherSuite == "" {
+				t.Fatalf("lost negotiated fallback evidence: %+v", f)
+			}
+		}
+		for _, g := range rep.TLS.SupportedPQGroups {
+			if g.Supported && g.CipherSuite == "" {
+				t.Fatalf("missing optional cipher: %+v", g)
+			}
 		}
 		if rep.TLS.TLS10Accepted || rep.TLS.TLS11Accepted || rep.TLS.StaticRSAAccepted {
 			t.Fatalf("unexpected legacy acceptance: tls10=%v tls11=%v staticRSA=%v", rep.TLS.TLS10Accepted, rep.TLS.TLS11Accepted, rep.TLS.StaticRSAAccepted)
@@ -303,6 +313,15 @@ func TestProbeLocalMockSSHServer(t *testing.T) {
 	}
 	if rep.Grade != "A" || rep.Score != 96 || rep.Tone != "pass" {
 		t.Fatalf("expected Grade A (96/100, pass), got Grade %s (%d/100, %s): %+v", rep.Grade, rep.Score, rep.Tone, rep.Findings)
+	}
+	requireNCA(t, rep, "SSH key exchange", review, fail)
+	requireNCA(t, rep, "SSH host key", fail, fail)
+	if f := rep.SSH.ClassicalFallback; f == nil || f.NegotiatedKEX == "" || f.ReadCipher == "" || f.WriteCipher == "" {
+		t.Fatalf("incomplete SSH fallback evidence: %+v", f)
+	}
+	requireNCA(t, rep, "SSH fallback host key", fail, fail)
+	if rep.SSH.ReadCipher == "" || rep.SSH.WriteCipher == "" || rep.ComplianceProfiles["nca_moderate"].Status != "action_required" {
+		t.Fatal("missing NCA evidence alongside general SSH readiness")
 	}
 	if rep.Breakdown.TrafficEncryption.Label != "Key exchange" || rep.Breakdown.CertificateChain.Label != "Host keys and hygiene" {
 		t.Fatalf("unexpected SSH breakdown labels: %+v", rep.Breakdown)

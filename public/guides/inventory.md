@@ -1,5 +1,7 @@
 # Cryptographic Inventory Procedure
 
+> **[Saudi NCA](/guides/nca.md)** — Record the system owner, purpose, data sensitivity, trust boundaries and mandated level per data flow. Use the Saudi checklist for algorithm and fallback decisions.
+
 Run this before changing any code. Final **NIST IR 8547 (27 October 2026)**
 deprecates all covered quantum-vulnerable classical public-key algorithms
 (RSA, ECDH, ECDSA, EdDSA, DH — regardless of key size) after 31 December 2030
@@ -25,8 +27,8 @@ has announced no P-256 CA cutoff date; Safari has not announced a cutoff.
 | Static key wrapping / KEM | RSA-OAEP, ECIES, HPKE classical KEM, `age` / OpenPGP recipients | Vulnerable to harvest-now, decrypt-later | **1 (Urgent)** |
 | Public CA chains & pins | ECDSA P-256 intermediate/root CAs, hardcoded SPKI/cert pins, DANE TLSA pins | **Chrome/Edge plan to distrust P-256 CAs on 15 Mar 2027** | **1 (Immediate if P-256 CA or pinned)** |
 | Digital signatures | RSA-PSS/PKCS1v15, ECDSA, Ed25519, JWT `RS256`/`ES256`, SSH host/user keys, code signing | Vulnerable once quantum computers exist (256-bit ECC flagged for priority audit) | **2 (Plan dual-verify cutover)** |
-| Symmetric encryption | AES-128/256-GCM, ChaCha20-Poly1305 | **NIST IR 8547:** AES-128 & AES-256 approved (ChaCha20-Poly1305 is IETF RFC 8439, quantum-resistant for non-FIPS TLS). **CNSA 2.0 (NSS):** AES-256 required (AES-128 disallowed). **Australia ASD ISM:** AES-128/192 not approved beyond 2030. | Keep (replace 3DES/RC4 only; upgrade AES-128 only for CNSA 2.0 or ASD ISM) |
-| Cryptographic hashes | SHA-256, SHA-384, SHA-512, SHA-3 | **NIST IR 8547:** SHA-256+ approved. **CNSA 2.0 (NSS):** SHA-384/512 required (SHA-256 disallowed). **Australia ASD ISM:** SHA-224/256 not approved beyond 2030. | Keep (replace SHA-1/MD5/SHA-224 only; upgrade SHA-256 only for CNSA 2.0 or ASD ISM) |
+| Symmetric encryption | AES-128/256-GCM, ChaCha20-Poly1305 | **NIST IR 8547:** AES-128 & AES-256 approved (ChaCha20-Poly1305 is IETF RFC 8439, quantum-resistant for non-FIPS TLS). **CNSA 2.0 (NSS):** AES-256 required (AES-128 disallowed). **Australia ASD ISM:** AES-128/192 not approved beyond 2030. | Replace 3DES/RC4. Review AES-128 against the selected profile. |
+| Cryptographic hashes | SHA-256, SHA-384, SHA-512, SHA-3 | **NIST IR 8547:** SHA-256+ approved. **CNSA 2.0 (NSS):** SHA-384/512 required (SHA-256 disallowed). **Australia ASD ISM:** SHA-224/256 not approved beyond 2030. | Replace SHA-1/MD5/SHA-224. Review SHA-256 against the selected profile. |
 
 ### Jurisdiction / compliance checkpoints to confirm with your person
 
@@ -46,8 +48,8 @@ hardcoded pins, serialization/storage, CLI entrypoints, and non-web protocols:
 - **Rust:** `rustls` 0.23+ with `aws-lc-rs` (`0.23.48+` always prefers `X25519MLKEM768` regardless of crate features and deprecates `ring`; `0.23.27–0.23.47` preferred it via the default `prefer-post-quantum` feature and `0.23.22–0.23.26` offered it last; `ring` lacks ML-KEM), `openssl`, `ed25519-dalek`, `rPGP`.
 - **SSH libraries & servers:** `golang.org/x/crypto/ssh`, `SSH.NET`, `AsyncSSH`, `Apache MINA SSHD`, `PuTTY`, and `sshd_config`. Target **OpenSSH 10.6+** (`mlkem768x25519-sha256` KEX per RFC 10042 works immediately by default with no new keys since 10.0; Category 2 hybrid `ssh-mldsa44-ed25519` is in 10.6's default algorithm lists once host/user keys are generated (last in host-key preference, so classical host keys still win where both exist)—remove/regenerate any OpenSSH 10.4–10.5 `ssh-mldsa44-ed25519@openssh.com` experimental keys and config entries before upgrading, since 10.6 no longer recognises those names; check with `sshd -t`).
 - **File / recipient / envelope encryption:** `age`, OpenPGP (`rPGP`/GnuPG), custom KMS/envelope wrappers (follow NIST SP 800-227 and use library implementations of X-Wing `draft-connolly-cfrg-xwing-kem` or HPKE `draft-ietf-hpke-pq`, both still Internet-Drafts; never roll custom HKDF combiners).
-- **Edge, Email, Identity & Internal Infrastructure:** `nginx.conf` (`ssl_ecdh_curve`, `ssl_conf_command Groups`, `ssl_protocols`), Envoy, HAProxy, Caddy, Postfix/MTA STARTTLS + MTA-STS + **DANE TLSA pins** (rotating off a P-256 CA breaks pinned TLSA records), Kubernetes Ingress, Istio (`COMPLIANCE_POLICY=pqc` is experimental and allows only `X25519MLKEM768` with TLS 1.3, rejecting classical clients; prefer `meshConfig.tlsDefaults.ecdhCurves: [X25519MLKEM768, X25519, P-256]`, which applies to gateways and other non-`ISTIO_MUTUAL` TLS only: mesh mTLS ignores it), CDN-to-origin TLS (e.g., Cloudflare Automatic Key Exchange), and OIDC/JWKS/COSE signing keys (RFC 9964 `"kty": "AKP"`).
-- **Serialization, storage, pins & CLI entrypoints:** Hardcoded certificate/SPKI pins (mobile/SDK/service clients that break on 15 Mar 2027 CA rotation), database column sizes, PEM/DER/JWK/Bech32/wallet serializers, hardcoded key/signature byte-length checks, and CLI scripts.
+- **Edge, Email, Identity & Internal Infrastructure:** `nginx.conf` (`ssl_ecdh_curve`, `ssl_conf_command Groups`, `ssl_protocols`), Envoy, HAProxy, Caddy, Postfix/MTA STARTTLS + MTA-STS + **DANE TLSA pins** (check which certificates or keys the pins cover before CA rotation), Kubernetes Ingress, Istio (`COMPLIANCE_POLICY=pqc` is experimental and allows only `X25519MLKEM768` with TLS 1.3, rejecting classical clients; prefer `meshConfig.tlsDefaults.ecdhCurves: [X25519MLKEM768, X25519, P-256]`, which applies to gateways and other non-`ISTIO_MUTUAL` TLS only: mesh mTLS ignores it), CDN-to-origin TLS (e.g., Cloudflare Automatic Key Exchange), and OIDC/JWKS/COSE signing keys (RFC 9964 AKP keys).
+- **Serialization, storage, pins & CLI entrypoints:** Hardcoded certificate/SPKI pins (check mobile, SDK and service clients before rotating certificates or CAs), database column sizes, PEM/DER/JWK/Bech32/wallet serializers, hardcoded key/signature byte-length checks, and CLI scripts.
 
 ## 3. Record every finding before editing
 
@@ -58,6 +60,6 @@ minimum elements are due under EO 14412):
 2. Role: key exchange, key wrapping, signature, certificate/SPKI/TLSA pin, or protocol framing.
 3. Complexity tier: config/binding toggle, library extension, or **multi-step protocol redesign** (stop and escalate protocol redesigns to a human reviewer).
 4. Peer/interop profile: public browsers, internal services, mobile apps, or offline stored artifacts (determines classical fallback requirements).
-5. Runtime / OpenSSL / OpenSSH version currently deployed and applicable compliance profile (Commercial NIST, EU/BSI/ANSSI, UK NCSC, ASD ISM, or CNSA 2.0).
+5. Runtime / OpenSSL / OpenSSH version currently deployed and applicable compliance profile (Commercial NIST, EU/BSI/ANSSI, UK NCSC, ASD ISM, CNSA 2.0 or NCA Moderate/Advanced).
 
 Proceed to the matching migration guide from `/guides/index.txt`.

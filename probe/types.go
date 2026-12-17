@@ -3,7 +3,7 @@ package probe
 import "time"
 
 // SchemaVersion identifies the wire JSON schema emitted by the checker API and CLI.
-const SchemaVersion = "1.0"
+const SchemaVersion = "1.1"
 
 // Request configures a single multi-protocol or standalone SSH readiness check.
 type Request struct {
@@ -50,6 +50,7 @@ type Report struct {
 	DNSSEC                *DNSSECResult                `json:"dnssec,omitempty"`
 	Findings              []Finding                    `json:"findings"`
 	ComplianceProfiles    map[string]ComplianceVerdict `json:"compliance_profiles"`
+	NCA                   *NCAAssessment               `json:"nca,omitempty"`
 	OpenSSLVerifyCommands []string                     `json:"openssl_verify_commands"`
 }
 
@@ -73,6 +74,7 @@ type TLSResult struct {
 	OfferedPQGroup               string          `json:"offered_pq_group"`
 	NegotiatedGroup              string          `json:"negotiated_group,omitempty"`
 	NegotiatedGroupID            string          `json:"negotiated_group_id,omitempty"`
+	UsedClassicalFallback        bool            `json:"used_classical_fallback,omitempty"`
 	IsPQHybrid                   bool            `json:"is_pq_hybrid"`
 	IsBrowserDefaultPQ           bool            `json:"is_browser_default_pq"`
 	ServerPrefersClassicalOverPQ bool            `json:"server_prefers_classical_over_pq"`
@@ -80,6 +82,8 @@ type TLSResult struct {
 	SupportedPQGroups            []GroupProbe    `json:"supported_pq_groups"`
 	ClassicalTLS13FallbackOK     bool            `json:"classical_tls13_fallback_ok"`
 	ClassicalTLS12OK             bool            `json:"classical_tls12_ok"`
+	ClassicalTLS13Fallback       *TLSAlgorithms  `json:"classical_tls13_fallback,omitempty"`
+	ClassicalTLS12               *TLSAlgorithms  `json:"classical_tls12,omitempty"`
 	MiddleboxMTUDrop             bool            `json:"middlebox_mtu_drop"`
 	HelloRetryRequest            bool            `json:"hello_retry_request"`
 	TLS10Accepted                bool            `json:"tls10_accepted"`
@@ -94,8 +98,8 @@ type TLSResult struct {
 	HandshakeMs                  int64           `json:"handshake_ms"`
 	IPResults                    []IPProbeResult `json:"ip_results,omitempty"`
 	SplitRolloutDetected         bool            `json:"split_rollout_detected"`
-	// InconclusiveChecks lists checks that timed out twice. Their booleans above carry
-	// no information and scoring ignores them.
+	// InconclusiveChecks lists checks that timed out. Scoring ignores their
+	// boolean results because a timeout cannot establish support or rejection.
 	InconclusiveChecks []string `json:"inconclusive_checks,omitempty"`
 }
 
@@ -120,18 +124,26 @@ func (t TLSResult) inconclusive(id string) bool {
 	return false
 }
 
+type TLSAlgorithms struct {
+	CipherSuite     string `json:"cipher_suite"`
+	NegotiatedGroup string `json:"negotiated_group"`
+}
+
 type GroupProbe struct {
-	Name      string `json:"name"`
-	CodePoint string `json:"code_point"`
-	Supported bool   `json:"supported"`
-	Standard  string `json:"standard"`
-	Error     string `json:"error,omitempty"`
-	LatencyMs int64  `json:"latency_ms,omitempty"`
+	CipherSuite string `json:"cipher_suite,omitempty"`
+	Name        string `json:"name"`
+	CodePoint   string `json:"code_point"`
+	Supported   bool   `json:"supported"`
+	Standard    string `json:"standard"`
+	Error       string `json:"error,omitempty"`
+	LatencyMs   int64  `json:"latency_ms,omitempty"`
 	// Inconclusive means both attempts timed out; Supported carries no information.
 	Inconclusive bool `json:"inconclusive,omitempty"`
 }
 
 type IPProbeResult struct {
+	Primary         bool   `json:"primary,omitempty"`
+	CipherSuite     string `json:"cipher_suite,omitempty"`
 	IP              string `json:"ip"`
 	Family          string `json:"family"`
 	Reachable       bool   `json:"reachable"`
@@ -143,19 +155,21 @@ type IPProbeResult struct {
 }
 
 type CertificateResult struct {
-	Verified             bool          `json:"verified"`
-	VerifyError          string        `json:"verify_error,omitempty"`
-	Leaf                 *CertSummary  `json:"leaf,omitempty"`
-	Chain                []CertSummary `json:"chain,omitempty"`
-	HasP256CA            bool          `json:"has_p256_ca"`
-	P256CASubjects       []string      `json:"p256_ca_subjects,omitempty"`
-	HasPQSignature       bool          `json:"has_pq_signature"`
-	LeafLifetimeDays     int           `json:"leaf_lifetime_days"`
-	DaysUntilExpiry      int           `json:"days_until_expiry"`
-	MeetsCurrentSC081    bool          `json:"meets_current_sc081"`
-	MeetsMar2027SC081    bool          `json:"meets_mar2027_sc081"`
-	InterimStrengthOK    bool          `json:"interim_strength_ok"`
-	ChromeP256CutoffRisk bool          `json:"chrome_p256_cutoff_risk"`
+	Verified             bool            `json:"verified"`
+	VerifyError          string          `json:"verify_error,omitempty"`
+	Leaf                 *CertSummary    `json:"leaf,omitempty"`
+	Chain                []CertSummary   `json:"chain,omitempty"`
+	AlternateChains      [][]CertSummary `json:"alternate_chains,omitempty"`
+	PresentedChain       []CertSummary   `json:"presented_chain,omitempty"`
+	HasP256CA            bool            `json:"has_p256_ca"`
+	P256CASubjects       []string        `json:"p256_ca_subjects,omitempty"`
+	HasPQSignature       bool            `json:"has_pq_signature"`
+	LeafLifetimeDays     int             `json:"leaf_lifetime_days"`
+	DaysUntilExpiry      int             `json:"days_until_expiry"`
+	MeetsCurrentSC081    bool            `json:"meets_current_sc081"`
+	MeetsMar2027SC081    bool            `json:"meets_mar2027_sc081"`
+	InterimStrengthOK    bool            `json:"interim_strength_ok"`
+	ChromeP256CutoffRisk bool            `json:"chrome_p256_cutoff_risk"`
 	// P256Cutoff says what the Chrome/Edge ECDSA P-256 CA cutoff (p256CACutoff) does to
 	// this chain: P256CutoffNone, P256CutoffRenewal (the served leaf expires before the
 	// cutoff, so only its renewal must avoid a P-256 CA) or P256CutoffBreaks.
@@ -179,16 +193,19 @@ type CertSummary struct {
 }
 
 type HTTP3Result struct {
-	Advertised                bool   `json:"advertised"`
-	Reachable                 bool   `json:"reachable"`
-	NegotiatedGroup           string `json:"negotiated_group,omitempty"`
-	NegotiatedGroupID         string `json:"negotiated_group_id,omitempty"`
-	IsPQHybrid                bool   `json:"is_pq_hybrid"`
-	ClassicalFallbackOK       bool   `json:"classical_fallback_ok"`
-	UDPFragmentationSuspected bool   `json:"udp_fragmentation_suspected"`
-	ALPN                      string `json:"alpn,omitempty"`
-	LatencyMs                 int64  `json:"latency_ms,omitempty"`
-	Error                     string `json:"error,omitempty"`
+	ClassicalFallback             *TLSAlgorithms `json:"classical_fallback,omitempty"`
+	ClassicalFallbackInconclusive bool           `json:"classical_fallback_inconclusive,omitempty"`
+	CipherSuite                   string         `json:"cipher_suite,omitempty"`
+	Advertised                    bool           `json:"advertised"`
+	Reachable                     bool           `json:"reachable"`
+	NegotiatedGroup               string         `json:"negotiated_group,omitempty"`
+	NegotiatedGroupID             string         `json:"negotiated_group_id,omitempty"`
+	IsPQHybrid                    bool           `json:"is_pq_hybrid"`
+	ClassicalFallbackOK           bool           `json:"classical_fallback_ok"`
+	UDPFragmentationSuspected     bool           `json:"udp_fragmentation_suspected"`
+	ALPN                          string         `json:"alpn,omitempty"`
+	LatencyMs                     int64          `json:"latency_ms,omitempty"`
+	Error                         string         `json:"error,omitempty"`
 }
 
 type MXResult struct {
@@ -203,6 +220,8 @@ type MXResult struct {
 }
 
 type MXHostResult struct {
+	dialTimedOut    bool
+	CipherSuite     string `json:"cipher_suite,omitempty"`
 	Host            string `json:"host"`
 	Preference      uint16 `json:"preference"`
 	Reachable       bool   `json:"reachable"`
@@ -215,21 +234,32 @@ type MXHostResult struct {
 	Error           string `json:"error,omitempty"`
 }
 
+type SSHAlgorithms struct {
+	NegotiatedKEX    string `json:"negotiated_kex"`
+	HostKeyAlgorithm string `json:"host_key_algorithm"`
+	ReadCipher       string `json:"read_cipher"`
+	WriteCipher      string `json:"write_cipher"`
+}
+
 type SSHResult struct {
-	Checked                  bool     `json:"checked"`
-	Reachable                bool     `json:"reachable"`
-	Banner                   string   `json:"banner,omitempty"`
-	NegotiatedKEX            string   `json:"negotiated_kex,omitempty"`
-	IsPQKEX                  bool     `json:"is_pq_kex"`
-	ClassicalFallbackOK      bool     `json:"classical_fallback_ok"`
-	HostKeyAlgorithm         string   `json:"host_key_algorithm,omitempty"`
-	IsPQHostKey              bool     `json:"is_pq_host_key"`
-	AdvertisedKEX            []string `json:"advertised_kex,omitempty"`
-	AdvertisedHostKeys       []string `json:"advertised_host_keys,omitempty"`
-	LegacyExperimentalDrafts []string `json:"legacy_experimental_drafts,omitempty"`
-	WeakAlgorithms           []string `json:"weak_algorithms,omitempty"`
-	LatencyMs                int64    `json:"latency_ms,omitempty"`
-	Error                    string   `json:"error,omitempty"`
+	ClassicalFallback             *SSHAlgorithms `json:"classical_fallback,omitempty"`
+	ClassicalFallbackInconclusive bool           `json:"classical_fallback_inconclusive,omitempty"`
+	ReadCipher                    string         `json:"read_cipher,omitempty"`
+	WriteCipher                   string         `json:"write_cipher,omitempty"`
+	Checked                       bool           `json:"checked"`
+	Reachable                     bool           `json:"reachable"`
+	Banner                        string         `json:"banner,omitempty"`
+	NegotiatedKEX                 string         `json:"negotiated_kex,omitempty"`
+	IsPQKEX                       bool           `json:"is_pq_kex"`
+	ClassicalFallbackOK           bool           `json:"classical_fallback_ok"`
+	HostKeyAlgorithm              string         `json:"host_key_algorithm,omitempty"`
+	IsPQHostKey                   bool           `json:"is_pq_host_key"`
+	AdvertisedKEX                 []string       `json:"advertised_kex,omitempty"`
+	AdvertisedHostKeys            []string       `json:"advertised_host_keys,omitempty"`
+	LegacyExperimentalDrafts      []string       `json:"legacy_experimental_drafts,omitempty"`
+	WeakAlgorithms                []string       `json:"weak_algorithms,omitempty"`
+	LatencyMs                     int64          `json:"latency_ms,omitempty"`
+	Error                         string         `json:"error,omitempty"`
 }
 
 type OIDCResult struct {
@@ -268,6 +298,6 @@ type Finding struct {
 }
 
 type ComplianceVerdict struct {
-	Status  string `json:"status"` // aligned, interim, inconclusive, action_required
+	Status  string `json:"status"` // aligned, interim, incomplete, inconclusive, action_required
 	Summary string `json:"summary"`
 }

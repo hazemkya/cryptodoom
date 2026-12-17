@@ -62,6 +62,7 @@ func Check(ctx context.Context, req Request) (*Report, error) {
 		ResolvedIPs:   ipStrings,
 	}
 
+	defer assessNCA(report)
 	if resolveErr != nil {
 		report.TLS = TLSResult{
 			OfferedPQGroup: "X25519MLKEM768 (0x11EC)",

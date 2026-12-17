@@ -46,7 +46,7 @@ func TestComplianceProfilesDoNotOverstatePolicy(t *testing.T) {
 		scoreReport(r)
 		for _, f := range r.Findings {
 			if f.ID == "tls-non-browser-default-pq" {
-				if strings.Contains(f.Detail, "FIPS/CNSA") || !strings.Contains(f.Detail, "only the ML-KEM-1024 group is relevant to CNSA 2.0") {
+				if strings.Contains(f.Detail, "CNSA") || !strings.Contains(f.Detail, "NIST-curve hybrid") {
 					t.Fatalf("unexpected detail %q", f.Detail)
 				}
 				return

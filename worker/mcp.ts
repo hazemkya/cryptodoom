@@ -2,8 +2,12 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { formatReportMarkdown } from "./markdown.ts";
+import { ncaOption, reportView, staleAssessment } from "./nca.ts";
 import type { Env, ProbeReport } from "./types.ts";
 import { normalizeGuidePath, validatePublicHost, validatePublicSSHTarget } from "./validation.ts";
+
+const refreshOption = z.boolean().optional().default(false)
+  .describe("Bypass the shared cache and run a fresh check. Results are cached for five minutes, or 60 seconds for incomplete TLS or SSH handshakes.");
 
 export interface CheckRunner {
   (opts: { host: string; includeSSH: boolean; refresh: boolean }): Promise<
@@ -17,6 +21,17 @@ export interface SSHCheckRunner {
     | { ok: true; report: ProbeReport; cached: boolean }
     | { ok: false; status: number; detail: string }
   >;
+}
+
+function toolOutput(report: ProbeReport, target: z.infer<typeof ncaOption>) {
+  const view = reportView(report, target);
+  if (!view) return { isError: true, content: [{ type: "text" as const, text: staleAssessment }] };
+  return {
+    content: [
+      { type: "text" as const, text: formatReportMarkdown(view) },
+      { type: "text" as const, text: JSON.stringify(view, null, 2) },
+    ],
+  };
 }
 
 export function buildMcpHandler(
@@ -39,19 +54,16 @@ export function buildMcpHandler(
             "Check a public domain's post-quantum cryptography readiness (TLS 1.3 ML-KEM hybrids, classical fallback, TLS 1.0/1.1 & static RSA hygiene, certificate chain & Chrome/Edge 15 March 2027 P-256 CA cutoff, HTTP/3 QUIC, Email MX STARTTLS, OIDC/JWKS, DNSSEC, and optional port-22 SSH KEX).",
           inputSchema: z.object({
             host: z.string().describe("Public DNS hostname to check (for example cloudflare.com)."),
+            nca: ncaOption,
             include_ssh: z
               .boolean()
               .optional()
               .default(false)
               .describe("Opt in to pre-auth SSH key-exchange probing on port 22."),
-            refresh: z
-              .boolean()
-              .optional()
-              .default(false)
-              .describe("Bypass the shared result cache (5 minutes for reachable hosts, 60 seconds for unreachable ones) and run a fresh probe."),
+            refresh: refreshOption,
           }),
         },
-        async ({ host, include_ssh, refresh }) => {
+        async ({ host, include_ssh, refresh, nca }) => {
           const valid = validatePublicHost(host);
           if (!valid.ok) {
             return {
@@ -72,13 +84,7 @@ export function buildMcpHandler(
             };
           }
 
-          const md = formatReportMarkdown(res.report);
-          return {
-            content: [
-              { type: "text", text: md },
-              { type: "text", text: JSON.stringify(res.report, null, 2) },
-            ],
-          };
+          return toolOutput(res.report, nca);
         },
       );
 
@@ -89,6 +95,7 @@ export function buildMcpHandler(
             description:
               "Check a standalone public SSH host, IP address, or host:port for post-quantum readiness (RFC 10042 mlkem768x25519-sha256 key exchange, classical KEX fallback, host key algorithms, deprecated OpenSSH 10.4-10.5 @openssh.com drafts, and weak SHA-1/DSA algorithms). Supports ports 22, 443, and 1024-65535.",
             inputSchema: z.object({
+              nca: ncaOption,
               target: z
                 .string()
                 .describe("Public SSH hostname, public IPv4/IPv6, host:port, or ssh:// URL (for example github.com or ssh.example.com:2222)."),
@@ -97,14 +104,10 @@ export function buildMcpHandler(
                 .int()
                 .optional()
                 .describe("Optional SSH port override (22, 443, or 1024-65535). Defaults to 22 or the port embedded in target."),
-              refresh: z
-                .boolean()
-                .optional()
-                .default(false)
-                .describe("Bypass the shared result cache (5 minutes for reachable hosts, 60 seconds for unreachable ones) and run a fresh SSH handshake."),
+              refresh: refreshOption,
             }),
           },
-          async ({ target, port, refresh }) => {
+          async ({ target, port, refresh, nca }) => {
             const valid = validatePublicSSHTarget(target, port);
             if (!valid.ok) {
               return {
@@ -125,13 +128,7 @@ export function buildMcpHandler(
               };
             }
 
-            const md = formatReportMarkdown(res.report);
-            return {
-              content: [
-                { type: "text", text: md },
-                { type: "text", text: JSON.stringify(res.report, null, 2) },
-              ],
-            };
+            return toolOutput(res.report, nca);
           },
         );
       }
@@ -165,7 +162,7 @@ export function buildMcpHandler(
             path: z
               .string()
               .default("/llms.txt")
-              .describe("Guide path or slug, e.g. /llms.txt, inventory, go-tls-mlkem, or openssl-tls-mlkem."),
+              .describe("Guide path or slug, e.g. /llms.txt, inventory, nca, go-tls-mlkem, or openssl-tls-mlkem."),
           }),
         },
         async ({ path }) => {

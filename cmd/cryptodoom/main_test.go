@@ -20,6 +20,14 @@ func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errOut.String()
 }
 
+func TestBannerOnlySSHText(t *testing.T) {
+	var out bytes.Buffer
+	writeText(&out, &probe.Report{Mode: "ssh", StatusLabel: "Incomplete", SSH: &probe.SSHResult{Reachable: true, Banner: "SSH-2.0-sample"}})
+	if !strings.Contains(out.String(), "key exchange incomplete") || strings.Contains(out.String(), "grade") || strings.Contains(out.String(), "fallback=false") {
+		t.Fatal(out.String())
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	cases := []struct {
 		args []string
@@ -32,6 +40,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"check", "example.com", "--port", "8443"}, "needs --allow-private"},
 		{[]string{"check", "example.com:8443"}, "needs --allow-private"},
 		{[]string{"check", "example.com", "--bogus"}, "flag provided but not defined"},
+		{[]string{"ssh", "example.com", "--nca", "basic"}, "--nca expects"},
 	}
 	for _, c := range cases {
 		code, _, stderr := runCLI(t, c.args...)
@@ -76,6 +85,21 @@ func TestCheckLocalTLSServer(t *testing.T) {
 	}
 	if rep.HTTP3 != nil || rep.OIDC != nil {
 		t.Fatalf("--no-http3/--no-oidc ignored: http3=%+v oidc=%+v", rep.HTTP3, rep.OIDC)
+	}
+
+	code, stdout, stderr = runCLI(t, "check", addr, "--allow-private", "--no-http3", "--no-oidc", "--nca", "advanced", "--json")
+	var view struct {
+		Target string              `json:"nca_target"`
+		NCA    probe.NCAAssessment `json:"nca"`
+	}
+	if code != 0 || json.Unmarshal([]byte(stdout), &view) != nil || view.Target != "advanced" ||
+		len(view.NCA.Checks) == 0 || strings.Contains(stdout, "fix_goal") {
+		t.Fatalf("NCA view: exit %d, stderr %q, %s", code, stderr, stdout)
+	}
+	var text bytes.Buffer
+	writeNCA(&text, &rep, "both", false)
+	if !strings.Contains(text.String(), "moderate fail / advanced fail") || strings.Contains(text.String(), "  grade "+rep.Grade+" (") {
+		t.Fatal(text.String())
 	}
 
 	code, stdout, _ = runCLI(t, "check", "--allow-private", "--no-http3", "--no-oidc", addr)

@@ -153,6 +153,7 @@ func probeSSH(ctx context.Context, guard *netGuard, host string, port int) *SSHR
 
 	res.Reachable = true
 	res.NegotiatedKEX = negAlgos.KeyExchange
+	res.ReadCipher, res.WriteCipher = negAlgos.Read.Cipher, negAlgos.Write.Cipher
 	res.HostKeyAlgorithm = negAlgos.HostKey
 	res.IsPQKEX = isPQSSHKEX(res.NegotiatedKEX)
 	res.IsPQHostKey = isPQSSHHostKey(res.HostKeyAlgorithm)
@@ -179,8 +180,13 @@ func probeSSH(ctx context.Context, guard *netGuard, host string, port int) *SSHR
 		ssh.KeyExchangeECDHP384,
 		ssh.KeyExchangeDH14SHA256,
 	}
-	_, _, _, _, clOK, _ := runSSHPreAuthHandshake(ctx, dialer, addr, classicalKEX, 3500*time.Millisecond)
-	res.ClassicalFallbackOK = clOK
+	_, _, _, fallback, clOK, clErr := runSSHPreAuthHandshake(ctx, dialer, addr, classicalKEX, 3500*time.Millisecond)
+	res.ClassicalFallbackOK = clOK && fallback.KeyExchange != ""
+	if res.ClassicalFallbackOK {
+		res.ClassicalFallback = &SSHAlgorithms{fallback.KeyExchange, fallback.HostKey, fallback.Read.Cipher, fallback.Write.Cipher}
+	} else {
+		res.ClassicalFallbackInconclusive = clOK || isTimeoutErr(clErr) || ctx.Err() != nil
+	}
 
 	return res
 }
@@ -250,6 +256,9 @@ func runSSHPreAuthHandshake(
 
 	if authSawAlgos || errors.Is(connErr, errSSHProbeDone) || (connErr == nil && fallbackHostKey != "") {
 		return banner, advKEX, advHostKeys, negotiated, true, nil
+	}
+	if pctx.Err() != nil {
+		connErr = pctx.Err()
 	}
 	return banner, advKEX, advHostKeys, negotiated, false, connErr
 }
@@ -323,6 +332,7 @@ func CheckSSH(ctx context.Context, req Request) (*Report, error) {
 		},
 	}
 
+	defer assessNCA(report)
 	if resolveErr != nil {
 		report.SSH = &SSHResult{
 			Checked: true,
@@ -340,6 +350,20 @@ func CheckSSH(ctx context.Context, req Request) (*Report, error) {
 	return report, nil
 }
 
+func sshIncompleteFinding(s *SSHResult) Finding {
+	if s.NegotiatedKEX != "" {
+		return Finding{
+			ID: "ssh-fallback-incomplete", Severity: "info", Label: "Inconclusive", Impact: "SSH",
+			Title: "Classical SSH fallback is unconfirmed", Detail: "Retry the fallback check before changing algorithms.",
+		}
+	}
+	return Finding{
+		ID: "ssh-incomplete", Severity: "info", Label: "Inconclusive", Impact: "Not scored",
+		Title:  "SSH key exchange did not complete",
+		Detail: "Confirm reachability and repeat the handshake before assessing algorithms or fallback.",
+	}
+}
+
 func scoreSSHReport(r *Report, targetDisplay string) {
 	s := r.SSH
 	if s == nil {
@@ -353,10 +377,23 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		capF         bool
 		kexNotes     []string
 		hostKeyNotes []string
-		findings     []Finding
+		findings     = []Finding{}
 		fixActions   []string
 	)
 
+	if s.Reachable && s.NegotiatedKEX == "" {
+		r.Status, r.StatusLabel, r.Tone = "incomplete", "Incomplete", "warn"
+		r.Grade, r.Score = "", 0
+		r.Verdict = fmt.Sprintf("SSH responded on %s. Key exchange did not complete, so no grade is available.", targetDisplay)
+		r.FixGoal = "check why SSH key exchange did not complete and retry before changing algorithms"
+		r.Breakdown = ScoreBreakdown{
+			TrafficEncryption: ScorePart{Label: "Key exchange", Max: 60, Detail: "Key exchange unconfirmed."},
+			CertificateChain:  ScorePart{Label: "Host keys and hygiene", Max: 40, Detail: "Host key and fallback unconfirmed."},
+		}
+		r.Findings = []Finding{sshIncompleteFinding(s)}
+		r.ComplianceProfiles = buildSSHComplianceProfiles(r)
+		return
+	}
 	if !s.Reachable {
 		r.Score = 0
 		r.Grade = "F"
@@ -364,7 +401,7 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		r.StatusLabel = "Unreachable"
 		r.Tone = "fail"
 		r.Verdict = fmt.Sprintf("Could not complete an SSH handshake on %s (%s).", targetDisplay, nonEmpty(s.Error, "connection failed"))
-		r.FixGoal = fmt.Sprintf("verify SSH reachability on %s and configure OpenSSH 10.6 with RFC 10042 mlkem768x25519-sha256", targetDisplay)
+		r.FixGoal = "verify SSH reachability and retry before changing algorithms"
 		r.Breakdown = ScoreBreakdown{
 			TrafficEncryption: ScorePart{
 				Label:  "Key exchange",
@@ -428,7 +465,11 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		fixActions = append(fixActions, "enable RFC 10042 mlkem768x25519-sha256 SSH key exchange")
 	}
 
-	if s.ClassicalFallbackOK {
+	if s.ClassicalFallbackInconclusive {
+		findings = append(findings, sshIncompleteFinding(s))
+		kexNotes = append(kexNotes, "classical fallback unconfirmed")
+		fixActions = append(fixActions, "repeat the inconclusive SSH fallback check")
+	} else if s.ClassicalFallbackOK {
 		kexScore += 10
 		kexNotes = append(kexNotes, "classical fallback OK")
 	} else {
@@ -554,18 +595,22 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		},
 	}
 	r.Findings = findings
+	r.ComplianceProfiles = buildSSHComplianceProfiles(r)
 
 	switch {
-	case grade == "A+" || grade == "A":
+	case s.ClassicalFallbackInconclusive && s.IsPQKEX && !capF:
+		r.Status, r.StatusLabel, r.Tone = "incomplete", "Incomplete", "warn"
+		r.Verdict = fmt.Sprintf("SSH on %s negotiated %s. Classical fallback is unconfirmed.", targetDisplay, s.NegotiatedKEX)
+	case (grade == "A+" || grade == "A") && r.ComplianceProfiles["commercial_nist"].Status == "aligned":
 		r.Status = "ready"
 		r.StatusLabel = "Ready"
 		r.Tone = "pass"
 		r.Verdict = fmt.Sprintf("SSH on %s negotiates %s with %s host key and classical fallback.", targetDisplay, s.NegotiatedKEX, nonEmpty(s.HostKeyAlgorithm, "modern"))
-	case grade == "B" || grade == "C":
+	case grade == "A" || grade == "B" || grade == "C":
 		r.Status = "partial"
 		r.StatusLabel = "Partial"
 		r.Tone = "warn"
-		r.Verdict = fmt.Sprintf("SSH on %s negotiates %s, but legacy or experimental algorithms reduced the score to %d/100.", targetDisplay, nonEmpty(s.NegotiatedKEX, "classical KEX"), total)
+		r.Verdict = fmt.Sprintf("SSH on %s negotiated %s. Review the remaining findings.", targetDisplay, s.NegotiatedKEX)
 	case !s.IsPQKEX:
 		r.Status = "vulnerable"
 		r.StatusLabel = "Vulnerable"
@@ -584,7 +629,6 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		r.FixGoal = "audit internal SSH bastions, user keys, and OpenSSH 10.6 ssh-mldsa44-ed25519 host key rollout (RFC 10042 key exchange already passes)"
 	}
 
-	r.ComplianceProfiles = buildSSHComplianceProfiles(r)
 }
 
 func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
@@ -599,6 +643,12 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 		return profiles
 	}
 
+	if s.NegotiatedKEX == "" {
+		for _, name := range []string{"commercial_nist", "eu_uk_au", "us_cnsa2"} {
+			profiles[name] = ComplianceVerdict{Status: "inconclusive", Summary: "SSH key exchange did not complete. Retry before evaluating the algorithms."}
+		}
+		return profiles
+	}
 	cleanHygiene := len(s.WeakAlgorithms) == 0 && len(s.LegacyExperimentalDrafts) == 0 && s.ClassicalFallbackOK
 	if isMLKEMSSHKEX(s.NegotiatedKEX) && cleanHygiene {
 		profiles["commercial_nist"] = ComplianceVerdict{
@@ -670,6 +720,15 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	}
 
 	noWeak := len(s.WeakAlgorithms) == 0
+	if s.ClassicalFallbackInconclusive && noWeak && len(s.LegacyExperimentalDrafts) == 0 {
+		v := ComplianceVerdict{Status: "inconclusive", Summary: "Classical SSH fallback is unconfirmed. Repeat the check."}
+		if isMLKEMSSHKEX(s.NegotiatedKEX) {
+			profiles["commercial_nist"] = v
+		}
+		if pqKEX {
+			profiles["eu_uk_au"] = v
+		}
+	}
 	switch {
 	case !pqKEX:
 		profiles["us_cnsa2"] = ComplianceVerdict{

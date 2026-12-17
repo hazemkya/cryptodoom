@@ -24,9 +24,17 @@ func probeDNSSEC(ctx context.Context, host string, port int) *DNSSECResult {
 
 	fqdn := dns.Fqdn(host)
 	zoneApex := fqdn
+	lookup := func(name string, typ uint16) *dns.Msg {
+		msg, err := dnsExchangeDO(ctx, client, name, typ)
+		if err != nil || msg == nil || msg.Truncated || msg.Rcode != dns.RcodeSuccess {
+			res.Error = "DNSSEC lookup incomplete"
+			return nil
+		}
+		return msg
+	}
 
 	// 1. Query DNSKEY on host; for subdomains (NODATA), follow the Authority SOA owner name to the zone apex.
-	if msg, err := dnsExchangeDO(ctx, client, fqdn, dns.TypeDNSKEY); err == nil && msg != nil {
+	if msg := lookup(fqdn, dns.TypeDNSKEY); msg != nil {
 		algSet := make(map[string]struct{})
 		for _, rr := range msg.Answer {
 			if dk, ok := rr.(*dns.DNSKEY); ok {
@@ -46,7 +54,7 @@ func probeDNSSEC(ctx context.Context, host string, port int) *DNSSECResult {
 				}
 			}
 			if !strings.EqualFold(zoneApex, fqdn) {
-				if apexMsg, aerr := dnsExchangeDO(ctx, client, zoneApex, dns.TypeDNSKEY); aerr == nil && apexMsg != nil {
+				if apexMsg := lookup(zoneApex, dns.TypeDNSKEY); apexMsg != nil {
 					for _, rr := range apexMsg.Answer {
 						if dk, ok := rr.(*dns.DNSKEY); ok {
 							res.Signed = true
@@ -63,7 +71,7 @@ func probeDNSSEC(ctx context.Context, host string, port int) *DNSSECResult {
 	}
 
 	// 2. Query DS record at the zone apex (confirms parent delegation signer).
-	if msg, err := dnsExchangeDO(ctx, client, zoneApex, dns.TypeDS); err == nil && msg != nil {
+	if msg := lookup(zoneApex, dns.TypeDS); msg != nil {
 		dsSet := make(map[string]struct{})
 		for _, rr := range msg.Answer {
 			if ds, ok := rr.(*dns.DS); ok {

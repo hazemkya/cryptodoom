@@ -1,3 +1,5 @@
+import { ncaMarkdown } from "../public/js/nca.js";
+import type { ReportView } from "./nca.ts";
 import type { ProbeReport } from "./types.ts";
 
 function cleanInline(s: string | undefined, maxLen = 240): string {
@@ -5,150 +7,151 @@ function cleanInline(s: string | undefined, maxLen = 240): string {
   return s.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim().slice(0, maxLen);
 }
 
-/**
- * Formats a ProbeReport into concise, agent-ready Markdown for Accept: text/markdown
- * and MCP tool outputs.
- */
-export function formatReportMarkdown(r: ProbeReport): string {
-  if (r.mode === "ssh") {
-    return formatSSHReportMarkdown(r);
+function tlsAlgorithms(handshake: ProbeReport["tls"]["classical_tls12"]) {
+  return handshake ? ` (${cleanInline(handshake.negotiated_group, 48)}, ${cleanInline(handshake.cipher_suite, 80)})` : "";
+}
+
+/** The HTTP API and MCP share this summary, including how they represent missing observations. */
+export function formatReportMarkdown(r: ReportView): string {
+  if ("nca_target" in r) return ncaMarkdown(r);
+  const ssh = r.mode === "ssh";
+  const host = cleanInline(r.host, 253);
+  const target = r.port && r.port !== (ssh ? 22 : 443) ? `${host.includes(":") ? `[${host}]` : host}:${r.port}` : host;
+  const lines = [
+    `# Post-Quantum ${ssh ? "SSH" : "Readiness"} Check: ${target}`,
+    "",
+    r.grade
+      ? `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100), ${cleanInline(r.status_label, 60)}`
+      : `- **Status:** ${cleanInline(r.status_label, 60)} (ungraded)`,
+    `- **Verdict:** ${cleanInline(r.verdict, 320)}`,
+    `- **Checked at:** ${cleanInline(r.checked_at, 40)} (${r.duration_ms} ms)`,
+  ];
+
+  if (r.grade) {
+    const { traffic_encryption, certificate_chain } = r.breakdown;
+    for (const [part, label] of [
+      [traffic_encryption, ssh ? "Key exchange" : "Traffic encryption"],
+      [certificate_chain, ssh ? "Host keys and hygiene" : "Certificate chain"],
+    ] as const) {
+      lines.push(`- **${cleanInline(part.label, 40) || label}:** ${part.score} / ${part.max}. ${cleanInline(part.detail, 320)}`);
+    }
   }
 
-  // Checks that timed out twice carry no information; say so instead of printing their default.
-  const timedOut = new Set(r.tls.inconclusive_checks ?? []);
+  if (!ssh) appendWebSummary(lines, r);
+  if (ssh || r.ssh?.checked) appendSSHSummary(lines, r.ssh, ssh ? r.port : 22);
+
+  if (r.findings?.length) {
+    lines.push("", "## Findings", "");
+    for (const f of r.findings) {
+      lines.push(`- **[${cleanInline(f.label, 32).toUpperCase()} | ${cleanInline(f.impact, 32)}] ${cleanInline(f.title, 180)}:** ${cleanInline(f.detail, 400)}`);
+    }
+  }
+
+  if (r.openssl_verify_commands?.length) {
+    lines.push("", `## Independent ${ssh ? "OpenSSH 10.0+" : "OpenSSL 3.5+"} Verification`, "", "```sh", ...r.openssl_verify_commands.map((cmd) => cleanInline(cmd, 240)), "```");
+  }
+
+  const guide = ssh ? " and https://cryptodoom.hazem.sa/guides/ssh-openssh-and-libs-pqc.md" : "";
+  lines.push(
+    "",
+    "## Recommended Agent Action",
+    "",
+    `Read https://cryptodoom.hazem.sa/llms.txt${guide}, then ${cleanInline(r.fix_goal, 300)} on ${target}.`,
+    "",
+    "For Saudi NCS-2:2026 use `nca=moderate`, `nca=advanced` or `nca=both`.",
+    "",
+  );
+  return lines.join("\n");
+}
+
+function appendWebSummary(lines: string[], r: ProbeReport) {
+  const tls = r.tls;
+  const timedOut = new Set(tls.inconclusive_checks ?? []);
   const state = (id: string, yes: boolean, yesText: string, noText: string) =>
     timedOut.has(id) ? "UNKNOWN (timed out)" : yes ? yesText : noText;
 
-  const lines: string[] = [
-    `# Post-Quantum Readiness Check: ${cleanInline(r.host)}`,
-    "",
-    `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100), ${cleanInline(r.status_label, 60)}`,
-    `- **Verdict:** ${cleanInline(r.verdict, 320)}`,
-    `- **Checked at:** ${cleanInline(r.checked_at, 40)} (${r.duration_ms} ms)`,
-    `- **Traffic encryption:** ${r.breakdown.traffic_encryption.score} / ${r.breakdown.traffic_encryption.max}. ${cleanInline(r.breakdown.traffic_encryption.detail, 320)}`,
-    `- **Certificate chain:** ${r.breakdown.certificate_chain.score} / ${r.breakdown.certificate_chain.max}. ${cleanInline(r.breakdown.certificate_chain.detail, 320)}`,
-    "",
-    "## TLS 1.3 & Protocol Summary",
-    "",
-    `- **Protocol / Cipher:** ${cleanInline(r.tls.protocol, 32) || "unreachable"} / ${cleanInline(r.tls.cipher_suite, 80) || "n/a"}`,
-    `- **Negotiated group:** ${cleanInline(r.tls.negotiated_group, 48) || "none"} ${r.tls.negotiated_group_id ? `(${cleanInline(r.tls.negotiated_group_id, 16)})` : ""}`.trim(),
-    `- **Classical TLS 1.3 fallback:** ${state("classical_tls13_fallback", r.tls.classical_tls13_fallback_ok, "OK", "FAILED")}`,
-    `- **Legacy hygiene:** TLS 1.0=${state("tls10", r.tls.tls10_accepted, "ACCEPTED", "off")}, TLS 1.1=${state("tls11", r.tls.tls11_accepted, "ACCEPTED", "off")}, Static RSA=${state("static_rsa", r.tls.static_rsa_accepted, "ACCEPTED", "off")}, Middlebox MTU drop=${state("pq_clienthello_drop", r.tls.middlebox_mtu_drop, "DETECTED", "no")}`,
-  ];
-
-  if (timedOut.size > 0) {
+  lines.push("", "## TLS & Protocol Summary", "");
+  if (!tls.reachable) {
+    lines.push("- **TLS:** No completed handshake. Fallback and legacy protocol checks are unconfirmed.");
+  } else {
     lines.push(
-      `- **Not confirmed (timed out twice, not scored):** ${[...timedOut].map((id) => cleanInline(id, 48)).join(", ")}. Re-run with refresh=true.`,
+      `- **Protocol / Cipher:** ${cleanInline(tls.protocol, 32) || "unknown"} / ${cleanInline(tls.cipher_suite, 80) || "n/a"}`,
+      `- **${tls.used_classical_fallback ? "Fallback group (default failed)" : "Negotiated group"}:** ${cleanInline(tls.negotiated_group, 48) || "none"} ${tls.negotiated_group_id ? `(${cleanInline(tls.negotiated_group_id, 16)})` : ""}`.trim(),
+      `- **Classical TLS 1.3 fallback:** ${state("classical_tls13_fallback", tls.classical_tls13_fallback_ok, "OK" + tlsAlgorithms(tls.classical_tls13_fallback), "FAILED")}`,
+      `- **Legacy hygiene:** TLS 1.0=${state("tls10", tls.tls10_accepted, "ACCEPTED", "off")}, TLS 1.1=${state("tls11", tls.tls11_accepted, "ACCEPTED", "off")}, Static RSA=${state("static_rsa", tls.static_rsa_accepted, "ACCEPTED", "off")}, Middlebox MTU drop=${state("pq_clienthello_drop", tls.middlebox_mtu_drop, "DETECTED", "no")}`,
     );
-  }
-
-  if (r.tls.cdn_edge_only && r.tls.edge_provider) {
-    lines.push(`- **CDN edge caveat:** ${cleanInline(r.tls.edge_provider, 60)} edge detected. Verify origin and internal services separately.`);
-  }
-
-  if (r.http3?.advertised) {
-    lines.push(
-      `- **HTTP/3 (QUIC):** reachable=${r.http3.reachable}, group=${cleanInline(r.http3.negotiated_group, 48) || "none"}, pq=${r.http3.is_pq_hybrid}, classical_fallback=${r.http3.classical_fallback_ok}`,
-    );
-  }
-  if (r.email_mx?.checked && r.email_mx.hosts && r.email_mx.hosts.length > 0) {
-    const summary = r.email_mx.hosts
-      .map((h) => `${cleanInline(h.host, 120)} (STARTTLS=${h.starttls}, group=${cleanInline(h.negotiated_group, 48) || "none"}, pq=${h.is_pq_hybrid})`)
-      .join("; ");
-    lines.push(`- **Email MX:** ${summary}${r.email_mx.mta_sts_found ? ` | MTA-STS: ${cleanInline(r.email_mx.mta_sts_mode, 20)}` : ""}`);
-  }
-  if (r.ssh?.checked) {
-    lines.push(
-      `- **SSH (port 22):** reachable=${r.ssh.reachable}, kex=${cleanInline(r.ssh.negotiated_kex, 64) || "none"}, pq_kex=${r.ssh.is_pq_kex}, host_key=${cleanInline(r.ssh.host_key_algorithm, 64) || "none"}, classical_fallback=${r.ssh.classical_fallback_ok}`,
-    );
-  }
-  if (r.oidc?.discovered) {
-    lines.push(
-      `- **OIDC / JWKS:** ${cleanInline(r.oidc.jwks_uri, 240)} | pq_jwk=${r.oidc.has_pq_jwk} | algorithms=${(r.oidc.key_algorithms ?? []).map((a) => cleanInline(a, 60)).join(", ") || "none"}`,
-    );
-  }
-  if (r.dnssec?.checked) {
-    lines.push(
-      `- **DNSSEC:** signed=${r.dnssec.signed}, validated_ad=${r.dnssec.validated_ad}, algorithms=${(r.dnssec.algorithms ?? []).map((a) => cleanInline(a, 48)).join(", ") || "none"}, tlsa_pins=${r.dnssec.has_tlsa_pins}`,
-    );
-  }
-
-  if (r.findings.length > 0) {
-    lines.push("", "## Findings", "");
-    for (const f of r.findings) {
-      lines.push(`- **[${cleanInline(f.label, 32).toUpperCase()} | ${cleanInline(f.impact, 32)}] ${cleanInline(f.title, 180)}:** ${cleanInline(f.detail, 400)}`);
+    if (tls.classical_tls12 && !timedOut.has("classical_tls12")) {
+      lines.push(`- **Classical TLS 1.2:** Accepted${tlsAlgorithms(tls.classical_tls12)}`);
     }
   }
 
-  if (r.openssl_verify_commands.length > 0) {
-    lines.push("", "## Independent OpenSSL 3.5+ Verification", "", "```sh", ...r.openssl_verify_commands.map((cmd) => cleanInline(cmd, 240)), "```");
+  if (timedOut.size) {
+    lines.push(`- **Unconfirmed checks (timed out):** ${[...timedOut].map((id) => cleanInline(id, 48)).join(", ")}. Re-run with refresh=true.`);
+  }
+  if (tls.cdn_edge_only && tls.edge_provider) {
+    lines.push(`- **CDN edge caveat:** ${cleanInline(tls.edge_provider, 60)} edge detected. Verify origin and internal services separately.`);
   }
 
-  lines.push(
-    "",
-    "## Recommended Agent Action",
-    "",
-    `Read https://cryptodoom.hazem.sa/llms.txt and ${cleanInline(r.fix_goal, 300)} on ${cleanInline(r.host, 253)}.`,
-  );
-
-  return lines.join("\n") + "\n";
+  const { http3, email_mx, oidc, dnssec } = r;
+  if (http3?.advertised) {
+    const fallback = http3.classical_fallback_inconclusive ? "unknown" : `${http3.classical_fallback_ok}${tlsAlgorithms(http3.classical_fallback)}`;
+    lines.push(http3.reachable
+      ? `- **HTTP/3 (QUIC):** ${http3.error ? "default unconfirmed, fallback " : ""}group=${cleanInline(http3.negotiated_group, 48) || "none"}, pq=${http3.is_pq_hybrid}, classical_fallback=${fallback}`
+      : "- **HTTP/3 (QUIC):** Handshake unconfirmed.");
+  }
+  if (email_mx?.error) {
+    lines.push("- **Email MX:** Lookup unconfirmed.");
+  } else if (email_mx?.hosts?.length) {
+    const summary = email_mx.hosts.map((h) => {
+      const host = cleanInline(h.host, 120);
+      if (h.error || !h.reachable) return `${host} (STARTTLS unconfirmed)`;
+      if (!h.starttls) return `${host} (STARTTLS not offered)`;
+      return `${host} (STARTTLS=true, group=${cleanInline(h.negotiated_group, 48) || "none"}, pq=${h.is_pq_hybrid})`;
+    });
+    lines.push(`- **Email MX:** ${summary.join("; ")}${email_mx.mta_sts_found ? ` | MTA-STS: ${cleanInline(email_mx.mta_sts_mode, 20)}` : ""}`);
+  }
+  if (oidc?.error || (oidc?.discovered && !oidc.key_algorithms?.length)) {
+    lines.push("- **OIDC / JWKS:** Signing keys unconfirmed.");
+  } else if (oidc?.discovered) {
+    lines.push(`- **OIDC / JWKS:** ${cleanInline(oidc.jwks_uri)} | pq_jwk=${oidc.has_pq_jwk} | algorithms=${oidc.key_algorithms?.map((a) => cleanInline(a, 60)).join(", ")}`);
+  }
+  if (dnssec?.checked) {
+    lines.push(dnssec.error
+      ? "- **DNSSEC:** Lookup unconfirmed."
+      : `- **DNSSEC:** signed=${dnssec.signed}, validated_ad=${dnssec.validated_ad}, algorithms=${(dnssec.algorithms ?? []).map((a) => cleanInline(a, 48)).join(", ") || "none"}, tlsa_pins=${dnssec.has_tlsa_pins}`);
+  }
 }
 
-function formatSSHReportMarkdown(r: ProbeReport): string {
-  const targetDisplay = r.port && r.port !== 22 ? `${cleanInline(r.host)}:${r.port}` : cleanInline(r.host);
-  const s = r.ssh;
-  const kexLabel = cleanInline(r.breakdown.traffic_encryption.label, 40) || "Key exchange";
-  const hostKeyLabel = cleanInline(r.breakdown.certificate_chain.label, 40) || "Host keys and hygiene";
-
-  const lines: string[] = [
-    `# Post-Quantum SSH Check: ${targetDisplay}`,
-    "",
-    `- **Grade:** ${cleanInline(r.grade, 8)} (${r.score} / 100), ${cleanInline(r.status_label, 60)}`,
-    `- **Verdict:** ${cleanInline(r.verdict, 320)}`,
-    `- **Checked at:** ${cleanInline(r.checked_at, 40)} (${r.duration_ms} ms)`,
-    `- **${kexLabel}:** ${r.breakdown.traffic_encryption.score} / ${r.breakdown.traffic_encryption.max}. ${cleanInline(r.breakdown.traffic_encryption.detail, 320)}`,
-    `- **${hostKeyLabel}:** ${r.breakdown.certificate_chain.score} / ${r.breakdown.certificate_chain.max}. ${cleanInline(r.breakdown.certificate_chain.detail, 320)}`,
-    "",
-    "## SSH Handshake Summary",
-    "",
-    `- **Target:** ${cleanInline(r.host)} (port ${r.port || 22})`,
-    `- **Reachable:** ${s?.reachable ? "yes" : "no"}${s?.error ? ` (${cleanInline(s.error, 160)})` : ""}`,
-    `- **Banner:** ${cleanInline(s?.banner, 120) || "n/a"}`,
-    `- **Negotiated KEX:** ${cleanInline(s?.negotiated_kex, 80) || "none"} (pq=${Boolean(s?.is_pq_kex)})`,
-    `- **Host key algorithm:** ${cleanInline(s?.host_key_algorithm, 80) || "none"} (pq=${Boolean(s?.is_pq_host_key)})`,
-    `- **Classical KEX fallback:** ${s?.classical_fallback_ok ? "OK" : "FAILED"}`,
-  ];
-
-  if (s?.advertised_kex && s.advertised_kex.length > 0) {
-    lines.push(`- **Advertised KEX:** ${s.advertised_kex.map((a) => cleanInline(a, 64)).join(", ")}`);
-  }
-  if (s?.advertised_host_keys && s.advertised_host_keys.length > 0) {
-    lines.push(`- **Advertised host keys:** ${s.advertised_host_keys.map((a) => cleanInline(a, 64)).join(", ")}`);
-  }
-  if (s?.weak_algorithms && s.weak_algorithms.length > 0) {
-    lines.push(`- **Weak algorithms:** ${s.weak_algorithms.map((a) => cleanInline(a, 64)).join(", ")}`);
-  }
-  if (s?.legacy_experimental_drafts && s.legacy_experimental_drafts.length > 0) {
-    lines.push(`- **Deprecated experimental drafts:** ${s.legacy_experimental_drafts.map((a) => cleanInline(a, 64)).join(", ")}`);
-  }
-
-  if (r.findings.length > 0) {
-    lines.push("", "## Findings", "");
-    for (const f of r.findings) {
-      lines.push(`- **[${cleanInline(f.label, 32).toUpperCase()} | ${cleanInline(f.impact, 32)}] ${cleanInline(f.title, 180)}:** ${cleanInline(f.detail, 400)}`);
-    }
-  }
-
-  if (r.openssl_verify_commands.length > 0) {
-    lines.push("", "## Independent OpenSSH 10.0+ Verification", "", "```sh", ...r.openssl_verify_commands.map((cmd) => cleanInline(cmd, 240)), "```");
-  }
-
+function appendSSHSummary(lines: string[], s: ProbeReport["ssh"], port: number) {
   lines.push(
     "",
-    "## Recommended Agent Action",
+    `## SSH Handshake Summary (port ${port})`,
     "",
-    `Read https://cryptodoom.hazem.sa/llms.txt and https://cryptodoom.hazem.sa/guides/ssh-openssh-and-libs-pqc.md, then ${cleanInline(r.fix_goal, 300)} on ${targetDisplay}.`,
+    `- **Reachable:** ${s?.reachable ? "yes" : "no"}${s?.error ? ` (${cleanInline(s.error, 160)})` : ""}`,
+    `- **Banner:** ${cleanInline(s?.banner, 120) || "n/a"}`,
   );
+  if (s?.negotiated_kex) {
+    const fallback = s.classical_fallback_inconclusive ? "UNKNOWN (timed out)" : s.classical_fallback_ok ? "OK" : "FAILED";
+    const fallbackKex = s.classical_fallback?.negotiated_kex;
+    lines.push(
+      `- **Negotiated KEX:** ${cleanInline(s.negotiated_kex, 80)} (pq=${s.is_pq_kex})`,
+      `- **Host key algorithm:** ${s.host_key_algorithm ? `${cleanInline(s.host_key_algorithm, 80)} (pq=${s.is_pq_host_key})` : "unknown"}`,
+      `- **Classical KEX fallback:** ${fallback}${fallbackKex ? ` (${cleanInline(fallbackKex, 80)})` : ""}`,
+    );
+  } else {
+    lines.push("- **SSH:** No completed key exchange. Host key and fallback are unconfirmed.");
+  }
 
-  return lines.join("\n") + "\n";
+  if (s?.advertised_kex?.length) {
+    lines.push(`- **Advertised KEX:** ${s.advertised_kex.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
+  if (s?.advertised_host_keys?.length) {
+    lines.push(`- **Advertised host keys:** ${s.advertised_host_keys.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
+  if (s?.weak_algorithms?.length) {
+    lines.push(`- **Weak algorithms:** ${s.weak_algorithms.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
+  if (s?.legacy_experimental_drafts?.length) {
+    lines.push(`- **Deprecated experimental drafts:** ${s.legacy_experimental_drafts.map((a) => cleanInline(a, 64)).join(", ")}`);
+  }
 }

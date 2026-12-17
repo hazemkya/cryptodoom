@@ -1,5 +1,6 @@
 import { getContainer } from "@cloudflare/containers";
 import { DurableObject } from "cloudflare:workers";
+import { hasCompleteHandshake, isCurrentReport } from "../public/js/nca.js";
 import type { Env, ProbeReport } from "./types.ts";
 
 /**
@@ -9,8 +10,8 @@ import type { Env, ProbeReport } from "./types.ts";
  */
 export const CONTAINER_POOL_SIZE = 2;
 
-const REACHABLE_TTL_MS = 5 * 60_000;
-const UNREACHABLE_TTL_MS = 60_000;
+export const COMPLETE_TTL_MS = 5 * 60_000;
+const INCOMPLETE_TTL_MS = 60_000;
 const TARGET_WINDOW_MS = 60_000;
 const TARGET_PROBES_PER_WINDOW = 10;
 
@@ -30,10 +31,6 @@ interface CacheEntry {
 /** Durable Object name for a probe target; one coordinator per distinct job. */
 export function coordinatorName(job: ProbeJob): string {
   return job.mode === "ssh" ? `v1:ssh:${job.host}:${job.port}` : `v1:web:${job.host}:ssh=${job.includeSSH ? 1 : 0}`;
-}
-
-function isReachable(report: ProbeReport): boolean {
-  return report.mode === "ssh" ? Boolean(report.ssh?.reachable) : Boolean(report.tls?.reachable);
 }
 
 /**
@@ -56,15 +53,18 @@ export class ProbeCoordinator extends DurableObject<Env> {
   }
 
   /** The cached report if still fresh, without probing. */
-  cached(): ProbeReport | null {
-    return this.freshEntry()?.report ?? null;
+  cached(includeSSH = false): ProbeReport | null {
+    if (!this.entry || !isCurrentReport(this.entry.report)) return null;
+    const { report, storedAt } = this.entry;
+    const ttl = hasCompleteHandshake(report, includeSSH) ? COMPLETE_TTL_MS : INCOMPLETE_TTL_MS;
+    return Date.now() - storedAt < ttl ? report : null;
   }
 
   /** Returns a fresh report, probing only when no fresh cached or in-flight result exists. */
   async check(job: ProbeJob, refresh: boolean): Promise<ProbeOutcome> {
     if (!refresh) {
-      const hit = this.freshEntry();
-      if (hit) return { ok: true, report: hit.report, cached: true };
+      const hit = this.cached(job.mode === "web" && job.includeSSH);
+      if (hit) return { ok: true, report: hit, cached: true };
     }
     // A probe already running for this target is as fresh as a new one would be.
     if (this.inflight) return this.inflight;
@@ -95,8 +95,8 @@ export class ProbeCoordinator extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const now = Date.now();
     const lastUse = Math.max(this.entry?.storedAt ?? 0, ...this.probeTimes);
-    if (now - lastUse < REACHABLE_TTL_MS) {
-      await this.ctx.storage.setAlarm(lastUse + REACHABLE_TTL_MS);
+    if (now - lastUse < COMPLETE_TTL_MS) {
+      await this.ctx.storage.setAlarm(lastUse + COMPLETE_TTL_MS);
       return;
     }
     this.entry = undefined;
@@ -104,20 +104,14 @@ export class ProbeCoordinator extends DurableObject<Env> {
     await this.ctx.storage.deleteAll();
   }
 
-  private freshEntry(): CacheEntry | undefined {
-    if (!this.entry) return undefined;
-    const ttl = isReachable(this.entry.report) ? REACHABLE_TTL_MS : UNREACHABLE_TTL_MS;
-    return Date.now() - this.entry.storedAt < ttl ? this.entry : undefined;
-  }
-
   private async probeAndStore(job: ProbeJob): Promise<ProbeOutcome> {
     await this.ctx.storage.put("probeTimes", this.probeTimes);
     const outcome = await runOnPool(this.env, job);
-    if (outcome.ok) {
+    if (outcome.ok && isCurrentReport(outcome.report)) {
       this.entry = { report: outcome.report, storedAt: Date.now() };
       await this.ctx.storage.put("entry", this.entry);
     }
-    await this.ctx.storage.setAlarm(Date.now() + REACHABLE_TTL_MS);
+    await this.ctx.storage.setAlarm(Date.now() + COMPLETE_TTL_MS);
     return outcome;
   }
 }

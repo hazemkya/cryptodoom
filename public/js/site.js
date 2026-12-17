@@ -6,11 +6,13 @@
  * - Filterable guides ledger, scroll-spy TOC, and quiet WCAG 2.2.2 motion toggle
  */
 
+import { hasCompleteHandshake, isCurrentReport, labels, ncaMarkdown, reportView, selectedLevels, staleAssessment } from './nca.js?v=1.1';
+
 export const LLMS_PATH = '/llms.txt';
 export const DEFAULT_ORIGIN = 'https://cryptodoom.hazem.sa';
 
 const PAUSE_STORAGE_KEY = 'cryptodoom:motion-paused';
-const CACHE_PREFIX = 'cryptodoom:report:v1:';
+const CACHE_PREFIX = 'cryptodoom:report:v1.1:';
 const CACHE_TTL_MS = 300_000;
 
 function getOrigin() {
@@ -230,27 +232,40 @@ export function cleanSSHTarget(raw) {
 }
 
 // --- 1. Context-Aware Agent Prompts ---
-export function buildFixPrompt({ page, host, mode, port, fixGoal, guidePath } = {}) {
+export function buildFixPrompt({ page, host, mode, port, fixGoal, guidePath, nca, includeSSH } = {}) {
   const origin = getOrigin();
   const instructionsUrl = `${origin}${LLMS_PATH}`;
+  if (nca || guidePath === '/guides/nca.md') {
+    const target = nca === 'moderate' || nca === 'advanced'
+      ? `Assess the NCS-2:2026 ${labels[nca]} target state.`
+      : 'Compare both levels of NCS-2:2026. Confirm the required level before editing.';
+    let source = 'Start from the local inventory.';
+    if (host) {
+      const query = new URLSearchParams({ nca, format: 'md' });
+      if (mode === 'ssh') {
+        query.set('target', host);
+        query.set('port', String(port || 22));
+      } else {
+        query.set('host', host);
+        if (includeSSH) query.set('ssh', 'true');
+      }
+      source = `Review the current report at ${origin}/api/v1/${mode === 'ssh' ? 'ssh' : 'check'}?${query} and verify its timestamp.`;
+    }
+    return `Read ${origin}/guides/nca.md. ${target} ${source} Address confirmed gaps by clause and verify the changes. Keep owner evidence local and list unresolved items.`;
+  }
   if (guidePath && guidePath.startsWith('/guides/')) {
     return `Read ${instructionsUrl} and ${origin}${guidePath}, then apply its post-quantum migration steps to this codebase.`;
   }
   if (page === 'checker' && host) {
+    const goal = fixGoal || 'confirm the applicable policy, complete the check and address confirmed findings';
     if (mode === 'ssh') {
       const target = port && port !== 22 ? `${host}:${port}` : host;
-      const goal =
-        fixGoal ||
-        'upgrade SSH to OpenSSH 10.6 with RFC 10042 mlkem768x25519-sha256 key exchange and remove weak algorithms';
       return `Read ${instructionsUrl} and ${origin}/guides/ssh-openssh-and-libs-pqc.md, then ${goal} on ${target}.`;
     }
-    const goal =
-      fixGoal ||
-      'fix the post-quantum TLS issues found by enabling TLS 1.3 X25519MLKEM768 with classical fallback and checking the certificate chain';
-    return `Read ${instructionsUrl} and ${goal} on ${host}.`;
+    return `Read ${instructionsUrl}, then ${goal} on ${host}.`;
   }
   if (page === 'guide') {
-    return `Read ${instructionsUrl} and ${origin}/guides/go-tls-mlkem.md, then migrate this Go codebase to unpinned TLS 1.3 X25519MLKEM768 with classical fallback and FIPS 203 ML-KEM-768.`;
+    return `Read ${instructionsUrl} and ${origin}/guides/go-tls-mlkem.md. Confirm the applicable policy, then migrate Go TLS and key establishment. Test permitted peers and verify that prohibited options are rejected.`;
   }
   return `Read ${instructionsUrl} and follow its post-quantum cryptography migration instructions.`;
 }
@@ -261,7 +276,8 @@ function syncFixPrompt(opts = {}) {
   const mode = opts.mode || document.body.dataset.checkedMode || 'web';
   const port = opts.port ?? Number(document.body.dataset.checkedPort || 0);
   const fixGoal = opts.fixGoal ?? document.body.dataset.checkedFixGoal ?? '';
-  const prompt = buildFixPrompt({ page, host, mode, port, fixGoal });
+  const nca = document.getElementById('report-target')?.value;
+  const prompt = buildFixPrompt({ page, host, mode, port, fixGoal, nca, includeSSH: opts.includeSSH });
 
   for (const id of ['fix-it-trigger', 'result-fix-btn']) {
     const el = document.getElementById(id);
@@ -582,7 +598,7 @@ function readCachedReport(mode, host, portOrFlag) {
     const raw = sessionStorage.getItem(cacheKey(mode, host, portOrFlag));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.report) return null;
+    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.report || !isCurrentReport(parsed.report)) return null;
     if (Date.now() - parsed.savedAt > CACHE_TTL_MS) {
       sessionStorage.removeItem(cacheKey(mode, host, portOrFlag));
       return null;
@@ -594,9 +610,11 @@ function readCachedReport(mode, host, portOrFlag) {
 }
 
 function writeCachedReport(mode, host, portOrFlag, report) {
-  const reachable = mode === 'ssh' ? Boolean(report?.ssh?.reachable) : Boolean(report?.tls?.reachable);
-  if (!reachable) return;
   try {
+    if (!hasCompleteHandshake(report, mode === 'web' && portOrFlag === '1')) {
+      sessionStorage.removeItem(cacheKey(mode, host, portOrFlag));
+      return;
+    }
     sessionStorage.setItem(
       cacheKey(mode, host, portOrFlag),
       JSON.stringify({ savedAt: Date.now(), report }),
@@ -607,6 +625,94 @@ function writeCachedReport(mode, host, portOrFlag, report) {
 }
 
 // --- 7. Live Multi-Protocol Checker ---
+function fallbackStatus(result) {
+  if (result.classical_fallback_inconclusive) return 'unconfirmed';
+  return result.classical_fallback_ok ? 'OK' : 'failed';
+}
+
+export function buildProtocolRows(report) {
+  const rows = [];
+
+  if (report.http3) {
+    let text = 'Not advertised';
+    let tone = 'muted';
+    if (report.http3.advertised) {
+      if (report.http3.udp_fragmentation_suspected) {
+        text = 'PQ QUIC failed while classical QUIC succeeded, likely UDP MTU drop';
+        tone = 'warn';
+      } else if (report.http3.reachable) {
+        text = `${report.http3.negotiated_group || 'connected'} (ALPN ${report.http3.alpn || 'h3'}, classical fallback ${fallbackStatus(report.http3)})`;
+        tone = report.http3.is_pq_hybrid && !report.http3.classical_fallback_inconclusive ? 'pass' : 'warn';
+      } else {
+        text = `Advertised, unreachable (${report.http3.error || 'timeout'})`;
+        tone = 'warn';
+      }
+    }
+    rows.push({ label: 'HTTP/3 (QUIC)', tone, text });
+  }
+
+  if (report.email_mx?.checked) {
+    let text = report.email_mx.error ? 'MX lookup unconfirmed' : 'No MX records published';
+    let tone = 'muted';
+    const hosts = report.email_mx.hosts || [];
+    if (hosts.length > 0) {
+      if (report.email_mx.port_25_blocked) {
+        text = `${hosts.map((h) => h.host).join(', ')}, port 25 timed out; verify with local CLI`;
+        tone = 'muted';
+      } else {
+        const anyPQ = hosts.some((h) => h.is_pq_hybrid);
+        const anySTARTTLS = hosts.some((h) => h.starttls);
+        const parts = hosts.map((h) =>
+          h.error || !h.reachable ? `${h.host}: STARTTLS unconfirmed` : h.starttls ? `${h.host}: ${h.negotiated_group || h.protocol || 'STARTTLS'}` : `${h.host}: no STARTTLS`,
+        );
+        if (report.email_mx.mta_sts_found) parts.push(`MTA-STS: ${report.email_mx.mta_sts_mode}`);
+        if (report.email_mx.dane_rotation_hazard) parts.push('DANE TLSA present');
+        text = parts.join(' · ');
+        tone = hosts.some(h => h.error || !h.reachable) ? 'muted' : anyPQ ? 'pass' : anySTARTTLS ? 'warn' : 'fail';
+      }
+    }
+    rows.push({ label: 'Email MX STARTTLS', tone, text });
+  }
+
+  if (report.ssh?.checked) {
+    let text = `Unreachable (${report.ssh.error || 'no response on port 22'})`;
+    let tone = 'muted';
+    if (report.ssh.reachable && !report.ssh.negotiated_kex) {
+      text = 'Key exchange unconfirmed';
+    } else if (report.ssh.negotiated_kex) {
+      text = `KEX ${report.ssh.negotiated_kex || 'unknown'} · host key ${report.ssh.host_key_algorithm || 'unknown'} · classical fallback ${fallbackStatus(report.ssh)}`;
+      tone = report.ssh.is_pq_kex && report.ssh.classical_fallback_ok ? 'pass' : 'warn';
+    }
+    rows.push({ label: 'SSH (port 22)', tone, text });
+  }
+
+  const oidc = report.oidc;
+  if (oidc?.checked && (oidc.discovered || oidc.error)) {
+    const confirmed = !oidc.error && oidc.key_algorithms?.length;
+    rows.push({
+      label: 'OIDC and JWKS',
+      tone: confirmed ? 'info' : 'muted',
+      text: confirmed ? `Published keys: ${oidc.key_algorithms.join(', ')}` : 'Signing keys unconfirmed',
+    });
+  }
+
+  const dns = report.dnssec;
+  if (dns?.checked) {
+    const algs = (dns.algorithms || []).join(', ');
+    let text = dns.error ? 'DNSSEC unconfirmed' : dns.signed
+      ? `Signed${dns.validated_ad ? ' (AD validated)' : ''}${algs ? ` · ${algs}` : ''}`
+      : 'Unsigned (advisory only)';
+    if (dns.has_tlsa_pins) text += ` · DANE TLSA pin on :${report.port}`;
+    rows.push({
+      label: 'DNSSEC and TLSA',
+      tone: dns.has_tlsa_pins ? 'warn' : !dns.error && dns.signed ? 'pass' : 'muted',
+      text,
+    });
+  }
+
+  return rows;
+}
+
 function iconForState(tone) {
   if (tone === 'fail') {
     return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>';
@@ -730,6 +836,8 @@ function initScanAndChecker() {
   const announceEl = document.getElementById('checker-announce');
   const replayBtn = document.getElementById('replay-probe');
   const resultFixBtn = document.getElementById('result-fix-btn');
+  const profile = document.getElementById('report-target');
+  const ncaPanel = document.getElementById('nca-report');
   const modeBtns = Array.from(document.querySelectorAll('.mode-btn[data-check-mode]'));
   const scanLabelEl = document.getElementById('scan-host-label');
   const exampleDatalist = document.getElementById('example-hosts');
@@ -737,9 +845,9 @@ function initScanAndChecker() {
 
   let activeMode = 'web';
   let activeController = null;
-  let lastScannedKey = '';
-  let lastScannedTarget = '';
+  let lastRequest;
   let lastRenderedReport = null;
+  let lastCacheHeader;
   let telemetryTimer = 0;
   let scanningDelayTimer = 0;
   let cancelAnims = [];
@@ -916,89 +1024,11 @@ function initScanAndChecker() {
   function showError(title, detail, hostLabel) {
     stopTelemetry();
     setRefreshing(false);
+    profile.disabled = false;
     if (titleEl) titleEl.textContent = hostLabel || MODE_META[activeMode].idleTitle;
     if (errorTitleEl) errorTitleEl.textContent = title;
     if (errorDetailEl) errorDetailEl.textContent = detail;
     setCheckerState('error');
-  }
-
-  function buildProtocolRows(report) {
-    const rows = [];
-
-    if (report.http3) {
-      let text = 'Not advertised';
-      let tone = 'muted';
-      if (report.http3.advertised) {
-        if (report.http3.udp_fragmentation_suspected) {
-          text = 'PQ QUIC failed while classical QUIC succeeded, likely UDP MTU drop';
-          tone = 'warn';
-        } else if (report.http3.reachable) {
-          text = `${report.http3.negotiated_group || 'connected'} (ALPN ${report.http3.alpn || 'h3'}, classical fallback ${report.http3.classical_fallback_ok ? 'OK' : 'failed'})`;
-          tone = report.http3.is_pq_hybrid ? 'pass' : 'warn';
-        } else {
-          text = `Advertised, unreachable (${report.http3.error || 'timeout'})`;
-          tone = 'warn';
-        }
-      }
-      rows.push({ label: 'HTTP/3 (QUIC)', tone, text });
-    }
-
-    if (report.email_mx?.checked) {
-      let text = 'No MX records published';
-      let tone = 'muted';
-      const hosts = report.email_mx.hosts || [];
-      if (hosts.length > 0) {
-        if (report.email_mx.port_25_blocked) {
-          text = `${hosts.map((h) => h.host).join(', ')}, port 25 timed out; verify with local CLI`;
-          tone = 'muted';
-        } else {
-          const anyPQ = hosts.some((h) => h.is_pq_hybrid);
-          const anySTARTTLS = hosts.some((h) => h.starttls);
-          const parts = hosts.map((h) =>
-            h.starttls ? `${h.host}: ${h.negotiated_group || h.protocol || 'STARTTLS'}` : `${h.host}: no STARTTLS`,
-          );
-          if (report.email_mx.mta_sts_found) parts.push(`MTA-STS: ${report.email_mx.mta_sts_mode}`);
-          if (report.email_mx.dane_rotation_hazard) parts.push('DANE TLSA present');
-          text = parts.join(' · ');
-          tone = anyPQ ? 'pass' : anySTARTTLS ? 'warn' : 'fail';
-        }
-      }
-      rows.push({ label: 'Email MX STARTTLS', tone, text });
-    }
-
-    if (report.ssh?.checked) {
-      let text = `Unreachable (${report.ssh.error || 'no response on port 22'})`;
-      let tone = 'muted';
-      if (report.ssh.reachable) {
-        text = `KEX ${report.ssh.negotiated_kex || 'unknown'} · host key ${report.ssh.host_key_algorithm || 'unknown'} · classical fallback ${report.ssh.classical_fallback_ok ? 'OK' : 'failed'}`;
-        tone = report.ssh.is_pq_kex ? 'pass' : 'warn';
-      }
-      rows.push({ label: 'SSH (port 22)', tone, text });
-    }
-
-    if (report.oidc?.checked && report.oidc.discovered) {
-      const algs = (report.oidc.key_algorithms || []).join(', ') || 'none parsed';
-      rows.push({
-        label: 'OIDC and JWKS',
-        tone: report.oidc.has_pq_jwk ? 'pass' : 'info',
-        text: report.oidc.has_pq_jwk ? `PQ JWKS active (${algs})` : `Classical JWKS only (${algs})`,
-      });
-    }
-
-    if (report.dnssec?.checked) {
-      const algs = (report.dnssec.algorithms || []).join(', ');
-      let text = report.dnssec.signed
-        ? `Signed${report.dnssec.validated_ad ? ' (AD validated)' : ''}${algs ? ` · ${algs}` : ''}`
-        : 'Unsigned (advisory only)';
-      if (report.dnssec.has_tlsa_pins) text += ' · DANE TLSA pin on :443';
-      rows.push({
-        label: 'DNSSEC and TLSA',
-        tone: report.dnssec.has_tlsa_pins ? 'warn' : report.dnssec.signed ? 'pass' : 'muted',
-        text,
-      });
-    }
-
-    return rows;
   }
 
   function renderComplianceProfiles(report) {
@@ -1012,6 +1042,8 @@ function initScanAndChecker() {
       { key: 'commercial_nist', name: 'Commercial web (NIST IR 8547)' },
       { key: 'eu_uk_au', name: 'EU, UK, and Australia' },
       { key: 'us_cnsa2', name: 'US national security (CNSA 2.0)' },
+      { key: 'nca_moderate', name: 'Saudi NCA Moderate' },
+      { key: 'nca_advanced', name: 'Saudi NCA Advanced' },
     ];
 
     const entries = defs.filter((d) => profiles[d.key]);
@@ -1037,9 +1069,9 @@ function initScanAndChecker() {
         tone = 'warn';
         label = 'Interim';
         interim++;
-      } else if (v.status === 'inconclusive') {
+      } else if (v.status === 'inconclusive' || v.status === 'incomplete') {
         tone = 'info';
-        label = 'Inconclusive';
+        label = v.status === 'incomplete' ? 'Incomplete' : 'Inconclusive';
         inconclusive++;
       } else {
         action++;
@@ -1067,11 +1099,48 @@ function initScanAndChecker() {
       const parts = [];
       if (aligned > 0) parts.push(`${aligned} aligned`);
       if (interim > 0) parts.push(`${interim} interim`);
-      if (inconclusive > 0) parts.push(`${inconclusive} inconclusive`);
+      if (inconclusive > 0) parts.push(`${inconclusive} unresolved`);
       if (action > 0) parts.push(`${action} action needed`);
-      hint.textContent = parts.join(' · ') || '3 profiles';
+      hint.textContent = parts.join(' · ');
     }
     details.hidden = false;
+  }
+
+  function renderNCA(view) {
+    const levels = selectedLevels(view.nca_target);
+    const summary = levels.map((level) => `${labels[level]} — ${view.compliance_profiles['nca_' + level].summary}`).join(' ');
+    const failed = (check) => levels.some((level) => check[level] === 'fail');
+    const checks = view.nca.checks.toSorted((a, b) => Number(failed(b)) - Number(failed(a)));
+    const tone = checks.some(failed) ? 'fail' : 'warn';
+    const badge = makeStateBadge(tone, tone === 'fail' ? 'NCA · Action required' : 'NCA · Incomplete');
+    badge.dataset.resStatus = '';
+    statusSlot.replaceChildren(badge);
+    scoreReadout.querySelector('[data-res-verdict]').textContent = summary;
+    resetCopyVisual(resultFixBtn);
+    resultFixBtn.className = 'primary-pill-btn js-only';
+    resultFixBtn.querySelector('[data-copy-label]').textContent = 'Copy NCA prompt';
+    document.getElementById('nca-title').textContent = `${view.nca.edition} · ${levels.map((level) => labels[level]).join(' and ')}`;
+    document.getElementById('nca-scope').textContent = `${view.mode.toUpperCase()} · port ${view.port} · ${view.checked_at} · revision ${view.nca.revision}. ${view.nca.scope}`;
+    const tones = { pass: 'pass', fail: 'fail', review: 'warn' };
+    document.getElementById('nca-list').replaceChildren(...checks.map((c) => {
+      const row = document.createElement('li');
+      row.className = 'compliance-row';
+      const head = document.createElement('div');
+      head.className = 'compliance-row-head';
+      const name = document.createElement('strong');
+      name.className = 'compliance-name';
+      name.textContent = `${c.item} · §${c.clause}`;
+      head.append(name);
+      for (const level of levels) {
+        head.append(makeStateBadge(tones[c[level]] || 'info', `${labels[level]} · ${c[level].replaceAll('_', ' ')}`));
+      }
+      const detail = document.createElement('p');
+      detail.textContent = `${c.observed} — ${c.action}`;
+      row.append(head, detail);
+      return row;
+    }));
+    if (announceEl) announceEl.textContent = `${view.host}. ${summary}`;
+    setCheckerState('result');
   }
 
   function renderResult(report, cacheHeader, { impact = true, inPlace = false } = {}) {
@@ -1080,6 +1149,7 @@ function initScanAndChecker() {
     stopTelemetry();
     stopAnimations();
     setRefreshing(false);
+    profile.disabled = false;
 
     const isSSH = report.mode === 'ssh';
     const port = report.port || (isSSH ? 22 : 443);
@@ -1092,6 +1162,7 @@ function initScanAndChecker() {
 
     const prevScore = inPlace && lastRenderedReport ? lastRenderedReport.score : 0;
     lastRenderedReport = report;
+    lastCacheHeader = cacheHeader;
 
     document.body.dataset.checkedHost = report.host;
     document.body.dataset.checkedMode = isSSH ? 'ssh' : 'web';
@@ -1103,10 +1174,25 @@ function initScanAndChecker() {
       mode: isSSH ? 'ssh' : 'web',
       port,
       fixGoal: report.fix_goal,
+      includeSSH: lastRequest?.legacyIncludeSSH,
     });
 
     const jsonLink = document.getElementById('result-json-link');
     const mdLink = document.getElementById('result-md-link');
+    ncaPanel.hidden = !profile.value;
+    scoreReadout.toggleAttribute('data-nca', !!profile.value);
+    if (profile.value) {
+      const view = reportView(report, profile.value);
+      if (!view) return showError('Assessment unavailable', staleAssessment, displayTarget);
+      if (titleEl) titleEl.textContent = displayTarget;
+      jsonLink.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(view, null, 2));
+      mdLink.href = 'data:text/markdown;charset=utf-8,' + encodeURIComponent(ncaMarkdown(view));
+      jsonLink.download = `nca-${profile.value}.json`;
+      mdLink.download = `nca-${profile.value}.md`;
+      return renderNCA(view);
+    }
+    jsonLink.removeAttribute('download');
+    mdLink.removeAttribute('download');
     if (isSSH) {
       const sshParams = new URLSearchParams({ target: report.host });
       if (port !== 22) sshParams.set('port', String(port));
@@ -1116,7 +1202,7 @@ function initScanAndChecker() {
       if (mdLink) mdLink.setAttribute('href', `/api/v1/ssh?${sshMdParams.toString()}`);
     } else {
       const apiParams = new URLSearchParams({ host: report.host });
-      if (report.ssh?.checked) apiParams.set('ssh', 'true');
+      if (lastRequest?.legacyIncludeSSH) apiParams.set('ssh', 'true');
       if (jsonLink) jsonLink.setAttribute('href', `/api/v1/check?${apiParams.toString()}`);
       const mdParams = new URLSearchParams(apiParams);
       mdParams.set('format', 'md');
@@ -1163,6 +1249,8 @@ function initScanAndChecker() {
     if (titleEl) titleEl.textContent = displayTarget;
     scoreReadout.querySelector('[data-res-verdict]').textContent = report.verdict;
 
+    scoreReadout.querySelector('.score-figure').hidden = !report.grade;
+    resultPanel.querySelector('.score-pillars').hidden = !report.grade;
     const gradeEl = scoreReadout.querySelector('[data-res-grade]');
     gradeEl.textContent = report.grade;
     gradeEl.setAttribute('aria-label', `Grade ${report.grade}`);
@@ -1214,6 +1302,7 @@ function initScanAndChecker() {
       if (sshWrap) sshWrap.hidden = false;
 
       const s = report.ssh || {};
+      const unavailable = !s.reachable ? 'Unreachable' : !s.negotiated_kex ? 'Unconfirmed' : '';
       if (techHint) {
         const parts = [s.negotiated_kex, s.host_key_algorithm, `:${port}`].filter(Boolean);
         techHint.textContent = parts.join(' · ') || `SSH :${port}`;
@@ -1230,9 +1319,9 @@ function initScanAndChecker() {
         kexCode.textContent = s.negotiated_kex || 'none';
         let kexTone = 'fail';
         let kexWord = 'Classical only';
-        if (!s.reachable) {
+        if (unavailable) {
           kexTone = 'muted';
-          kexWord = 'Unreachable';
+          kexWord = unavailable;
         } else if (s.negotiated_kex && (s.negotiated_kex.startsWith('mlkem768') || s.negotiated_kex.startsWith('mlkem1024'))) {
           kexTone = 'pass';
           kexWord = 'RFC 10042 ML-KEM';
@@ -1249,9 +1338,9 @@ function initScanAndChecker() {
         hkCode.textContent = s.host_key_algorithm || 'none';
         let hkTone = 'info';
         let hkWord = 'Classical interim';
-        if (!s.reachable) {
+        if (unavailable || !s.host_key_algorithm) {
           hkTone = 'muted';
-          hkWord = 'Unreachable';
+          hkWord = unavailable || 'Unconfirmed';
         } else if (s.is_pq_host_key) {
           hkTone = 'pass';
           hkWord = 'Post-quantum';
@@ -1264,22 +1353,17 @@ function initScanAndChecker() {
 
       const sshFbCell = resultPanel.querySelector('[data-ssh-fallback]');
       if (sshFbCell) {
-        if (!s.reachable) {
-          sshFbCell.replaceChildren(makeStateBadge('muted', 'Unreachable'));
-        } else {
-          sshFbCell.replaceChildren(
-            makeStateBadge(
-              s.classical_fallback_ok ? 'pass' : 'warn',
-              s.classical_fallback_ok ? 'Classical KEX OK' : 'Classical KEX failed',
-            ),
-          );
-        }
+        const pending = unavailable || s.classical_fallback_inconclusive;
+        sshFbCell.replaceChildren(makeStateBadge(
+          pending ? 'muted' : s.classical_fallback_ok ? 'pass' : 'warn',
+          unavailable || `Classical KEX ${fallbackStatus(s)}`,
+        ));
       }
 
       const sshHygieneCell = resultPanel.querySelector('[data-ssh-hygiene]');
       if (sshHygieneCell) {
-        if (!s.reachable) {
-          sshHygieneCell.replaceChildren(makeStateBadge('muted', 'Unreachable'));
+        if (unavailable) {
+          sshHygieneCell.replaceChildren(makeStateBadge('muted', unavailable));
         } else {
           const issues = [
             ...(s.weak_algorithms || []).map((a) => `Weak: ${a}`),
@@ -1316,7 +1400,7 @@ function initScanAndChecker() {
         ? `${report.tls.negotiated_group}${report.tls.negotiated_group_id ? ` (${report.tls.negotiated_group_id})` : ''}`
         : 'none';
       let negTone = 'fail';
-      let negWord = 'Classical only';
+      let negWord = report.tls.used_classical_fallback ? 'Classical fallback' : 'Classical';
       if (!report.tls.reachable) {
         negTone = 'muted';
         negWord = 'Unreachable';
@@ -1325,7 +1409,7 @@ function initScanAndChecker() {
         negWord = 'Hybrid PQ';
       } else if (report.tls.is_pq_hybrid) {
         negTone = 'warn';
-        negWord = 'FIPS PQ hybrid';
+        negWord = 'NIST-curve hybrid';
       } else if (report.tls.pqc_level === 'pure_mlkem') {
         negTone = 'warn';
         negWord = 'Pure ML-KEM';
@@ -1338,7 +1422,7 @@ function initScanAndChecker() {
       }
       negCell.replaceChildren(negCode, document.createTextNode(' '), makeStateBadge(negTone, negWord));
 
-      // Checks that timed out twice carry no information about the server.
+      // A timeout cannot establish whether the server supports a feature.
       const timedOut = new Set(report.tls.inconclusive_checks || []);
       const fbCell = resultPanel.querySelector('[data-res-fallback]');
       if (!report.tls.reachable) {
@@ -1479,14 +1563,14 @@ function initScanAndChecker() {
         verifyCmd.textContent =
           report.openssl_verify_commands && report.openssl_verify_commands.length > 0
             ? `# 1) Hybrid PQ negotiation\n${report.openssl_verify_commands[0]}\n# 2) Classical TLS 1.3 fallback\n${report.openssl_verify_commands[1] || ''}`
-            : `# 1) Hybrid PQ negotiation\nopenssl s_client -connect ${report.host}:443 -servername ${report.host} -tls1_3 -groups X25519MLKEM768 -brief </dev/null`;
+            : `# 1) Hybrid PQ negotiation\nopenssl s_client -connect ${report.host}:${port} -servername ${report.host} -tls1_3 -groups X25519MLKEM768 -brief </dev/null`;
       }
     }
 
     setCheckerState('result');
 
     // Focal impact-frame lock-in + synchronized CSS meter sweep and tabular roll-up
-    const doImpact = impact && !prefersReducedMotion();
+    const doImpact = report.grade && impact && !prefersReducedMotion();
     setScoreMeter(trafficMeter, traffic.score, traffic.max || 60, trafficTone, { sweep: doImpact });
     setScoreMeter(certMeter, cert.score, cert.max || 40, certTone, { sweep: doImpact });
 
@@ -1520,8 +1604,7 @@ function initScanAndChecker() {
           activeController.abort();
           activeController = null;
         }
-        lastScannedKey = '';
-        lastScannedTarget = '';
+        lastRequest = null;
         if (retryBtn) retryBtn.hidden = true;
         shakeForm(scanForm);
         showError(parsed.title, parsed.detail, MODE_META.ssh.idleTitle);
@@ -1538,8 +1621,7 @@ function initScanAndChecker() {
           activeController.abort();
           activeController = null;
         }
-        lastScannedKey = '';
-        lastScannedTarget = '';
+        lastRequest = null;
         if (retryBtn) retryBtn.hidden = true;
         shakeForm(scanForm);
         showError(
@@ -1555,9 +1637,7 @@ function initScanAndChecker() {
     }
 
     const cacheSubKey = runMode === 'ssh' ? String(port) : legacyIncludeSSH ? '1' : '0';
-    const scanKey = `${runMode}|${host}|${cacheSubKey}`;
-    lastScannedKey = scanKey;
-    lastScannedTarget = display;
+    lastRequest = { mode: runMode, target: display, legacyIncludeSSH };
     if (retryBtn) retryBtn.hidden = false;
     if (scanInput) scanInput.value = display;
 
@@ -1567,6 +1647,7 @@ function initScanAndChecker() {
           ? new URLSearchParams({ mode: 'ssh', target: display })
           : new URLSearchParams({ host });
       if (runMode === 'web' && legacyIncludeSSH) nextParams.set('ssh', 'true');
+      if (profile.value) nextParams.set('nca', profile.value);
       window.history.replaceState(null, '', `/checker/?${nextParams.toString()}`);
     }
 
@@ -1574,7 +1655,7 @@ function initScanAndChecker() {
     document.body.dataset.checkedMode = runMode;
     document.body.dataset.checkedPort = String(port);
     document.body.dataset.checkedFixGoal = '';
-    syncFixPrompt({ page: 'checker', host, mode: runMode, port, fixGoal: '' });
+    syncFixPrompt({ page: 'checker', host, mode: runMode, port, fixGoal: '', includeSSH: legacyIncludeSSH });
 
     presetBtns.forEach((b) => {
       const sameMode = (b.dataset.presetMode || 'web') === runMode;
@@ -1590,7 +1671,7 @@ function initScanAndChecker() {
           activeController = null;
         }
         renderResult(cached, 'HIT', { impact: true, inPlace: false });
-        if (announceEl) {
+        if (announceEl && !profile.value) {
           announceEl.textContent = `Loaded cached check for ${display}. Score ${cached.score} out of 100, grade ${cached.grade}.`;
         }
         return;
@@ -1602,6 +1683,7 @@ function initScanAndChecker() {
     }
     const controller = new AbortController();
     activeController = controller;
+    profile.disabled = true;
 
     const keepInPlace =
       preserveView &&
@@ -1651,7 +1733,7 @@ function initScanAndChecker() {
     try {
       const res = await fetch(endpoint, {
         headers: { Accept: 'application/json' },
-        cache: refresh ? 'no-store' : 'default',
+        cache: 'no-store', // Shared coordinator and versioned session cache own freshness.
         signal,
       });
       if (activeController !== controller || controller.signal.aborted) return;
@@ -1692,8 +1774,10 @@ function initScanAndChecker() {
 
       writeCachedReport(runMode, host, cacheSubKey, payload);
       renderResult(payload, cacheHeader, { impact: true, inPlace: keepInPlace });
-      if (announceEl) {
-        announceEl.textContent = `Check complete for ${display}. Score ${payload.score} out of 100, grade ${payload.grade}.`;
+      if (announceEl && !profile.value) {
+        announceEl.textContent = payload.grade
+          ? `${payload.status_label} for ${display}. Score ${payload.score} out of 100, grade ${payload.grade}.`
+          : `${display}. ${payload.verdict}`;
       }
     } catch (err) {
       if (activeController !== controller || controller.signal.aborted) {
@@ -1714,7 +1798,7 @@ function initScanAndChecker() {
     btn.addEventListener('click', () => {
       const nextMode = btn.dataset.checkMode === 'ssh' ? 'ssh' : 'web';
       if (nextMode === activeMode) return;
-      if (scanInput && lastScannedTarget && scanInput.value === lastScannedTarget) {
+      if (scanInput && lastRequest && scanInput.value === lastRequest.target) {
         scanInput.value = '';
       }
       setActiveMode(nextMode, { focusInput: true });
@@ -1725,16 +1809,12 @@ function initScanAndChecker() {
     scanForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const target = scanInput?.value || '';
-      let nextKey = '';
-      if (activeMode === 'ssh') {
-        const parsed = cleanSSHTarget(target);
-        if (parsed.ok) nextKey = `ssh|${parsed.host}|${parsed.port}`;
-      } else {
-        const h = cleanHostname(target);
-        if (h) nextKey = `web|${h}|0`;
-      }
-      const sameTarget = Boolean(nextKey && nextKey === lastScannedKey);
-      runLiveProbe(target, { mode: activeMode, pushUrl: true, refresh: sameTarget, preserveView: sameTarget });
+      const display = activeMode === 'ssh' ? cleanSSHTarget(target).display : cleanHostname(target);
+      const sameTarget = lastRequest?.mode === activeMode && lastRequest.target === display;
+      runLiveProbe(target, {
+        mode: activeMode, refresh: sameTarget, preserveView: sameTarget,
+        legacyIncludeSSH: sameTarget && lastRequest.legacyIncludeSSH,
+      });
     });
   }
 
@@ -1745,18 +1825,27 @@ function initScanAndChecker() {
     });
   });
 
-  replayBtn?.addEventListener('click', () => {
-    const target = lastScannedTarget || scanInput?.value || '';
-    const replayMode = lastRenderedReport?.mode === 'ssh' ? 'ssh' : activeMode;
-    if (target) runLiveProbe(target, { mode: replayMode, pushUrl: true, refresh: true, preserveView: true });
-  });
-
-  retryBtn?.addEventListener('click', () => {
-    const target = lastScannedTarget || scanInput?.value || '';
-    if (target) runLiveProbe(target, { mode: activeMode, pushUrl: true, refresh: true, preserveView: false });
-  });
+  function repeatLast(preserveView) {
+    if (lastRequest) runLiveProbe(lastRequest.target, { ...lastRequest, refresh: true, preserveView });
+  }
+  replayBtn?.addEventListener('click', () => repeatLast(true));
+  retryBtn?.addEventListener('click', () => repeatLast(false));
 
   const params = new URLSearchParams(window.location.search);
+  profile.value = params.get('nca') || '';
+  if (profile.selectedIndex === -1) profile.value = 'both';
+  syncFixPrompt();
+  profile.addEventListener('change', () => {
+    const url = new URL(window.location.href);
+    if (profile.value) url.searchParams.set('nca', profile.value);
+    else url.searchParams.delete('nca');
+    window.history.replaceState(null, '', url);
+    if (lastRenderedReport && document.body.dataset.checkerState === 'result') {
+      renderResult(lastRenderedReport, lastCacheHeader, { impact: false });
+    } else {
+      syncFixPrompt();
+    }
+  });
   const queryMode = (params.get('mode') || '').toLowerCase();
   const rawSSHTarget = (params.get('target') || '').trim();
   const rawQueryHost = (params.get('host') || '').trim();

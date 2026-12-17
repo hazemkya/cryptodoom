@@ -1,9 +1,11 @@
 # Guide: Digital Signatures (FIPS 204 ML-DSA, FIPS 205 SLH-DSA, RFC 9964 JOSE & COSE)
 
+> **[Saudi NCA](/guides/nca.md)** — Check the selected level, key storage and signature parameters before using these examples. For certificates, verify every CA signature separately under §5-1-7.
+
 Standards referenced:
 - **NIST FIPS 204** (`ML-DSA-65` commercial default; `ML-DSA-87` CNSA 2.0; `ML-DSA-44` Category 2)
 - **NIST FIPS 205** (`SLH-DSA` stateless hash-based fallback, conservative security assumption)
-- **IETF RFC 9964** (ML-DSA for JOSE / JWT and COSE using `"kty": "AKP"`)
+- **IETF RFC 9964** (ML-DSA for JOSE / JWT and COSE using AKP keys)
 - **NIST SP 800-208** (`LMS` / `XMSS` stateful hash-based signatures — **HSM-only**)
 
 In `PQCMigrate-Bench`, GPT-6.2 Sol passed **1 of 3 signing** and **2 of 5 signature-verification** component variants and GLM 5.3 Flash passed 2 of 3 and 3 of 5 (one of GPT-6.2 Sol's signing failures, Activeledger, was a two-second test timeout with no defect found), both models failed the `x/crypto/ssh` ML-DSA checks that reject malformed signatures, and one patch left wallet serialization limited to the classical key. Write **negative malformed-signature tests** and migrate **key encoding and sizes** along with the signature calls.
@@ -65,7 +67,7 @@ openssl pkeyutl -verify -pubin -inkey mldsa65.pub -rawin -in payload.bin -sigfil
 
 ## 3. JOSE / JWT & OIDC JWKS (IETF RFC 9964)
 
-RFC 9964 defines key type **`"kty": "AKP"`** (Algorithm Key Pair) for ML-DSA in JWK and COSE:
+[RFC 9964 §3](https://www.rfc-editor.org/rfc/rfc9964.html#section-3) defines Algorithm Key Pair (AKP). A `COSE_Key` uses `1: 7` for its key type and byte strings for key material. The JSON Web Key (JWK) below uses `"kty": "AKP"` and base64url encoding.
 
 ```json
 {

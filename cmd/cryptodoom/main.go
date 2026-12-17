@@ -59,6 +59,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	port := fs.Int("port", 0, "port to check (default 443 for check, 22 for ssh; check needs --allow-private for ports other than 443)")
 	timeout := fs.Duration("timeout", 0, "overall probe budget (default 14s)")
 	asJSON := fs.Bool("json", false, "print the full report as JSON")
+	nca := fs.String("nca", "", "show Saudi NCS-2:2026 evidence for moderate, advanced or both")
 	var withSSH, noMX, noHTTP3, noOIDC, noDNSSEC *bool
 	if cmd == "check" {
 		withSSH = fs.Bool("ssh", false, "also check SSH key exchange on port 22 of the same host")
@@ -77,6 +78,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if *nca != "" && *nca != "moderate" && *nca != "advanced" && *nca != "both" {
+		fmt.Fprintln(stderr, "--nca expects moderate, advanced or both")
+		return 2
+	}
 	req := probe.Request{Host: target, Port: *port, AllowPrivate: *allowPrivate, Timeout: *timeout}
 	var report *probe.Report
 	if cmd == "ssh" {
@@ -105,6 +110,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if *nca != "" {
+		return writeNCA(stdout, report, *nca, *asJSON)
+	}
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -115,6 +123,45 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	writeText(stdout, report)
+	return 0
+}
+
+func writeNCA(w io.Writer, r *probe.Report, target string, asJSON bool) int {
+	if asJSON {
+		mode := r.Mode
+		if mode == "" {
+			mode = "web"
+		}
+		view := map[string]any{
+			"schema_version": r.SchemaVersion, "mode": mode, "host": r.Host, "port": r.Port,
+			"checked_at": r.CheckedAt, "nca_target": target, "nca": r.NCA,
+			"compliance_profiles": map[string]probe.ComplianceVerdict{
+				"nca_moderate": r.ComplianceProfiles["nca_moderate"],
+				"nca_advanced": r.ComplianceProfiles["nca_advanced"],
+			},
+		}
+		if json.NewEncoder(w).Encode(view) != nil {
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintf(w, "%s  %s r%d  %s\n%s\n", net.JoinHostPort(r.Host, strconv.Itoa(r.Port)), r.NCA.Edition, r.NCA.Revision, r.CheckedAt, r.NCA.Scope)
+	for _, level := range []string{"moderate", "advanced"} {
+		if target == "both" || target == level {
+			fmt.Fprintf(w, "%s — %s\n", level, r.ComplianceProfiles["nca_"+level].Summary)
+		}
+	}
+	for _, c := range r.NCA.Checks {
+		state := c.Moderate
+		if target == "advanced" {
+			state = c.Advanced
+		}
+		if target == "both" {
+			state = "moderate " + c.Moderate + " / advanced " + c.Advanced
+		}
+		fmt.Fprintf(w, "\n[%s] §%s %s — %s\n  %s\n", state, c.Clause, c.Item, c.Observed, c.Action)
+	}
+	fmt.Fprintln(w, "\nhttps://cryptodoom.hazem.sa/guides/nca.md")
 	return 0
 }
 
@@ -171,7 +218,11 @@ func portFromTarget(target string) int {
 func enabled(b bool) *bool { return &b }
 
 func writeText(w io.Writer, r *probe.Report) {
-	fmt.Fprintf(w, "%s:%d  grade %s (%d/100)  %s\n", r.Host, r.Port, r.Grade, r.Score, r.StatusLabel)
+	fmt.Fprintf(w, "%s:%d  ", r.Host, r.Port)
+	if r.Grade != "" {
+		fmt.Fprintf(w, "grade %s (%d/100)  ", r.Grade, r.Score)
+	}
+	fmt.Fprintln(w, r.StatusLabel)
 	fmt.Fprintf(w, "%s\n\n", r.Verdict)
 
 	if r.Mode == "ssh" {
@@ -222,13 +273,13 @@ func writeTLS(w io.Writer, r *probe.Report) {
 		state(probe.CheckStaticRSA, t.StaticRSAAccepted, "ACCEPTED", "off"),
 		state(probe.CheckPQClientHelloDrop, t.MiddleboxMTUDrop, "DETECTED", "no"))
 	if c := r.Certificates.Leaf; c != nil {
-		fmt.Fprintf(w, "Certificate:      %s %s leaf, %d-day lifetime, verified=%t\n", c.PublicKeyAlgorithm, c.KeyBitsOrCurve, c.LifetimeDays, r.Certificates.Verified)
+		fmt.Fprintf(w, "Certificate:      %s leaf, %d-day lifetime, verified=%t\n", c.KeyDescription(), c.LifetimeDays, r.Certificates.Verified)
 	}
 	if t.EdgeProvider != "" {
 		fmt.Fprintf(w, "Edge:             %s (origin not checked)\n", t.EdgeProvider)
 	}
 	if len(t.InconclusiveChecks) > 0 {
-		fmt.Fprintf(w, "Not confirmed:    %s (timed out twice, not scored)\n", strings.Join(t.InconclusiveChecks, ", "))
+		fmt.Fprintf(w, "Not confirmed:    %s (timed out, not scored)\n", strings.Join(t.InconclusiveChecks, ", "))
 	}
 }
 
@@ -241,7 +292,15 @@ func writeSSH(w io.Writer, s *probe.SSHResult) {
 		fmt.Fprintf(w, "SSH:              %s\n", msg)
 		return
 	}
-	fmt.Fprintf(w, "SSH key exchange: %s (pq=%t, classical fallback=%t)\n", orNone(s.NegotiatedKEX), s.IsPQKEX, s.ClassicalFallbackOK)
+	if s.NegotiatedKEX == "" {
+		fmt.Fprintln(w, "SSH:              key exchange incomplete")
+		return
+	}
+	fallback := strconv.FormatBool(s.ClassicalFallbackOK)
+	if s.ClassicalFallbackInconclusive {
+		fallback = "unconfirmed"
+	}
+	fmt.Fprintf(w, "SSH key exchange: %s (pq=%t, classical fallback=%s)\n", s.NegotiatedKEX, s.IsPQKEX, fallback)
 	fmt.Fprintf(w, "SSH host key:     %s\n", orNone(s.HostKeyAlgorithm))
 }
 

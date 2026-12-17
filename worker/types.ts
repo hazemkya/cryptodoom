@@ -1,4 +1,5 @@
 import type { ProbeContainer } from "./container.ts";
+import type { NCAAssessment } from "./nca.ts";
 import type { ProbeCoordinator } from "./probe-coordinator.ts";
 
 export interface RateLimitBinding {
@@ -33,6 +34,26 @@ export interface Finding {
   ref_label?: string;
 }
 
+interface Certificate {
+  role: string;
+  subject: string;
+  issuer: string;
+  public_key_algorithm: string;
+  key_bits_or_curve: string;
+  signature_algorithm: string;
+  not_before: string;
+  not_after: string;
+  lifetime_days: number;
+  is_ca: boolean;
+  is_p256_ca: boolean;
+  is_pq: boolean;
+}
+
+interface TLSHandshake {
+  cipher_suite: string;
+  negotiated_group: string;
+}
+
 export interface ProbeReport {
   schema_version: string;
   mode?: "web" | "ssh";
@@ -60,20 +81,24 @@ export interface ProbeReport {
     offered_pq_group: string;
     negotiated_group?: string;
     negotiated_group_id?: string;
+    used_classical_fallback?: boolean;
     is_pq_hybrid: boolean;
     is_browser_default_pq: boolean;
     pqc_level: string;
     supported_pq_groups?: Array<{
       name: string;
+      cipher_suite?: string;
       code_point: string;
       supported: boolean;
       standard: string;
       error?: string;
-      /** Both attempts timed out; `supported` carries no information. */
+      /** The check timed out, so `supported` carries no information. */
       inconclusive?: boolean;
     }>;
     classical_tls13_fallback_ok: boolean;
+    classical_tls13_fallback?: TLSHandshake;
     classical_tls12_ok: boolean;
+    classical_tls12?: TLSHandshake;
     middlebox_mtu_drop: boolean;
     hello_retry_request: boolean;
     tls10_accepted: boolean;
@@ -86,9 +111,11 @@ export interface ProbeReport {
     alt_svc?: string;
     handshake_ms: number;
     split_rollout_detected: boolean;
-    /** Checks that timed out twice; their booleans carry no information and are not scored. */
+    /** Checks that timed out. Their booleans carry no information and are not scored. */
     inconclusive_checks?: string[];
     ip_results?: Array<{
+      primary?: boolean;
+      cipher_suite?: string;
       ip: string;
       family: string;
       reachable: boolean;
@@ -102,22 +129,10 @@ export interface ProbeReport {
   certificates: {
     verified: boolean;
     verify_error?: string;
-    leaf?: {
-      subject: string;
-      issuer: string;
-      public_key_algorithm: string;
-      key_bits_or_curve: string;
-      signature_algorithm: string;
-      lifetime_days: number;
-    };
-    chain?: Array<{
-      role: string;
-      subject: string;
-      public_key_algorithm: string;
-      key_bits_or_curve: string;
-      is_p256_ca: boolean;
-      is_pq: boolean;
-    }>;
+    leaf?: Certificate;
+    chain?: Certificate[];
+    presented_chain?: Certificate[];
+    alternate_chains?: Certificate[][];
     has_p256_ca: boolean;
     p256_ca_subjects?: string[];
     has_pq_signature: boolean;
@@ -131,11 +146,14 @@ export interface ProbeReport {
     weak_signature_algorithms?: string[];
   };
   http3?: {
+    cipher_suite?: string;
     advertised: boolean;
     reachable: boolean;
     negotiated_group?: string;
     is_pq_hybrid: boolean;
     classical_fallback_ok: boolean;
+    classical_fallback?: TLSHandshake;
+    classical_fallback_inconclusive?: boolean;
     udp_fragmentation_suspected: boolean;
     alpn?: string;
     error?: string;
@@ -143,6 +161,7 @@ export interface ProbeReport {
   email_mx?: {
     checked: boolean;
     hosts?: Array<{
+      cipher_suite?: string;
       host: string;
       preference: number;
       reachable: boolean;
@@ -161,12 +180,21 @@ export interface ProbeReport {
     error?: string;
   };
   ssh?: {
+    read_cipher?: string;
+    write_cipher?: string;
     checked: boolean;
     reachable: boolean;
     banner?: string;
     negotiated_kex?: string;
     is_pq_kex: boolean;
     classical_fallback_ok: boolean;
+    classical_fallback_inconclusive?: boolean;
+    classical_fallback?: {
+      negotiated_kex: string;
+      host_key_algorithm: string;
+      read_cipher: string;
+      write_cipher: string;
+    };
     host_key_algorithm?: string;
     is_pq_host_key: boolean;
     advertised_kex?: string[];
@@ -195,7 +223,8 @@ export interface ProbeReport {
     https_record_h3: boolean;
     error?: string;
   };
-  findings: Finding[];
+  findings: Finding[] | null;
   compliance_profiles: Record<string, { status: string; summary: string }>;
+  nca?: NCAAssessment;
   openssl_verify_commands: string[];
 }

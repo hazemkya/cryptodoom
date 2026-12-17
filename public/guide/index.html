@@ -10,10 +10,10 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="describedby" href="/llms.txt">
   <style>html,body{background:#020203;color:#F4F1EA;margin:0}</style>
-  <link rel="stylesheet" href="/css/site.css">
+  <link rel="stylesheet" href="/css/site.css?v=1.1">
   <link rel="expect" href="#guides-head" blocking="render">
   <link rel="preload" href="/assets/fonts/quicksand-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <script type="module" src="/js/site.js"></script>
+  <script type="module" src="/js/site.js?v=1.1"></script>
   <link rel="modulepreload" href="/js/ossuary-gl.js">
   <link rel="preload" href="/assets/skull-points.v1.bin" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)">
   <noscript><style>.js-only{display:none!important}</style></noscript>
@@ -88,8 +88,8 @@
           Code migration steps and plain-text specs written for coding agents.
         </p>
         <div class="page-meta-row">
-          <span>9 guides</span>
-          <span>Go, Node.js, Python, and OpenSSL runtime verified in CI</span>
+          <span>10 guides</span>
+          <span>Tests cover Go, Node.js and Python samples with OpenSSL cross-checks</span>
           <span><a href="/guides/index.txt" class="mono">/guides/index.txt</a></span>
         </div>
       </section>
@@ -98,7 +98,7 @@
         <div class="filter-bar" role="group" aria-label="Filter guides by topic">
           <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">
             <span>All</span>
-            <span class="filter-count">9</span>
+            <span class="filter-count">10</span>
           </button>
           <button type="button" class="filter-btn" data-filter="tls" aria-pressed="false">
             <span>TLS and transport</span>
@@ -109,8 +109,8 @@
             <span class="filter-count">2</span>
           </button>
           <button type="button" class="filter-btn" data-filter="inventory" aria-pressed="false">
-            <span>Inventory</span>
-            <span class="filter-count">1</span>
+            <span>Inventory and policy</span>
+            <span class="filter-count">2</span>
           </button>
         </div>
 
@@ -137,6 +137,29 @@
               <button type="button" class="quiet-btn js-only" data-copy-path="/guides/inventory.md" aria-label="Copy URL for Cryptographic inventory"><span data-copy-label>Copy URL</span></button>
               <span class="visually-hidden" role="status"></span>
               <a href="/guides/inventory.md" class="quiet-btn mono">.md</a>
+            </div>
+          </li>
+
+          <li class="guide-row" data-category="inventory">
+            <div class="guide-row-main">
+              <div class="guide-row-head">
+                <a href="/guides/nca.md" class="guide-row-title">Saudi NCA NCS-2:2026</a>
+                <span class="guide-format-tag">Policy</span>
+              </div>
+              <p class="guide-row-scope">
+                Choose Moderate or Advanced, review the evidence and complete the owner checklist.
+              </p>
+            </div>
+            <div class="guide-row-actions">
+              <button type="button" class="quiet-btn js-only" data-copy-guide="/guides/nca.md" aria-label="Copy prompt for Saudi NCA NCS-2:2026">
+                <span data-copy-label>Copy prompt</span>
+                <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+                <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+              </button>
+              <span class="visually-hidden" role="status"></span>
+              <button type="button" class="quiet-btn js-only" data-copy-path="/guides/nca.md" aria-label="Copy URL for Saudi NCA NCS-2:2026"><span data-copy-label>Copy URL</span></button>
+              <span class="visually-hidden" role="status"></span>
+              <a href="/guides/nca.md" class="quiet-btn mono">.md</a>
             </div>
           </li>
 
@@ -239,7 +262,7 @@
                 <span class="guide-format-tag">Markdown</span>
               </div>
               <p class="guide-row-scope">
-                FIPS 204 ML-DSA, FIPS 205 SLH-DSA, RFC 9964 JOSE and COSE <code>"kty": "AKP"</code>, dual verification, and negative tests.
+                FIPS 204 ML-DSA, FIPS 205 SLH-DSA, RFC 9964 AKP keys in JOSE and COSE, dual verification, and negative tests.
               </p>
             </div>
             <div class="guide-row-actions">

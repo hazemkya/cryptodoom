@@ -5,6 +5,43 @@ import (
 	"testing"
 )
 
+func TestIncompleteAndPerfectSSH(t *testing.T) {
+	s := &SSHResult{Checked: true, Reachable: true, Banner: "SSH-2.0-test", Error: "exchange incomplete"}
+	r := &Report{Mode: "ssh", SSH: s}
+	scoreSSHReport(r, "sample.test")
+	if r.Score != 0 || r.Grade != "" || r.Status != "incomplete" || r.ComplianceProfiles["commercial_nist"].Status != "inconclusive" {
+		t.Fatalf("banner-only exchange was scored: %+v", r)
+	}
+	web := hybridTLSReport()
+	web.SSH = s
+	scoreReport(web)
+	if web.Status != "incomplete" || web.Score != 96 {
+		t.Fatalf("the SSH gap must remain visible alongside the TLS score: %s", web.Verdict)
+	}
+	for _, f := range web.Findings {
+		if f.ID == "ssh-classical-kex" {
+			t.Fatal("banner presented as classical key exchange")
+		}
+	}
+	s.NegotiatedKEX, s.HostKeyAlgorithm = "mlkem768x25519-sha256", "ssh-mldsa44-ed25519"
+	s.IsPQKEX, s.IsPQHostKey, s.Error = true, true, ""
+	s.ClassicalFallbackInconclusive = true
+	scoreSSHReport(r, "sample.test")
+	if r.Status != "incomplete" || r.ComplianceProfiles["commercial_nist"].Status != "inconclusive" || strings.Contains(r.Breakdown.TrafficEncryption.Detail, "failed") {
+		t.Fatal("timed-out SSH fallback must be unconfirmed")
+	}
+	s.ClassicalFallbackInconclusive = false
+	scoreSSHReport(r, "sample.test")
+	if r.Status == "ready" {
+		t.Fatal("failed SSH fallback cannot produce a Ready verdict")
+	}
+	s.ClassicalFallbackOK = true
+	scoreSSHReport(r, "sample.test")
+	if r.Score != 100 || r.Status != "ready" || r.Findings == nil || len(r.Findings) != 0 {
+		t.Fatal("a perfect SSH result must serialize an empty findings list")
+	}
+}
+
 func TestScoreReportMatrix(t *testing.T) {
 	t.Run("Grade A interim ceiling (96/100)", func(t *testing.T) {
 		r := &Report{
@@ -51,6 +88,7 @@ func TestScoreReportMatrix(t *testing.T) {
 			Certificates: CertificateResult{
 				Verified:          true,
 				HasPQSignature:    true,
+				Leaf:              &CertSummary{PublicKeyAlgorithm: "ML-DSA", KeyBitsOrCurve: "ML-DSA-65"},
 				LeafLifetimeDays:  14,
 				MeetsCurrentSC081: true,
 				MeetsMar2027SC081: true,
@@ -273,6 +311,7 @@ func TestScoreReportMatrix(t *testing.T) {
 				NegotiatedGroupID:            "0x001D",
 				PQCLevel:                     "classical_only",
 				ServerPrefersClassicalOverPQ: true,
+				SupportedPQGroups:            []GroupProbe{{Name: "SecP384r1MLKEM1024", Supported: true}},
 				ClassicalTLS13FallbackOK:     true,
 			},
 			Certificates: CertificateResult{
@@ -291,6 +330,9 @@ func TestScoreReportMatrix(t *testing.T) {
 		for _, f := range r.Findings {
 			if f.ID == "tls-server-prefers-classical" {
 				found = true
+				if !strings.Contains(f.Detail, "SecP384r1MLKEM1024") || strings.Contains(f.Detail+r.FixGoal, "X25519MLKEM768") {
+					t.Fatal("preference advice assumed a different hybrid was supported")
+				}
 			}
 		}
 		if !found {
@@ -357,8 +399,8 @@ func TestScoreReportMatrix(t *testing.T) {
 		if r.Breakdown.TrafficEncryption.Score != 50 || r.Score != 86 || r.Grade != "B" {
 			t.Fatalf("got traffic=%d total=%d grade=%s, want 50 86 B", r.Breakdown.TrafficEncryption.Score, r.Score, r.Grade)
 		}
-		if r.ComplianceProfiles["us_cnsa2"].Status != "interim" {
-			t.Fatalf("expected us_cnsa2 interim status, got %+v", r.ComplianceProfiles["us_cnsa2"])
+		if v := r.ComplianceProfiles["us_cnsa2"]; v.Status != "interim" || !strings.Contains(v.Summary, "calls for standalone MLKEM1024") {
+			t.Fatalf("the hybrid alone does not establish standalone support: %+v", v)
 		}
 	})
 
@@ -395,6 +437,7 @@ func TestScoreReportMatrix(t *testing.T) {
 
 	t.Run("Timed-out classical fallback is neither failed nor passed", func(t *testing.T) {
 		r := pqReady()
+		r.Port = 8443
 		r.TLS.ClassicalTLS13FallbackOK = false
 		r.TLS.InconclusiveChecks = []string{CheckClassicalTLS13Fallback}
 		scoreReport(r)
@@ -405,6 +448,9 @@ func TestScoreReportMatrix(t *testing.T) {
 		if r.Score != 96 {
 			t.Fatalf("inconclusive check must not change the score, got %d", r.Score)
 		}
+		if r.Status != "incomplete" || r.Tone == "pass" || strings.Contains(r.FixGoal, "443") || !strings.Contains(r.Verdict, "8443") {
+			t.Fatalf("overstated readiness: %s %s", r.Verdict, r.FixGoal)
+		}
 		for _, name := range []string{"commercial_nist", "eu_uk_au"} {
 			if got := r.ComplianceProfiles[name].Status; got != "inconclusive" {
 				t.Fatalf("%s = %q, want inconclusive", name, got)
@@ -414,8 +460,13 @@ func TestScoreReportMatrix(t *testing.T) {
 
 	t.Run("Confirmed broken classical fallback still fails", func(t *testing.T) {
 		r := pqReady()
+		r.Certificates.HasPQSignature = true
+		r.Certificates.Leaf = &CertSummary{PublicKeyAlgorithm: "ML-DSA", KeyBitsOrCurve: "ML-DSA-65"}
 		r.TLS.ClassicalTLS13FallbackOK = false
 		scoreReport(r)
+		if r.Score != 90 || r.Status == "ready" {
+			t.Fatalf("a confirmed failure at 90 points must stay visible: %s", r.Verdict)
+		}
 		if ids := findingIDs(r); !ids["tls-broken-classical-fallback"] || ids["tls-checks-inconclusive"] {
 			t.Fatalf("unexpected findings %v", ids)
 		}

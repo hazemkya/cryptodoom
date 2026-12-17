@@ -70,7 +70,7 @@ test("Node.js 24 TLS server negotiates X25519MLKEM768 with OpenSSL, keeps classi
         `127.0.0.1:${port}`,
         "-tls1_3",
         "-groups",
-        "X25519:prime256v1",
+        "X25519:prime256v1:secp384r1",
         "-brief",
       ]);
       assert.match(cl13.stderr + cl13.stdout, /CONNECTION ESTABLISHED/);

@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -42,6 +43,10 @@ type rsaPSSParams struct {
 	HashAlgorithm pkix.AlgorithmIdentifier `asn1:"explicit,tag:0,optional"`
 }
 
+func tlsAlgorithms(st tls.ConnectionState) *TLSAlgorithms {
+	return &TLSAlgorithms{CipherSuite: tls.CipherSuiteName(st.CipherSuite), NegotiatedGroup: curveName(st.CurveID)}
+}
+
 func curveName(id tls.CurveID) string {
 	switch id {
 	case tls.X25519MLKEM768:
@@ -78,8 +83,22 @@ func isPQHybridCurve(id tls.CurveID) bool {
 	return id == tls.X25519MLKEM768 || id == tls.SecP256r1MLKEM768 || id == tls.SecP384r1MLKEM1024
 }
 
-func isAnyPQCurve(id tls.CurveID) bool {
-	return isPQHybridCurve(id) || id == tls.MLKEM1024
+// Optional capability checks never change what the primary connection negotiated.
+func (t *TLSResult) recordKeyExchange(state tls.ConnectionState) {
+	t.NegotiatedGroup = curveName(state.CurveID)
+	t.NegotiatedGroupID = curveHex(state.CurveID)
+	t.IsPQHybrid = isPQHybridCurve(state.CurveID)
+	t.IsBrowserDefaultPQ = state.CurveID == tls.X25519MLKEM768
+	switch {
+	case t.IsBrowserDefaultPQ:
+		t.PQCLevel = "hybrid_mlkem768"
+	case t.IsPQHybrid:
+		t.PQCLevel = "hybrid_secp_mlkem"
+	case state.CurveID == tls.MLKEM1024:
+		t.PQCLevel = "pure_mlkem"
+	default:
+		t.PQCLevel = "classical_only"
+	}
 }
 
 func tlsVersionString(v uint16) string {
@@ -196,10 +215,11 @@ func probeTLSAndCerts(
 		)
 	}
 	var inconclusive []string
-	if primaryErr == nil && classical13Err != nil && isTimeoutErr(classical13Err) {
+	if isTimeoutErr(classical13Err) {
 		inconclusive = append(inconclusive, CheckClassicalTLS13Fallback)
 	}
 
+	usedFallback := primaryErr != nil
 	if primaryErr != nil && classical13Err == nil {
 		// Only classify as middlebox MTU drop when primary failed with a genuine network drop (not a TLS alert or parent timeout).
 		if isDropError(ctx, primaryErr) {
@@ -227,14 +247,15 @@ func probeTLSAndCerts(
 	}
 
 	tlsRes.Reachable = true
+	tlsRes.UsedClassicalFallback = usedFallback
 	tlsRes.Protocol = tlsVersionString(primaryState.Version)
 	tlsRes.CipherSuite = tls.CipherSuiteName(primaryState.CipherSuite)
-	tlsRes.NegotiatedGroup = curveName(primaryState.CurveID)
-	tlsRes.NegotiatedGroupID = curveHex(primaryState.CurveID)
-	tlsRes.IsPQHybrid = isPQHybridCurve(primaryState.CurveID)
-	tlsRes.IsBrowserDefaultPQ = primaryState.CurveID == tls.X25519MLKEM768
+	tlsRes.recordKeyExchange(primaryState)
 	tlsRes.HandshakeMs = primaryMs
 	tlsRes.ClassicalTLS13FallbackOK = classical13Err == nil && classical13State.Version == tls.VersionTLS13
+	if tlsRes.ClassicalTLS13FallbackOK {
+		tlsRes.ClassicalTLS13Fallback = tlsAlgorithms(classical13State)
+	}
 
 	// Audit the certificate chain from the primary handshake immediately.
 	certRes = auditCertificateChain(primaryState.PeerCertificates, host, now)
@@ -248,7 +269,7 @@ func probeTLSAndCerts(
 	}{
 		{tls.X25519MLKEM768, "X25519MLKEM768", "0x11EC", "RFC 10024 (browser default)"},
 		{tls.SecP256r1MLKEM768, "SecP256r1MLKEM768", "0x11EB", "RFC 10024 (FIPS hybrid)"},
-		{tls.SecP384r1MLKEM1024, "SecP384r1MLKEM1024", "0x11ED", "RFC 10024 (CNSA 2.0 hybrid)"},
+		{tls.SecP384r1MLKEM1024, "SecP384r1MLKEM1024", "0x11ED", "RFC 10024 (P-384 hybrid)"},
 		{tls.MLKEM1024, "MLKEM1024", "0x0202", "FIPS 203 pure ML-KEM-1024"},
 	}
 
@@ -256,9 +277,11 @@ func probeTLSAndCerts(
 	ipResults := make([]IPProbeResult, len(probeIPs))
 	ipResults[primaryIdx] = IPProbeResult{
 		IP:              probeIPs[primaryIdx].String(),
+		Primary:         true,
 		Family:          ipFamily(probeIPs[primaryIdx]),
 		Reachable:       true,
 		Protocol:        tlsRes.Protocol,
+		CipherSuite:     tlsRes.CipherSuite,
 		NegotiatedGroup: tlsRes.NegotiatedGroup,
 		IsPQHybrid:      tlsRes.IsPQHybrid,
 		LatencyMs:       primaryMs,
@@ -266,7 +289,7 @@ func probeTLSAndCerts(
 
 	var wg sync.WaitGroup
 
-	// Targeted PQ group probes (so FIPS/CNSA servers preferring SecP hybrids are never missed).
+	// Targeted PQ group capabilities.
 	groupTimedOut := make([]bool, len(pqTargets))
 	probeGroup := func(idx int, timeout time.Duration) {
 		t := pqTargets[idx]
@@ -282,6 +305,7 @@ func probeTLSAndCerts(
 		}
 		if err == nil && st.Version == tls.VersionTLS13 && st.CurveID == t.curve {
 			gp.Supported = true
+			gp.CipherSuite = tls.CipherSuiteName(st.CipherSuite)
 		} else if err != nil {
 			gp.Error = err.Error()
 		}
@@ -291,11 +315,12 @@ func probeTLSAndCerts(
 	for i, target := range pqTargets {
 		if target.curve == primaryState.CurveID && primaryState.Version == tls.VersionTLS13 {
 			groupResults[i] = GroupProbe{
-				Name:      target.name,
-				CodePoint: target.hex,
-				Supported: true,
-				Standard:  target.standard,
-				LatencyMs: primaryMs,
+				Name:        target.name,
+				CodePoint:   target.hex,
+				Supported:   true,
+				CipherSuite: tlsRes.CipherSuite,
+				Standard:    target.standard,
+				LatencyMs:   primaryMs,
 			}
 			continue
 		}
@@ -315,12 +340,20 @@ func probeTLSAndCerts(
 			tls.VersionTLS12, tls.VersionTLS12, timeout,
 		)
 		tls12 = checkResult{OK: err == nil && st.Version == tls.VersionTLS12, TimedOut: isTimeoutErr(err)}
+		if tls12.OK {
+			tlsRes.ClassicalTLS12 = tlsAlgorithms(st)
+		}
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		probeTLS12(3 * time.Second)
-	}()
+	if usedFallback && primaryState.Version == tls.VersionTLS12 {
+		tls12.OK = true
+		tlsRes.ClassicalTLS12 = tlsAlgorithms(primaryState)
+	} else {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			probeTLS12(3 * time.Second)
+		}()
+	}
 
 	// Wire-level diagnostic probes (TLS 1.0, TLS 1.1, static RSA, draft Kyber 0x6399, HRR/MTU).
 	var tls10, tls11, staticRSA, draftKyber checkResult
@@ -376,6 +409,7 @@ func probeTLSAndCerts(
 			} else {
 				r.Reachable = true
 				r.Protocol = tlsVersionString(st.Version)
+				r.CipherSuite = tls.CipherSuiteName(st.CipherSuite)
 				r.NegotiatedGroup = curveName(st.CurveID)
 				r.IsPQHybrid = isPQHybridCurve(st.CurveID)
 			}
@@ -466,34 +500,9 @@ func probeTLSAndCerts(
 		}
 	}
 
-	// If default unpinned Go 1.27 ClientHello (which already offers X25519MLKEM768,
-	// SecP256r1MLKEM768, and SecP384r1MLKEM1024) negotiated a classical curve while a
-	// forced PQ hybrid probe succeeded, do NOT falsely award PQ credit: browsers will
-	// also get classical TLS until server group preference puts PQ ahead of classical.
-	// Only promote pure MLKEM1024 (which Go 1.27 does not offer in unpinned defaults)
-	// when TLS 1.3 was negotiated.
-	if !isAnyPQCurve(primaryState.CurveID) && primaryState.Version == tls.VersionTLS13 {
-		if hasSupportedGroup(groupResults, "X25519MLKEM768") ||
-			hasSupportedGroup(groupResults, "SecP256r1MLKEM768") ||
-			hasSupportedGroup(groupResults, "SecP384r1MLKEM1024") {
-			tlsRes.ServerPrefersClassicalOverPQ = true
-		} else if hasSupportedGroup(groupResults, "MLKEM1024") {
-			tlsRes.NegotiatedGroup = "MLKEM1024"
-			tlsRes.NegotiatedGroupID = "0x0202"
-		}
-	}
-
-	switch {
-	case tlsRes.IsBrowserDefaultPQ:
-		tlsRes.PQCLevel = "hybrid_mlkem768"
-	case tlsRes.IsPQHybrid:
-		tlsRes.PQCLevel = "hybrid_secp_mlkem"
-	case primaryState.Version == tls.VersionTLS13 && !tlsRes.ServerPrefersClassicalOverPQ && hasSupportedGroup(groupResults, "MLKEM1024"):
-		tlsRes.PQCLevel = "pure_mlkem"
-	case tlsRes.DraftKyberAccepted:
-		tlsRes.PQCLevel = "draft_kyber"
-	default:
-		tlsRes.PQCLevel = "classical_only"
+	// Go's default offer includes the three hybrids, but excludes standalone MLKEM1024.
+	if !tlsRes.UsedClassicalFallback && tlsRes.PQCLevel == "classical_only" && primaryState.Version == tls.VersionTLS13 {
+		tlsRes.ServerPrefersClassicalOverPQ = len(tlsRes.supportedHybrids()) > 0
 	}
 
 	if edgeProvider != "" {
@@ -530,9 +539,19 @@ func runConcurrently(fns []func()) {
 	wg.Wait()
 }
 
+func (t TLSResult) supportedHybrids() []string {
+	var names []string
+	for _, name := range []string{"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"} {
+		if hasSupportedGroup(t.SupportedPQGroups, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func hasSupportedGroup(groups []GroupProbe, name string) bool {
 	for _, g := range groups {
-		if g.Name == name && g.Supported {
+		if g.Name == name && g.Supported && !g.Inconclusive {
 			return true
 		}
 	}
@@ -629,21 +648,34 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 		CurrentTime:   now,
 	}
 	chains, verifyErr := leaf.Verify(verifyOpts)
-	if verifyErr == nil && len(chains) > 0 {
-		res.Verified = true
-	} else if verifyErr != nil {
+	res = summarizePaths(peerCerts, chains, now)
+	if verifyErr != nil {
 		res.VerifyError = verifyErr.Error()
 	}
+	return res
+}
 
-	// Select the best chain to display: prefer a verified chain that avoids ECDSA P-256 CAs if cross-signed.
+// The browser grade retains its preferred path. Preserve the other verified
+// paths and the server's original presentation for independent policy checks.
+func summarizePaths(peerCerts []*x509.Certificate, chains [][]*x509.Certificate, now time.Time) CertificateResult {
+	res := CertificateResult{Verified: len(chains) > 0}
 	activeChain := peerCerts
-	if len(chains) > 0 {
-		activeChain = chains[0]
-		for _, candidate := range chains {
+	if res.Verified {
+		selected := 0
+		for i, candidate := range chains {
 			if !chainHasP256CA(candidate) {
-				activeChain = candidate
+				selected = i
 				break
 			}
+		}
+		activeChain = chains[selected]
+		for i, chain := range chains {
+			if i != selected {
+				res.AlternateChains = append(res.AlternateChains, summarizeChain(chain, true))
+			}
+		}
+		if !slices.EqualFunc(activeChain, peerCerts, (*x509.Certificate).Equal) {
+			res.PresentedChain = summarizeChain(peerCerts, false)
 		}
 	}
 
@@ -651,34 +683,19 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 	var weakSigs []string
 	leafValidAtCutoff := true
 	allStrongInterim := true
-	allNonRootPQ := len(activeChain) > 0
-	nonRootCount := 0
+	res.Chain = summarizeChain(activeChain, res.Verified)
+	res.HasPQSignature = res.Verified && res.Chain[len(res.Chain)-1].Role == "root"
 
 	for i, c := range activeChain {
-		role := "intermediate"
+		summary := res.Chain[i]
+		res.HasPQSignature = res.HasPQSignature && summary.IsPQ
 		if i == 0 {
-			role = "leaf"
-		} else if i == len(activeChain)-1 && c.IsCA && bytesEqualDN(c.RawSubject, c.RawIssuer) {
-			role = "root"
-		}
-
-		summary := summarizeCert(c, role)
-		res.Chain = append(res.Chain, summary)
-		if i == 0 {
-			cp := summary
-			res.Leaf = &cp
+			res.Leaf = &res.Chain[i]
 			res.LeafLifetimeDays = summary.LifetimeDays
 			res.DaysUntilExpiry = int(c.NotAfter.Sub(now).Hours() / 24)
 			leafValidAtCutoff = !c.NotAfter.Before(p256CACutoff)
 			res.MeetsCurrentSC081 = summary.LifetimeDays <= 200
 			res.MeetsMar2027SC081 = summary.LifetimeDays <= 100
-		}
-
-		if role != "root" {
-			nonRootCount++
-			if !summary.IsPQ {
-				allNonRootPQ = false
-			}
 		}
 
 		if i > 0 && summary.IsP256CA {
@@ -687,7 +704,7 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 		}
 
 		// Weak signature check: skip self-signed root hash algorithm, but still enforce RSA >= 2048 key size on all certs.
-		if role != "root" {
+		if summary.Role != "root" {
 			if weak := detectWeakCertSignature(c); weak != "" {
 				weakSigs = append(weakSigs, fmt.Sprintf("%s (%s)", weak, summary.Subject))
 			}
@@ -700,7 +717,6 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 		}
 	}
 
-	res.HasPQSignature = nonRootCount > 0 && allNonRootPQ
 	res.P256CASubjects = p256CAs
 	res.ChromeP256CutoffRisk = res.HasP256CA
 	switch {
@@ -726,16 +742,18 @@ func chainHasP256CA(chain []*x509.Certificate) bool {
 	return false
 }
 
-func bytesEqualDN(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+func summarizeChain(chain []*x509.Certificate, verified bool) []CertSummary {
+	out := make([]CertSummary, len(chain))
+	for i, c := range chain {
+		role := "intermediate"
+		if i == 0 {
+			role = "leaf"
+		} else if i == len(chain)-1 && c.IsCA && (verified || bytes.Equal(c.RawSubject, c.RawIssuer)) {
+			role = "root"
 		}
+		out[i] = summarizeCert(c, role)
 	}
-	return true
+	return out
 }
 
 func isECDSAP256Key(pub any) bool {
@@ -744,10 +762,9 @@ func isECDSAP256Key(pub any) bool {
 }
 
 func isInterimStrongKey(c *x509.Certificate) bool {
-	if isPQCert(c) {
-		return true
-	}
 	switch k := c.PublicKey.(type) {
+	case *mldsa.PublicKey:
+		return true
 	case *ecdsa.PublicKey:
 		return k.Curve == elliptic.P384() || k.Curve == elliptic.P521()
 	case *rsa.PublicKey:
@@ -759,36 +776,35 @@ func isInterimStrongKey(c *x509.Certificate) bool {
 	}
 }
 
-func isPQCert(c *x509.Certificate) bool {
+func issuerSignature(c *x509.Certificate) (string, bool) {
 	switch c.SignatureAlgorithm {
 	case x509.MLDSA44, x509.MLDSA65, x509.MLDSA87:
-		return true
-	}
-	if _, ok := c.PublicKey.(*mldsa.PublicKey); ok {
-		return true
-	}
-	return hasSLHDSAOID(c.Raw)
-}
-
-func hasSLHDSAOID(raw []byte) bool {
-	var parsed rawCertTBSSig
-	if _, err := asn1.Unmarshal(raw, &parsed); err != nil {
-		return false
-	}
-	oid := parsed.SignatureAlgorithm.Algorithm
-	if len(oid) == len(oidArcSLHDSA)+1 {
-		match := true
-		for i := range oidArcSLHDSA {
-			if oid[i] != oidArcSLHDSA[i] {
-				match = false
-				break
+		return c.SignatureAlgorithm.String(), true
+	case x509.UnknownSignatureAlgorithm:
+		var parsed rawCertTBSSig
+		if _, err := asn1.Unmarshal(c.Raw, &parsed); err == nil {
+			if name := slhDSAName(parsed.SignatureAlgorithm); name != "" {
+				return name, true
 			}
 		}
-		if match && oid[len(oid)-1] >= 20 && oid[len(oid)-1] <= 31 {
-			return true
-		}
 	}
-	return false
+	return c.SignatureAlgorithm.String(), false
+}
+
+// RFC 9814 §3. Recognizing a parameter set does not verify a signature.
+func slhDSAName(alg pkix.AlgorithmIdentifier) string {
+	oid := alg.Algorithm
+	if len(alg.Parameters.FullBytes) != 0 || len(oid) != len(oidArcSLHDSA)+1 || !oid[:len(oid)-1].Equal(oidArcSLHDSA) {
+		return ""
+	}
+	names := [...]string{
+		"SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-128f", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-192f", "SLH-DSA-SHA2-256s", "SLH-DSA-SHA2-256f",
+		"SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f",
+	}
+	if i := oid[len(oid)-1] - 20; i >= 0 && i < len(names) {
+		return names[i]
+	}
+	return ""
 }
 
 func detectWeakCertSignature(c *x509.Certificate) string {
@@ -821,6 +837,14 @@ func detectWeakCertSignature(c *x509.Certificate) string {
 
 func summarizeCert(c *x509.Certificate, role string) CertSummary {
 	pubAlgo, keyDesc := describePublicKey(c.PublicKey)
+	if pubAlgo == "Unknown" {
+		var spki struct{ Algorithm pkix.AlgorithmIdentifier }
+		if _, err := asn1.Unmarshal(c.RawSubjectPublicKeyInfo, &spki); err == nil {
+			if name := slhDSAName(spki.Algorithm); name != "" {
+				pubAlgo, keyDesc = "SLH-DSA", name
+			}
+		}
+	}
 	subj := c.Subject.CommonName
 	if subj == "" {
 		subj = c.Subject.String()
@@ -829,14 +853,13 @@ func summarizeCert(c *x509.Certificate, role string) CertSummary {
 	if iss == "" {
 		iss = c.Issuer.String()
 	}
-	lifetimeDays := int(c.NotAfter.Sub(c.NotBefore).Hours() / 24)
-	if lifetimeDays < 0 {
-		lifetimeDays = 0
+	// CA/B Forum §6.3.2 counts each started 86,400-second day.
+	lifetime := max(0, c.NotAfter.Sub(c.NotBefore))
+	lifetimeDays := int(lifetime / (24 * time.Hour))
+	if lifetime%(24*time.Hour) != 0 {
+		lifetimeDays++
 	}
-	sigAlgo := c.SignatureAlgorithm.String()
-	if sigAlgo == "0" && hasSLHDSAOID(c.Raw) {
-		sigAlgo = "SLH-DSA"
-	}
+	sigAlgo, pqSignature := issuerSignature(c)
 	return CertSummary{
 		Role:               role,
 		Subject:            subj,
@@ -849,7 +872,7 @@ func summarizeCert(c *x509.Certificate, role string) CertSummary {
 		LifetimeDays:       lifetimeDays,
 		IsCA:               c.IsCA,
 		IsP256CA:           role != "leaf" && isECDSAP256Key(c.PublicKey),
-		IsPQ:               isPQCert(c),
+		IsPQ:               pqSignature,
 	}
 }
 

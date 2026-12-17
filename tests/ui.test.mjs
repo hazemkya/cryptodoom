@@ -3,7 +3,92 @@ import fs from "node:fs";
 import test from "node:test";
 import zlib from "node:zlib";
 import { decodeSkullPoints } from "../public/js/ossuary-gl.js";
-import { buildFixPrompt, cleanHostname, cleanSSHTarget } from "../public/js/site.js";
+import { buildFixPrompt, buildProtocolRows, cleanHostname, cleanSSHTarget } from "../public/js/site.js";
+import { ncaMarkdown, reportView } from "../public/js/nca.js";
+
+const guidePaths = fs.readdirSync("public/guides").filter(name => name.endsWith(".md")).map(name => "/guides/" + name).sort();
+
+test("missing protocol evidence stays unconfirmed", () => {
+  const failure = {checked: true, error: "timeout"};
+  const rows = buildProtocolRows({
+    email_mx: failure, dnssec: failure, oidc: {...failure, discovered: true},
+    ssh: {...failure, reachable: true, banner: "SSH-2.0-test"},
+  });
+  assert.equal(rows.length, 4);
+  for (const row of rows) {
+    assert.match(row.text, /unconfirmed/);
+    assert.equal(row.tone, "muted");
+  }
+  const [mail] = buildProtocolRows({email_mx: {checked: true, hosts: [{host: "mx.example", ...failure}]}});
+  assert.match(mail.text, /STARTTLS unconfirmed/);
+  const [ssh] = buildProtocolRows({ssh: {checked: true, reachable: true, negotiated_kex: "mlkem768x25519-sha256", classical_fallback_inconclusive: true}});
+  assert.match(ssh.text, /fallback unconfirmed/);
+});
+
+test("the focused search form opts out of the hero fade and uses full-size input text", () => {
+  const css = fs.readFileSync("public/css/site.css", "utf8");
+  const focused = css.match(/\.hero-lockup:focus-within[^{]*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(focused, /animation:\s*none/);
+  assert.match(focused, /opacity:\s*1\s*;/);
+  assert.match(focused, /transform:\s*none/);
+  const inputSizes = [...css.matchAll(/\.scan-input\s*\{[^}]*?font-size:\s*([^;]+)/g)].map(m => m[1]);
+  assert.deepEqual(inputSizes, ["max(1rem, 16px)"]);
+});
+
+test("Go migration prompt respects the applicable policy", () => {
+  const prompt = buildFixPrompt({page: "guide"});
+  assert.match(prompt, /policy/);
+  assert.doesNotMatch(prompt, /X25519MLKEM768|classical fallback/);
+  for (const mode of ["web", "ssh"]) {
+    const pending = buildFixPrompt({page: "checker", host: "example.com", mode});
+    assert.match(pending, /confirm the applicable policy/);
+    assert.doesNotMatch(pending, /X25519MLKEM768|upgrade SSH/);
+  }
+});
+
+test("NCS-2 register covers the numbered sections, subclauses and notes of the 2026 edition", () => {
+  const index = fs.readFileSync("public/guides/nca-coverage.txt", "utf8");
+  const ids = new Set();
+  const notes = new Set();
+  for (const line of index.trim().split("\n").filter(line => !line.startsWith("#"))) {
+    const [section, topic, page, method, refs, children] = line.split(" | ");
+    assert.ok(topic && Number(page) && method);
+    if (section === "9") {
+      assert.equal(children, "A B C D E F G H");
+      continue;
+    }
+    if (refs !== "-") refs.split(" ").forEach(n => notes.add(Number(n)));
+    for (const id of [section, ...(children === "-" ? [] : children.split(" "))]) {
+      assert.ok(!ids.has(id), id);
+      if (id !== section) assert.ok(id.startsWith(section + "-") && ids.has(id.slice(0, id.lastIndexOf("-"))), id);
+      ids.add(id);
+    }
+  }
+  assert.equal(ids.size, 340);
+  assert.deepEqual([...notes], Array.from({ length: 30 }, (_, i) => i + 1));
+  const guide = fs.readFileSync("public/guides/nca.md", "utf8");
+  const record = JSON.parse(guide.split("```json")[1].split("```")[0]);
+  assert.ok(ids.has(record.clause) && record.owner && record.verify);
+});
+
+test("NCA reports preserve the sample and keep general fixes out of exports and prompts", () => {
+  const sample = JSON.parse(fs.readFileSync("public/checker/sample-result.json", "utf8"));
+  const checker = fs.readFileSync("public/checker/index.html", "utf8");
+  for (const level of ["both", "moderate", "advanced"]) {
+    assert.ok(checker.includes(`<option value="${level}">`));
+    const view = reportView(sample, level);
+    const md = ncaMarkdown(view);
+    assert.ok(md.includes(sample.checked_at) && md.includes(sample.host) && md.includes("§5-1-7"));
+    assert.ok(!md.includes(sample.fix_goal) && !("grade" in view));
+    const args = { nca: level, host: sample.host, page: "checker", fixGoal: "general fix" };
+    const prompt = buildFixPrompt({ ...args, includeSSH: true });
+    assert.match(prompt, /guides\/nca\.md/);
+    assert.ok(prompt.includes("nca=" + level) && prompt.includes("ssh=true"));
+    assert.doesNotMatch(prompt, /general fix|X25519MLKEM768/);
+    assert.match(buildFixPrompt({ ...args, mode: "ssh", port: 2222 }), /api\/v1\/ssh\?.*port=2222/);
+  }
+  assert.match(buildFixPrompt({ guidePath: "/guides/nca.md" }), /Confirm the required level/);
+});
 
 test("cleanHostname validates public domains and blocks injection / SSRF targets", () => {
   assert.equal(cleanHostname("https://Cloudflare.COM:443/path?x=1"), "cloudflare.com");
@@ -90,7 +175,8 @@ test("static HTML pages have exactly one h1, direct-copy Fix it controls, and no
   const guidesHtml = fs.readFileSync("public/guide/index.html", "utf8");
   assert.equal(guidesHtml.includes("data-fix-guide"), false, "public/guide/index.html: stale data-fix-guide found");
   const guideCopyButtons = [...guidesHtml.matchAll(/<button\b[^>]*data-copy-guide="([^"]+)"[^>]*>([\s\S]*?)<\/button>\s*<span\b[^>]*role="status"[^>]*><\/span>/g)];
-  assert.equal(guideCopyButtons.length, 9, `expected 9 direct-copy guide prompt buttons, got ${guideCopyButtons.length}`);
+  assert.deepEqual(guideCopyButtons.map(([, path]) => path).sort(), guidePaths);
+  assert.ok(guidesHtml.includes(`<span>${guidePaths.length} guides</span>`));
   for (const [, guidePath, body] of guideCopyButtons) {
     assert.ok(fs.existsSync(`public${guidePath}`), `missing guide file public${guidePath}`);
     assert.match(buildFixPrompt({ guidePath }), new RegExp(guidePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -115,7 +201,7 @@ test("every guide listed in /guides/index.txt and /llms.txt exists in public/", 
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#") && !l.startsWith("Format:"));
-  assert.equal(lines.length, 9, `expected 9 published guides in index.txt, got ${lines.length}`);
+  assert.deepEqual(lines.map(line => line.split("|")[2].trim()).sort(), guidePaths);
 
   for (const line of lines) {
     const parts = line.split("|").map((p) => p.trim());
@@ -123,11 +209,14 @@ test("every guide listed in /guides/index.txt and /llms.txt exists in public/", 
     const machinePath = parts[2];
     assert.ok(machinePath.startsWith("/guides/"), `unexpected machine path ${machinePath}`);
     assert.ok(fs.existsSync(`public${machinePath}`), `missing guide file public${machinePath}`);
+    if (machinePath !== "/guides/nca.md") {
+      assert.ok(fs.readFileSync("public" + machinePath, "utf8").includes("/guides/nca.md"), machinePath);
+    }
   }
 
   const llms = fs.readFileSync("public/llms.txt", "utf8");
   const guideLinks = [...llms.matchAll(/\(\/guides\/([a-z0-9-]+\.(?:md|txt))\)/g)].map((m) => m[1]);
-  assert.ok(guideLinks.length >= 10, `expected >=10 guide links in llms.txt, got ${guideLinks.length}`);
+  for (const path of guidePaths) assert.ok(llms.includes(path), path);
   for (const name of guideLinks) {
     assert.ok(fs.existsSync(`public/guides/${name}`), `missing linked guide public/guides/${name}`);
   }
@@ -184,10 +273,11 @@ test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, an
     assert.match(head, /<link rel="preload" href="\/assets\/fonts\/quicksand-latin\.woff2" as="font" type="font\/woff2" crossorigin>/, `${file}: missing font preload`);
     assert.match(head, /<link rel="modulepreload" href="\/js\/ossuary-gl\.js">/, `${file}: missing ossuary-gl modulepreload`);
     assert.match(head, /<link rel="preload" href="\/assets\/skull-points\.v1\.bin" as="fetch" crossorigin media="\(prefers-reduced-motion: no-preference\)">/, `${file}: missing skull-points preload`);
-    assert.match(head, /<script type="module" src="\/js\/site\.js"><\/script>/, `${file}: site.js should be in <head>`);
+    assert.match(head, /<script type="module" src="\/js\/site\.js\?v=1\.1"><\/script>/, `${file}: site.js should be in <head>`);
     assert.match(head, /<noscript><style>\.js-only\{display:none!important\}<\/style><\/noscript>/, `${file}: missing js-only noscript style`);
+    const cssIndex = head.indexOf('<link rel="stylesheet" href="/css/site.css?v=1.1">');
     assert.ok(
-      head.indexOf('<link rel="stylesheet" href="/css/site.css">') < head.indexOf('rel="preload"'),
+      cssIndex >= 0 && cssIndex < head.indexOf('rel="preload"'),
       `${file}: stylesheet should appear before preloads to avoid competing on first paint`,
     );
 
