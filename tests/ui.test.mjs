@@ -291,6 +291,13 @@ test("precomputed skull-points.v1.bin decodes cleanly at desktop, mobile, and re
   assert.throws(() => decodeSkullPoints(new Uint8Array([0, 1, 2, 3]), 10, new Float32Array(100), Math.random));
 });
 
+test("only the Cloudflare analytics beacon can load scripts from outside the site", () => {
+  const headers = fs.readFileSync("dist/site/_headers", "utf8");
+  const sources = headers.match(/script-src ([^;]+)/)[1].split(/\s+/);
+  const beacon = "https://static.cloudflareinsights.com/beacon.min.js";
+  assert.deepEqual(sources.filter(s => !s.startsWith("'sha256-")), ["'self'", beacon, beacon + "/"]);
+});
+
 test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, and avoid static flicker", () => {
   const pages = [
     "public/index.html",
