@@ -25,7 +25,10 @@ async function page(t, path = '/checker/') {
   Object.assign(globalThis, { window, document, sessionStorage, fetch,
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window) });
-  t.after(() => window.happyDOM.close());
+  t.after(() => {
+    document.getElementById('cancel-probe')?.click();
+    return window.happyDOM.close();
+  });
   await import('../public/js/site.js?' + t.name);
   const get = id => document.getElementById(id);
   const input = get('scan-host');
@@ -102,7 +105,13 @@ test('profiles share a report and Back restores the last target, profile and idl
   assert.match(get('checker-announce').textContent, /Moderate.*Advanced/);
   const names = Array.from(get('nca-list').querySelectorAll('summary'), s => s.textContent);
   assert.equal(new Set(names).size, names.length);
-  assert.ok(names.some(s => s.startsWith('3 checks · NCA clauses 4-3-1, 4-3-3–6 for TLS cipher suites')));
+  const cipher = [...get('nca-list').querySelectorAll('summary')].find(s => s.textContent.startsWith('TLS cipher suites'));
+  assert.ok(!cipher.parentElement.open);
+  assert.match(cipher.parentElement.textContent, /TLS operator · 3 checks · NCA clauses 4-3-1, 4-3-3–6/);
+  assert.match(get('checker-announce').textContent, /Moderate 5 .*Advanced 5.*Owner review required/);
+  assert.ok(get('general-report').hidden);
+  assert.ok(document.querySelector('.score-figure').hidden);
+  assert.equal(get('nca-list').querySelectorAll(':scope > details > summary .state-fail').length, 3);
   assert.equal(get('nca-list').textContent.split('4-3-1, 4-3-3–6').length, 2);
   assert.match(get('nca-scope').textContent, /Checker rules v5/);
   profile('');
@@ -115,7 +124,7 @@ test('profiles share a report and Back restores the last target, profile and idl
   second.nca.checks[second.nca.groups.find(g => g.issue === 'TLS cipher suites').checks[0]].clause = '4-3-1';
   calls[1].reply(second);
   await settle();
-  const mixed = [...get('nca-list').querySelectorAll('details')].find(d => d.textContent.includes('for TLS cipher suites'));
+  const mixed = [...get('nca-list').querySelectorAll('summary')].find(s => s.textContent.startsWith('TLS cipher suites')).parentElement;
   assert.match(mixed.textContent, /NCA clause 4-3-1 .*NCA clauses 4-3-1, 4-3-3–6/);
   profile('');
   history.back();
@@ -184,10 +193,14 @@ test('re-scan keeps one request, retry permits a cache hit and exports match the
   replay.click();
   submit(sample.host);
   assert.equal(calls.length, 2);
-  assert.match(replay.textContent, /Refreshing/);
+  assert.equal(get('probe-status').textContent, 'Updating results');
+  assert.equal(get('check-in-progress').hidden, false);
   assert.equal(replay.getAttribute('aria-disabled'), 'true');
   calls[1].reply({ title: 'Target rate limit', detail: 'Omit refresh=true.' }, 429);
   await settle();
+  assert.equal(get('check-result').hidden, false);
+  assert.match(get('checker-error-detail').textContent, /previous result/);
+  assert.equal(JSON.parse(await download('result-json-link')).checked_at, sample.checked_at);
   get('retry-probe').click();
   assert.doesNotMatch(calls[2].url, /refresh/);
   calls[2].reply(sample);
@@ -207,6 +220,101 @@ test('re-scan keeps one request, retry permits a cache hit and exports match the
     assert.ok(get('result-json-link').download.includes(sample.host));
   }
   assert.equal(calls.length, 4);
+});
+
+test('stopping a check keeps the draft and ignores late replies, including on re-scan', async t => {
+  const { get, calls, input, document, location, history, submit } = await page(t);
+  submit(sample.host);
+  const length = history.length;
+  get('cancel-probe').click();
+  assert.ok(calls[0].signal.aborted);
+  assert.equal(input.value, sample.host);
+  assert.equal(document.activeElement, input);
+  assert.equal(location.search, '');
+  assert.equal(document.body.dataset.checkerState, 'idle');
+  submit('another.example');
+  assert.equal(history.length, length);
+  calls[0].reply(sample);
+  await settle();
+  assert.equal(document.body.dataset.checkerState, 'scanning');
+  const other = { ...sample, host: 'another.example' };
+  calls[1].reply(other);
+  await settle();
+  const link = get('result-json-link').href;
+  get('replay-probe').click();
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.ok(calls[2].signal.aborted);
+  calls[2].reply({ ...other, score: 1 });
+  await settle();
+  assert.ok(get('check-in-progress').hidden);
+  assert.equal(get('report-target').disabled, false);
+  assert.equal(get('result-json-link').href, link);
+  assert.equal(get('replay-probe').textContent, 'Re-scan');
+  assert.equal(document.querySelector('[data-res-total]').textContent, '45/100');
+});
+
+test('a stalled request times out once, ignores the late body and allows retry', async t => {
+  const { calls, get, submit } = await page(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  submit(sample.host);
+  const response = Response.json({});
+  let complete;
+  response.json = () => new Promise(resolve => { complete = resolve; });
+  calls[0].reply(response);
+  await settle();
+  t.mock.timers.tick(50_000);
+  assert.ok(calls[0].signal.aborted);
+  assert.equal(get('checker-error-title').textContent, 'Probe timed out');
+  assert.ok(get('check-in-progress').hidden);
+  assert.equal(calls.length, 1);
+  complete(sample);
+  await settle();
+  assert.ok(get('check-result').hidden);
+  get('retry-probe').click();
+  calls[1].reply(sample);
+  await settle();
+  t.mock.timers.tick(50_000);
+  assert.equal(get('check-result').hidden, false);
+  assert.ok(get('checker-error').hidden);
+});
+
+test('malformed findings cannot strand the checker or poison the session cache', async t => {
+  const { get, calls, submit } = await page(t);
+  submit(sample.host);
+  calls[0].reply({ ...sample, findings: [null] });
+  await settle();
+  assert.ok(get('check-in-progress').hidden);
+  assert.equal(get('checker-error-title').textContent, 'Unexpected response');
+  assert.ok(!get('result-json-link').hasAttribute('href'));
+  submit('bad host');
+  submit(sample.host);
+  assert.equal(calls.length, 2);
+  calls[1].reply(sample);
+  await settle();
+  assert.equal(get('check-result').hidden, false);
+  submit(sample.host);
+  calls[2].reply({ ...sample, score: 1, findings: [null] });
+  await settle();
+  assert.match(get('checker-error-detail').textContent, /previous result/);
+  assert.equal(get('score-readout').querySelector('[data-res-total]').textContent, '45/100');
+  assert.equal(JSON.parse(await resolveObjectURL(get('result-json-link').href).text()).score, 45);
+});
+
+test('failures precede warnings and passes, with explanations and guide links inside each row', async t => {
+  const { get, document, calls, submit } = await page(t);
+  submit(sample.host);
+  const [fail, warn] = sample.findings;
+  calls[0].reply({ ...sample, findings: [{ severity: 'pass', title: 'A pass' }, warn, fail] });
+  await settle();
+  const [first, second, other] = document.querySelectorAll('.findings-ledger > details');
+  assert.equal(first.open, false);
+  assert.ok(first.querySelector('summary').textContent.startsWith(fail.title));
+  assert.equal(first.querySelector('p').textContent, fail.detail);
+  assert.equal(first.querySelector('a').getAttribute('href'), '/guide/go-tls-mlkem/');
+  assert.ok(second.querySelector('summary').textContent.startsWith(warn.title));
+  assert.equal(other.open, false);
+  assert.match(other.textContent, /A pass/);
+  assert.equal(get('details-score').open, false);
 });
 
 test('the session cache never restarts the five-minute lifetime of an old observation', async t => {
@@ -304,7 +412,10 @@ test('ungraded observations survive profile switches and downloads without a sco
   await settle();
   assert.match(get('result-fix-btn').dataset.copyText, /api\/v1\/check\?format=md&host=payments/);
   assert.equal(document.querySelector('[data-res-cert-detail]').textContent, report.breakdown.certificate_chain.detail);
-  assert.ok(get('check-result').querySelector('.score-pillars').hasAttribute('data-ungraded'));
+  assert.equal(document.querySelector('.score-figure').hidden, true);
+  assert.equal(document.querySelector('[data-res-traffic]').textContent, '');
+  assert.equal(document.querySelector('[data-res-cert]').textContent, '');
+  assert.equal(get('details-score').querySelector('summary').textContent, 'Observed results');
   assert.doesNotMatch(get('compliance-list').textContent, /NCA/);
   for (const level of ['', 'advanced']) {
     profile(level);
