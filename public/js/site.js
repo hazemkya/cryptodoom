@@ -564,43 +564,6 @@ function isSafeRelativeHref(href) {
   return typeof href === 'string' && href.startsWith('/') && !href.startsWith('//');
 }
 
-function animateNumber(el, from, to, duration, onFormat) {
-  if (prefersReducedMotion() || from === to) {
-    onFormat(to);
-    return () => {};
-  }
-  onFormat(from);
-  let raf = 0;
-  let start = null;
-  function frame(now) {
-    if (start === null) start = now;
-    const t = Math.max(0, Math.min((now - start) / duration, 1));
-    const eased = 1 - Math.pow(1 - t, 3);
-    const val = Math.round(from + (to - from) * eased);
-    onFormat(val);
-    if (t < 1) {
-      raf = requestAnimationFrame(frame);
-    }
-  }
-  raf = requestAnimationFrame(frame);
-  return () => cancelAnimationFrame(raf);
-}
-
-function setScoreMeter(meter, score, max, tone, { sweep = true } = {}) {
-  if (!meter) return;
-  const safeMax = max || 100;
-  const ratio = Math.max(0, Math.min(score / safeMax, 1));
-  meter.setAttribute('aria-valuemax', String(safeMax));
-  meter.setAttribute('aria-valuenow', String(score));
-  meter.dataset.tone = tone;
-  meter.style.setProperty('--meter-ratio', ratio.toFixed(4));
-  meter.classList.remove('is-sweeping');
-  if (sweep && !prefersReducedMotion()) {
-    void meter.offsetWidth;
-    meter.classList.add('is-sweeping');
-  }
-}
-
 function shakeForm(form) {
   if (!form) return;
   form.setAttribute('data-invalid', '');
@@ -658,10 +621,11 @@ function initScanAndChecker() {
   const retryBtn = document.getElementById('retry-probe');
   const probeTelemetry = document.getElementById('check-in-progress');
   const probeElapsedEl = document.getElementById('probe-elapsed');
-  const skeletonPanel = document.getElementById('checker-skeleton');
+  const probeStatus = document.getElementById('probe-status');
+  const cancelBtn = document.getElementById('cancel-probe');
   const resultPanel = document.getElementById('check-result');
   const announceEl = document.getElementById('checker-announce');
-  const replayBtn = document.getElementById('replay-probe');
+  const submitBtn = document.getElementById('replay-probe');
   const resultFixBtn = document.getElementById('result-fix-btn');
   const profile = document.getElementById('report-target');
   const ncaPanel = document.getElementById('nca-report');
@@ -677,22 +641,24 @@ function initScanAndChecker() {
   let lastRenderedReport = null;
   let lastCacheHeader;
   let telemetryTimer = 0;
-  let cancelAnims = [];
+  let deadlineTimer = 0;
+  // Allow two bounded container starts and one check. Do not resubmit automatically.
+  const timeoutSeconds = 50;
 
   const MODE_META = {
     web: {
       idleTitle: 'Check a domain',
-      idleSub: 'Score live TLS, certificates, and post-quantum readiness.',
+      idleSub: 'Test post-quantum readiness over HTTPS.',
       label: 'Scan a domain',
-      placeholder: 'Enter a domain...',
+      placeholder: 'example.com',
       inputMode: 'url',
       examples: ['cloudflare.com', 'github.com', 'letsencrypt.org'],
     },
     ssh: {
       idleTitle: 'Check an SSH host',
-      idleSub: 'Test a public SSH hostname, IP, or host:port for hybrid ML-KEM key exchange.',
+      idleSub: 'Test post-quantum key exchange over SSH.',
       label: 'Scan an SSH hostname, IP, or host:port',
-      placeholder: 'hostname, IP, or host:port...',
+      placeholder: 'Host, IP or host:port',
       inputMode: 'text',
       examples: ['github.com', 'gitlab.com', 'ssh.github.com:443'],
     },
@@ -755,64 +721,104 @@ function initScanAndChecker() {
     setActiveMode(mode);
     scanInput.value = '';
     retryBtn.hidden = true;
-    presetBtns.forEach(btn => btn.removeAttribute('aria-current'));
+    resultPanel.querySelectorAll('details[open]').forEach(el => { el.open = false; });
     setCheckerState('idle');
   }
 
-  function stopAnimations() {
-    cancelAnims.forEach((fn) => fn());
-    cancelAnims = [];
+  function updateSubmit() {
+    const same = scanInput.value === lastRequest?.target;
+    const busy = same && !!activeController;
+    submitBtn.setAttribute('aria-disabled', String(busy));
+    submitBtn.textContent = busy ? 'Checking' : same && !resultPanel.hidden ? 'Re-scan' : 'Scan';
   }
 
   function finishProbe() {
     activeController = null;
-    stopAnimations();
-    setRefreshing(false);
+    clearInterval(telemetryTimer);
+    clearTimeout(deadlineTimer);
+    if (document.activeElement === cancelBtn) titleEl.focus();
+    probeTelemetry.hidden = true;
+    resultPanel.removeAttribute('aria-busy');
     profile.disabled = false;
-    if (telemetryTimer) {
-      clearInterval(telemetryTimer);
-      telemetryTimer = 0;
-    }
+    setBackdropScanning(false);
+    updateSubmit();
   }
 
-  function setRefreshing(active) {
-    document.body.dataset.refreshing = active ? 'true' : 'false';
-    resultPanel?.setAttribute('aria-busy', active ? 'true' : 'false');
-    replayBtn.toggleAttribute('data-refreshing', active);
-    replayBtn.setAttribute('aria-disabled', String(active));
-    replayBtn.querySelector('span').textContent = active ? 'Refreshing…' : 'Re-scan';
-    setBackdropScanning(active);
-  }
-
-  function startTelemetry() {
+  function startProbe(controller, refresh) {
+    activeController = controller;
+    profile.disabled = true;
     setBackdropScanning(true);
+    probeTelemetry.hidden = false;
+    resultPanel.setAttribute('aria-busy', 'true');
+    errorPanel.hidden = true;
+    probeStatus.textContent = refresh ? 'Updating results' : 'Waiting for results';
+    announceEl.textContent = `${probeStatus.textContent} for ${lastRequest.target}.`;
+    updateSubmit();
     const start = performance.now();
+    let slow = false;
     probeElapsedEl.textContent = '0s';
     telemetryTimer = setInterval(() => {
-      probeElapsedEl.textContent = `${Math.floor((performance.now() - start) / 1000)}s`;
+      const seconds = Math.floor((performance.now() - start) / 1000);
+      probeElapsedEl.textContent = `${seconds}s`;
+      if (seconds >= 10 && !slow) {
+        slow = true;
+        probeStatus.textContent = `Still checking · ${timeoutSeconds}s limit`;
+        announceEl.textContent = probeStatus.textContent;
+      }
     }, 1000);
+    deadlineTimer = setTimeout(() => {
+      if (activeController !== controller) return;
+      controller.abort();
+      showTimeout();
+    }, timeoutSeconds * 1000);
+  }
+
+  function stopWaiting() {
+    if (!activeController) return;
+    const draft = scanInput.value;
+    const refresh = !resultPanel.hidden;
+    if (refresh) {
+      activeController.abort();
+      finishProbe();
+    } else {
+      resetChecker(activeMode);
+      scanInput.value = draft;
+      saveLocation(false, true);
+    }
+    announceEl.textContent = refresh ? 'Stopped waiting. Showing the previous result.' : 'Stopped waiting.';
+    scanInput.focus();
   }
 
   function setCheckerState(state) {
     document.body.dataset.checkerState = state;
-    if (idleSubEl) idleSubEl.hidden = state !== 'idle';
-    if (probeTelemetry) probeTelemetry.hidden = state !== 'scanning';
-    if (skeletonPanel) skeletonPanel.hidden = state !== 'scanning';
-    if (errorPanel) errorPanel.hidden = state !== 'error';
-    if (statusSlot) statusSlot.hidden = state !== 'result';
-    if (scoreReadout) scoreReadout.hidden = state !== 'result';
-    if (resultPanel) resultPanel.hidden = state !== 'result';
+    idleSubEl.hidden = state !== 'idle';
+    errorPanel.hidden = state !== 'error';
+    scoreReadout.hidden = state !== 'result';
+    resultPanel.hidden = state !== 'result';
+    updateSubmit();
+  }
+
+  function showTimeout() {
+    showError('Probe timed out', `No result after ${timeoutSeconds} seconds. Try again.`);
   }
 
   function showError(title, detail, { keepReport = false } = {}) {
     const focus = document.activeElement;
-    const moveFocus = focus === titleEl || scoreReadout.contains(focus) || resultPanel.contains(focus);
-    clearResult(keepReport);
+    const moveFocus = focus === titleEl || focus === submitBtn || focus === cancelBtn || resultPanel.contains(focus) || scoreReadout.contains(focus);
+    // A failed update must not discard a usable report or its downloads.
+    const previous = activeController && !resultPanel.hidden;
+    if (previous) {
+      finishProbe();
+      detail = `Showing the previous result. ${detail}`;
+      errorPanel.hidden = false;
+    } else {
+      clearResult(keepReport);
+      setCheckerState('error');
+    }
     titleEl.textContent = lastRequest.target;
     if (errorTitleEl) errorTitleEl.textContent = title;
     if (errorDetailEl) errorDetailEl.textContent = detail;
     retryBtn.hidden = false;
-    setCheckerState('error');
     announceEl.textContent = announcement(`${lastRequest.target}. ${title}. ${detail}`);
     if (moveFocus) errorTitleEl.focus();
   }
@@ -894,58 +900,76 @@ function initScanAndChecker() {
     return `NCA ${/[,–]/.test(clause) ? 'clauses' : 'clause'} ${clause}`;
   }
 
+  function disclosure(title, badges = []) {
+    const row = document.createElement('details');
+    row.className = 'disclosure';
+    const summary = document.createElement('summary');
+    const label = document.createElement('span');
+    label.textContent = title;
+    summary.append(label, ...badges);
+    const body = document.createElement('div');
+    body.className = 'disclosure-body';
+    row.append(summary, body);
+    return { row, body };
+  }
+
+  function paragraph(body, text) {
+    const p = document.createElement('p');
+    p.textContent = text;
+    body.append(p);
+  }
+
   function renderNCA(view) {
     const levels = selectedLevels(view.nca_target);
-    const summary = levels.map((level) => `${labels[level]} — ${view.compliance_profiles['nca_' + level].summary}`).join(' ');
     const groups = evidenceGroups(view.nca, levels);
-    const tone = groups.some(g => g.states.some(s => s.status === 'fail')) ? 'fail' : 'warn';
-    const badge = makeStateBadge(tone, tone === 'fail' ? 'NCA · Action required' : 'NCA · Incomplete');
-    badge.dataset.resStatus = '';
-    statusSlot.replaceChildren(badge);
+    const hasFailures = groups.some(g => g.states.some(s => s.status === 'fail'));
+    const profiles = levels.map(level => `${labels[level]} · ${view.compliance_profiles['nca_' + level].summary}`);
+    let summary = profiles[0];
+    if (levels.length > 1) {
+      const counts = levels.map(level => {
+        const count = view.nca.checks.filter(c => c[level] === 'fail').length;
+        return `${labels[level]} ${count}`;
+      });
+      summary = hasFailures ? `Failed checks · ${counts.join(' / ')}. Owner review required.`
+        : `Both levels · ${view.compliance_profiles.nca_moderate.summary}`;
+    }
+    statusSlot.replaceChildren(hasFailures ? makeStateBadge('fail', 'Action required') : makeStateBadge('warn', 'Incomplete'));
     scoreReadout.querySelector('[data-res-verdict]').textContent = summary;
-    resetCopyVisual(resultFixBtn);
-    resultFixBtn.className = 'primary-pill-btn js-only';
-    resultFixBtn.querySelector('[data-copy-label]').textContent = 'Copy NCA prompt';
-    document.getElementById('nca-title').textContent = `${view.nca.edition} · ${levels.map((level) => labels[level]).join(' and ')}`;
-    document.getElementById('nca-scope').textContent = `${view.mode.toUpperCase()} · port ${view.port} · ${view.checked_at} · Checker rules v${view.nca.revision}. ${view.nca.scope}`;
+    document.getElementById('nca-title').textContent = `NCA ${view.nca.edition} checks`;
+    const scope = document.getElementById('nca-scope');
+    scope.textContent = `${view.mode.toUpperCase()} · port ${view.port} · ${view.checked_at} · Checker rules v${view.nca.revision}. ${view.nca.scope}`;
+    if (levels.length > 1) scope.append(' ' + profiles.join(' '));
     const tones = { pass: 'pass', fail: 'fail', review: 'warn' };
-    document.getElementById('nca-list').replaceChildren(...groups.map(({ issue, owner, members, states, actions }) => {
-      const row = document.createElement('li');
-      row.className = 'compliance-row';
-      const head = document.createElement('div');
-      head.className = 'compliance-row-head';
-      const name = document.createElement('strong');
-      name.className = 'compliance-name';
-      name.textContent = `${issue} — ${owner}`;
-      head.append(name);
-      for (const { level, status } of states) {
-        head.append(makeStateBadge(tones[status] || 'info', `${labels[level]} · ${status.replaceAll('_', ' ')}`));
-      }
-      const action = document.createElement('p');
-      action.textContent = actions.join(' ').replaceAll('§', 'clause ');
-      row.append(head, action);
-      const commonClause = members.length > 1 && members.every(c => c.clause === members[0].clause);
-      let evidence = row;
-      if (members.length > 1) {
-        evidence = document.createElement('details');
-        const summary = document.createElement('summary');
-        summary.textContent = `${members.length} checks`;
-        const context = document.createElement('span');
-        context.className = 'visually-hidden';
-        context.textContent = ` for ${issue} — ${owner}`;
-        if (commonClause) summary.append(` · ${clauseLabel(members[0].clause)}`);
-        summary.append(context);
-        evidence.append(summary);
-        row.append(evidence);
-      }
+    const list = document.getElementById('nca-list');
+    list.replaceChildren();
+    const review = disclosure('Needs review');
+    const passed = disclosure('Passed checks');
+    for (const { issue, owner, members, states, actions } of groups) {
+      const same = states.length > 1 && states[0].status === states[1].status;
+      const badges = (same ? states.slice(0, 1) : states).map(({ level, status }) => {
+        const prefix = same ? 'Both · ' : levels.length > 1 ? labels[level] + ' · ' : '';
+        const name = (status[0].toUpperCase() + status.slice(1)).replaceAll('_', ' ');
+        return makeStateBadge(tones[status] || 'info', prefix + name);
+      });
+      const { row, body } = disclosure(issue, badges);
+      const context = document.createElement('span');
+      context.className = 'visually-hidden';
+      context.textContent = ` for ${owner}`;
+      row.querySelector('summary').append(context);
+      const commonClause = members.every(c => c.clause === members[0].clause);
+      paragraph(body, [owner, members.length > 1 && `${members.length} checks`, commonClause && clauseLabel(members[0].clause)].filter(Boolean).join(' · '));
+      paragraph(body, actions.join(' ').replaceAll('§', 'clause '));
       for (const c of members) {
-        const detail = document.createElement('p');
-        const states = members.length > 1 ? levels.map(level => `${labels[level]} ${c[level].replaceAll('_', ' ')}`) : [];
-        detail.textContent = [commonClause ? '' : clauseLabel(c.clause), c.item === issue ? '' : c.item, c.observed, ...states].filter(Boolean).join(' · ');
-        evidence.append(detail);
+        const outcomes = members.length > 1 ? levels.map(level => `${labels[level]} ${c[level].replaceAll('_', ' ')}`) : [];
+        paragraph(body, [commonClause ? '' : clauseLabel(c.clause), c.item === issue ? '' : c.item, c.observed, ...outcomes].filter(Boolean).join(' · '));
       }
-      return row;
-    }));
+      if (states.every(s => s.status === 'pass')) passed.body.append(row);
+      else if (!hasFailures || states.some(s => s.status === 'fail')) list.append(row);
+      else review.body.append(row);
+    }
+    for (const group of [review, passed]) {
+      if (group.body.childElementCount) list.append(group.row);
+    }
     return summary;
   }
 
@@ -958,7 +982,7 @@ function initScanAndChecker() {
     // The policy assessment above owns the pass/fail decisions in NCA mode.
     const observation = view.nca_target ? (_, label) => document.createTextNode(label) : makeStateBadge;
     const evidence = document.getElementById('observed-evidence');
-    const rows = [['Checked at', report.checked_at], ...evidenceRows(report)];
+    const rows = [['Checked at', report.checked_at], ['Duration', `${report.duration_ms} ms`], ...evidenceRows(report)];
     evidence.hidden = false;
     evidence.querySelector('tbody').replaceChildren(...rows.map(([label, value]) => {
       const tr = document.createElement('tr');
@@ -1167,25 +1191,70 @@ function initScanAndChecker() {
         protoWrap.hidden = true;
       }
     }
-
   }
 
-  function renderResult(report, cacheHeader, { impact = true, inPlace = false } = {}) {
-    if (!resultPanel || !scoreReadout) return;
+  function renderFindings(report) {
+    const findings = report.findings || [];
+    const list = resultPanel.querySelector('.findings-ledger');
+    const order = { fail: 0, warn: 1, info: 2, pass: 3 };
+    const secondary = disclosure('Other findings');
+    const heading = document.getElementById('remediation');
+    heading.textContent = findings.some(f => f.severity === 'fail' || f.severity === 'warn') ? 'What to fix' : 'Findings';
+    list.replaceChildren();
+    for (const f of [...findings].sort((a, b) => (order[a.severity] ?? 2) - (order[b.severity] ?? 2))) {
+      const badge = makeStateBadge(f.severity || 'info', f.label || f.severity || 'Info');
+      const { row, body } = disclosure(f.title, [badge]);
+      paragraph(body, f.detail);
+      const actions = document.createElement('div');
+      actions.className = 'finding-actions';
+      if (f.impact) actions.append(f.impact);
+      for (const [href, label] of [[f.fix_href, f.fix_label], [f.ref_href, f.ref_label]]) {
+        if (!label || !isSafeRelativeHref(href)) continue;
+        const link = document.createElement('a');
+        link.href = guidePagePath(href);
+        link.textContent = label;
+        actions.append(link);
+      }
+      if (actions.childNodes.length) body.append(actions);
+      // A ready result already explains the edge-only limit in the verdict.
+      if (f.severity === 'pass' || (report.status === 'ready' && f.id === 'cdn-edge-caveat')) secondary.body.append(row);
+      else list.append(row);
+    }
+    if (secondary.body.childElementCount) list.append(secondary.row);
+    if (!findings.length) paragraph(list, 'No findings reported.');
+  }
 
-    finishProbe();
+  function renderGeneral(report, isSSH) {
+    const tone = report.grade === 'F' ? 'fail' : report.tone || 'warn';
+    statusSlot.replaceChildren(makeStateBadge(tone, report.status_label || report.status));
+    scoreReadout.querySelector('[data-res-verdict]').textContent = report.verdict;
+    const figure = scoreReadout.querySelector('.score-figure');
+    if (report.grade) {
+      figure.dataset.tone = tone;
+      figure.style.setProperty('--score', `${report.score}%`);
+      figure.querySelector('[data-res-grade]').textContent = report.grade;
+      figure.querySelector('[data-res-total]').textContent = `${report.score}/100`;
+      pulseBackdrop(tone);
+    }
+    const score = document.getElementById('details-score');
+    score.hidden = isSSH ? !report.ssh.negotiated_kex : !report.tls.reachable;
+    score.querySelector('summary').textContent = report.grade ? 'Score breakdown' : 'Observed results';
+    for (const [id, part, fallback] of [
+      ['traffic', report.breakdown.traffic_encryption, isSSH ? 'Key exchange' : 'Traffic encryption'],
+      ['cert', report.breakdown.certificate_chain, isSSH ? 'Host keys and hygiene' : 'Certificate chain'],
+    ]) {
+      score.querySelector(`[data-res-${id}-label]`).textContent = part.label || fallback;
+      score.querySelector(`[data-res-${id}]`).textContent = report.grade ? `${part.score} / ${part.max}` : '';
+      score.querySelector(`[data-res-${id}-detail]`).textContent = part.detail;
+    }
+    renderComplianceProfiles(report);
+    renderFindings(report);
+    return report.grade ? `${report.status_label}. Score ${report.score} out of 100, grade ${report.grade}.` : report.verdict;
+  }
 
+  function paintReport(report, cacheHeader, view) {
     const isSSH = report.mode === 'ssh';
-    const port = report.port || (isSSH ? 22 : 443);
-    const displayTarget = lastRequest.target;
-    const prevScore = inPlace && lastRenderedReport ? lastRenderedReport.score : 0;
-    lastRenderedReport = report;
-    lastCacheHeader = cacheHeader;
-
-    syncFixPrompt({ host: report.host, mode: lastRequest.mode, port, fixGoal: report.fix_goal, includeSSH: lastRequest.legacyIncludeSSH });
-
-    const view = reportView(report, profile.value);
-    if (!view) return showError('Assessment unavailable', staleAssessment, { keepReport: true });
+    const port = report.port;
     const kind = profile.value ? 'nca-' + profile.value : lastRequest.mode;
     const name = [report.host, port, kind, report.checked_at].join('-').replaceAll(':', '_');
     function download(ext, type, contents) {
@@ -1194,188 +1263,56 @@ function initScanAndChecker() {
       link.href = URL.createObjectURL(new Blob([contents], { type: type + ';charset=utf-8' }));
       link.download = name + '.' + ext;
     }
-    download('json', 'application/json', JSON.stringify(view, null, 2));
-    download('md', 'text/markdown', formatReportMarkdown(view));
-    ncaPanel.hidden = !profile.value;
-    scoreReadout.toggleAttribute('data-nca', !!profile.value);
-    titleEl.textContent = displayTarget;
     renderTechnical(report, view, isSSH, port);
+    titleEl.textContent = lastRequest.target;
+    const cached = cacheHeader === 'HIT';
+    const time = new Date(report.checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('result-cache-badge').textContent =
+      `${isSSH ? 'SSH :' + port : 'HTTPS'} · ${cached ? 'Cached' : 'Checked'} ${time}`;
+    ncaPanel.hidden = !profile.value;
+    document.getElementById('general-report').hidden = !!profile.value;
+    scoreReadout.querySelector('.score-figure').hidden = !!profile.value || !report.grade;
+    const summary = profile.value ? renderNCA(view) : renderGeneral(report, isSSH);
+    resetCopyVisual(resultFixBtn);
+    resultFixBtn.querySelector('[data-copy-label]').textContent = profile.value ? 'Copy NCA prompt'
+      : report.tone !== 'pass' ? 'Copy fix prompt' : isSSH ? 'Copy SSH prompt' : 'Copy audit prompt';
+    syncFixPrompt({ host: report.host, mode: lastRequest.mode, port, fixGoal: report.fix_goal, includeSSH: lastRequest.legacyIncludeSSH });
+    download('md', 'text/markdown', formatReportMarkdown(view));
+    download('json', 'application/json', JSON.stringify(view, null, 2));
+    return (cached ? 'Cached. ' : '') + summary;
+  }
 
-    const cacheBadge = document.getElementById('result-cache-badge');
-    if (cacheBadge) {
-      const isLive = cacheHeader !== 'HIT';
-      cacheBadge.innerHTML = '';
-      if (isLive) {
-        const dot = document.createElement('span');
-        dot.className = 'live-dot state-pass';
-        dot.setAttribute('aria-hidden', 'true');
-        cacheBadge.append(dot);
+  function renderResult(report, cacheHeader) {
+    const updating = activeController && !resultPanel.hidden;
+    const view = reportView(report, profile.value);
+    if (!view) {
+      // Keep a usable General report when the selected NCA view is unavailable.
+      if (!updating) {
+        lastRenderedReport = report;
+        lastCacheHeader = cacheHeader;
       }
-      const txt = document.createElement('span');
-      const modeTag = isSSH ? `SSH :${port} · ` : '';
-      txt.textContent = `${modeTag}${isLive ? 'Live' : 'Cached'} · ${report.duration_ms} ms`;
-      cacheBadge.append(txt);
+      return showError('Assessment unavailable', staleAssessment, { keepReport: true });
     }
-
-    if (profile.value) return showResult(renderNCA(view));
-
-    const statusTone = report.tone || 'warn';
-    const gradeTone = report.grade === 'F' ? 'fail' : statusTone;
-    scoreReadout.setAttribute('data-tone', gradeTone);
-
-    if (resultFixBtn) {
-      const needsFix = gradeTone !== 'pass';
-      resetCopyVisual(resultFixBtn);
-      resultFixBtn.className = needsFix ? 'primary-pill-btn js-only' : 'quiet-btn js-only';
-      const labelEl = resultFixBtn.querySelector('[data-copy-label]');
-      if (labelEl) {
-        labelEl.textContent = needsFix ? 'Copy fix prompt' : isSSH ? 'Copy SSH prompt' : 'Copy audit prompt';
+    let message;
+    try {
+      message = paintReport(report, cacheHeader, view);
+    } catch {
+      // A malformed update can fail after some of its fields are on screen.
+      if (updating) {
+        paintReport(lastRenderedReport, lastCacheHeader, reportView(lastRenderedReport, profile.value));
       }
+      return showError('Unexpected response', 'Could not display this report. Try again.');
     }
-
-    const statusEl = statusSlot?.querySelector('[data-res-status]');
-    if (statusEl) {
-      const nextStatus = makeStateBadge(gradeTone, report.status_label || report.status);
-      nextStatus.dataset.resStatus = '';
-      statusEl.replaceWith(nextStatus);
-    }
-
-    scoreReadout.querySelector('[data-res-verdict]').textContent = report.verdict;
-
-    scoreReadout.querySelector('.score-figure').hidden = !report.grade;
-    const pillars = resultPanel.querySelector('.score-pillars');
-    pillars.hidden = isSSH ? !report.ssh?.negotiated_kex : !report.tls.reachable;
-    pillars.toggleAttribute('data-ungraded', !report.grade);
-    pillars.setAttribute('aria-label', report.grade ? 'Score breakdown' : 'Observed results');
-    const gradeEl = scoreReadout.querySelector('[data-res-grade]');
-    gradeEl.textContent = report.grade;
-    gradeEl.setAttribute('aria-label', `Grade ${report.grade}`);
-
-    const totalEl = scoreReadout.querySelector('[data-res-total]');
-    const digitWidth = `${String(report.score).length}ch`;
-    const numSpan = document.createElement('span');
-    numSpan.className = 'score-num';
-    numSpan.style.minInlineSize = digitWidth;
-    const denomSpan = document.createElement('span');
-    denomSpan.className = 'score-denom';
-    denomSpan.textContent = ' / 100';
-    totalEl.replaceChildren(numSpan, denomSpan);
-    const renderScoreText = (val) => {
-      numSpan.textContent = String(val);
-    };
-
-    const traffic = report.breakdown.traffic_encryption;
-    const cert = report.breakdown.certificate_chain;
-    const trafficTone = traffic.score >= 50 ? 'pass' : traffic.score >= 30 ? 'warn' : 'fail';
-    const certTone = cert.score >= 36 ? 'pass' : cert.score === 0 ? 'fail' : 'warn';
-
-    const trafficLabelEl = resultPanel.querySelector('[data-res-traffic-label]');
-    if (trafficLabelEl) trafficLabelEl.textContent = traffic.label || (isSSH ? 'Key exchange' : 'Traffic encryption');
-    const trafficEl = resultPanel.querySelector('[data-res-traffic]');
-    trafficEl.textContent = `${traffic.score} / ${traffic.max}`;
-    trafficEl.className = `score-pillar-val tabular state-${trafficTone}`;
-    resultPanel.querySelector('[data-res-traffic-detail]').textContent = traffic.detail;
-    const trafficMeter = document.getElementById('traffic-meter');
-    trafficMeter?.setAttribute('aria-label', `${traffic.label || (isSSH ? 'Key exchange' : 'Traffic encryption')} score`);
-
-    const certLabelEl = resultPanel.querySelector('[data-res-cert-label]');
-    if (certLabelEl) certLabelEl.textContent = cert.label || (isSSH ? 'Host keys and hygiene' : 'Certificate chain');
-    const certEl = resultPanel.querySelector('[data-res-cert]');
-    certEl.textContent = `${cert.score} / ${cert.max}`;
-    certEl.className = `score-pillar-val tabular state-${certTone}`;
-    resultPanel.querySelector('[data-res-cert-detail]').textContent = cert.detail;
-    const certMeter = document.getElementById('cert-meter');
-    certMeter?.setAttribute('aria-label', `${cert.label || (isSSH ? 'Host keys and hygiene' : 'Certificate chain')} score`);
-
-    renderComplianceProfiles(report);
-
-    // Findings ledger with capped stagger entrance
-    const findingsHeading = document.getElementById('remediation');
-    const rawFindings = report.findings || [];
-    const hasActionable = rawFindings.some((f) => f.severity === 'fail' || f.severity === 'warn');
-    if (findingsHeading) {
-      findingsHeading.textContent = hasActionable ? 'What to fix' : 'Findings';
-    }
-
-    const list = resultPanel.querySelector('.findings-ledger');
-    const items = rawFindings.map((f, idx) => {
-      const li = document.createElement('li');
-      li.className = impact ? 'finding-row is-entering' : 'finding-row';
-      if (impact) {
-        li.style.setProperty('--stagger-delay', `${Math.min(idx * 25, 75)}ms`);
-      }
-      li.dataset.severity = f.severity || 'info';
-
-      const head = document.createElement('div');
-      head.className = 'finding-head';
-      const impactSpan = document.createElement('span');
-      impactSpan.className = 'finding-impact tabular';
-      impactSpan.textContent = f.impact || '';
-      head.append(makeStateBadge(f.severity || 'info', f.label || f.severity || 'Info'), impactSpan);
-
-      const h3 = document.createElement('h3');
-      h3.className = 'finding-title';
-      h3.textContent = f.title || '';
-
-      const p = document.createElement('p');
-      p.textContent = f.detail || '';
-
-      li.append(head, h3, p);
-
-      const actions = document.createElement('div');
-      actions.className = 'finding-actions';
-      if (isSafeRelativeHref(f.fix_href) && f.fix_label) {
-        const a1 = document.createElement('a');
-        a1.href = guidePagePath(f.fix_href);
-        a1.textContent = f.fix_label;
-        actions.append(a1);
-      }
-      if (isSafeRelativeHref(f.ref_href) && f.ref_label) {
-        const a2 = document.createElement('a');
-        a2.href = guidePagePath(f.ref_href);
-        a2.textContent = f.ref_label;
-        actions.append(a2);
-      }
-      if (actions.childNodes.length > 0) li.append(actions);
-      return li;
-    });
-    if (items.length === 0) {
-      const li = document.createElement('li');
-      li.className = 'finding-row';
-      const head = document.createElement('div');
-      head.className = 'finding-head';
-      head.append(makeStateBadge('pass', 'Pass'));
-      const p = document.createElement('p');
-      p.textContent = isSSH ? 'No SSH issues found.' : 'No issues found across checked protocols.';
-      li.append(head, p);
-      items.push(li);
-    }
-    list.replaceChildren(...items);
-
-    showResult(report.grade
-      ? `${cacheHeader === 'HIT' ? 'Cached. ' : ''}${report.status_label}. Score ${report.score} out of 100, grade ${report.grade}.`
-      : report.verdict);
-
-    // Focal impact-frame lock-in + synchronized CSS meter sweep and tabular roll-up
-    const doImpact = report.grade && impact && !prefersReducedMotion();
-    setScoreMeter(trafficMeter, traffic.score, traffic.max || 60, trafficTone, { sweep: doImpact });
-    setScoreMeter(certMeter, cert.score, cert.max || 40, certTone, { sweep: doImpact });
-
-    if (doImpact) {
-      scoreReadout.classList.remove('is-impact');
-      void scoreReadout.offsetWidth;
-      scoreReadout.classList.add('is-impact');
-      pulseBackdrop(gradeTone);
-      cancelAnims.push(animateNumber(totalEl, prevScore, report.score, 260, renderScoreText));
-    } else {
-      scoreReadout.classList.remove('is-impact');
-      renderScoreText(report.score);
-    }
+    lastRenderedReport = report;
+    lastCacheHeader = cacheHeader;
+    finishProbe();
+    showResult(message);
+    return true;
   }
 
   // A mode change or rejected input temporarily clears a result. Replace that
   // empty entry on submit so Back returns to the last valid target.
-  function saveLocation(push = false) {
+  function saveLocation(push = false, replaceDraft = false) {
     const params = new URLSearchParams();
     if (activeMode === 'ssh') params.set('mode', 'ssh');
     if (lastRequest) {
@@ -1385,7 +1322,7 @@ function initScanAndChecker() {
     if (profile.value) params.set('nca', profile.value);
     const url = '/checker/' + (params.size ? '?' + params : '');
     const history = window.history;
-    const draft = !lastRequest && (push || !!history.state?.draft);
+    const draft = !lastRequest && (push || replaceDraft || !!history.state?.draft);
     if (push && !history.state?.draft) history.pushState({ draft }, '', url);
     else history.replaceState({ draft }, '', url);
     currentSearch = window.location.search;
@@ -1398,7 +1335,7 @@ function initScanAndChecker() {
   }
 
   async function runLiveProbe(rawInput, {
-    mode: runMode = activeMode, explicitPort, restore = false, legacyIncludeSSH = false,
+    mode: runMode = activeMode, explicitPort, restore = false, legacyIncludeSSH = false, retry = false,
   } = {}) {
     const isSSH = runMode === 'ssh';
     const parsed = isSSH ? cleanSSHTarget(rawInput, explicitPort) : validatePublicHost(rawInput, explicitPort);
@@ -1420,11 +1357,6 @@ function initScanAndChecker() {
     scanInput.value = display;
     if (!restore) saveLocation(!sameTarget);
 
-    presetBtns.forEach((b) => {
-      const sameMode = (b.dataset.presetMode || 'web') === runMode;
-      b.setAttribute('aria-current', sameMode && b.dataset.preset === display ? 'true' : 'false');
-    });
-
     const cacheSubKey = isSSH ? String(port) : legacyIncludeSSH ? '1' : '0';
     function matchesTarget(report) {
       const protocol = isSSH ? report?.ssh : report?.tls;
@@ -1437,58 +1369,46 @@ function initScanAndChecker() {
     }
 
     const controller = new AbortController();
-    activeController = controller;
-    profile.disabled = true;
-    announceEl.textContent = `Waiting for results for ${display}.`;
-    if (refresh) {
-      setRefreshing(true);
-    } else {
+    if (!refresh) {
       titleEl.textContent = display;
       setCheckerState('scanning');
-      startTelemetry();
     }
+    startProbe(controller, refresh);
 
     const query = new URLSearchParams(isSSH ? { target: host } : { host });
     if (isSSH && port !== 22) query.set('port', String(port));
     if (legacyIncludeSSH) query.set('ssh', 'true');
     query.set('view', 'full');
-    if (refresh) query.set('refresh', 'true');
+    if (refresh && !retry) query.set('refresh', 'true');
     const endpoint = `/api/v1/${isSSH ? 'ssh' : 'check'}?${query}`;
-    // Two bounded container startups plus one check. Never retry a submitted job here.
-    const timeoutSeconds = 50;
-    const signal =
-      typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutSeconds * 1000)])
-        : controller.signal;
-
     let res, payload;
     try {
       res = await fetch(endpoint, {
         headers: { Accept: 'application/json' },
         cache: 'no-store',
-        signal,
+        signal: controller.signal,
       });
       if (activeController !== controller) return;
       if (res.headers.get('Content-Type')?.includes('json')) payload = await res.json();
     } catch (err) {
       if (activeController !== controller) return;
-      const timedOut = signal.reason?.name === 'TimeoutError' || err?.name === 'TimeoutError';
-      if (timedOut) return showError('Probe timed out', `The live check for ${display} exceeded ${timeoutSeconds} seconds. Retry in a moment.`);
-      if (!res) return showError('Network error', 'Could not reach the cryptodoom checker API. Check your connection and retry.');
+      if (err?.name === 'TimeoutError') return showTimeout();
+      if (!res) return showError('Network error', 'Check your connection and try again.');
       // A malformed body still has a useful HTTP status.
     }
     if (activeController !== controller) return;
     if (!res.ok) {
       return showError(
-        payload?.title || `Probe error (HTTP ${res.status})`,
-        payload?.detail || 'The check could not be completed. Retry in a moment.',
+        payload?.title || `Check failed (HTTP ${res.status})`,
+        payload?.detail || 'Try again in a moment.',
       );
     }
     if (!matchesTarget(payload)) {
-      return showError('Unexpected response', 'The checker API returned an invalid response body. Retry in a moment.');
+      return showError('Unexpected response', 'The response did not match this check. Try again.');
     }
-    writeCachedReport(runMode, host, cacheSubKey, payload);
-    renderResult(payload, res.headers.get('X-Cryptodoom-Cache') || 'MISS', { inPlace: refresh });
+    if (renderResult(payload, res.headers.get('X-Cryptodoom-Cache'))) {
+      writeCachedReport(runMode, host, cacheSubKey, payload);
+    }
   }
 
   modeBtns.forEach(btn => btn.addEventListener('click', () => {
@@ -1497,26 +1417,29 @@ function initScanAndChecker() {
     scanInput.focus();
   }));
 
+  cancelBtn.addEventListener('click', stopWaiting);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) stopWaiting();
+  });
+  scanInput.addEventListener('input', updateSubmit);
   scanForm.addEventListener('submit', e => {
     e.preventDefault();
     runLiveProbe(scanInput.value);
+    if (document.activeElement === scanInput && !scanInput.hasAttribute('aria-invalid')) titleEl.focus();
   });
   // Presets and Retry disappear when the request starts. Preserve keyboard focus.
-  function checkFromButton(target) {
-    runLiveProbe(target);
+  function checkFromButton(target, retry = false) {
+    runLiveProbe(target, { retry });
     titleEl.focus();
   }
   presetBtns.forEach(btn => btn.addEventListener('click', () => checkFromButton(btn.dataset.preset)));
   retryBtn.addEventListener('click', () => {
-    if (lastRequest) checkFromButton(lastRequest.target);
-  });
-  replayBtn.addEventListener('click', () => {
-    if (!resultPanel.hidden) runLiveProbe(lastRequest.target);
+    if (lastRequest) checkFromButton(lastRequest.target, true);
   });
 
   profile.addEventListener('change', () => {
     saveLocation();
-    if (lastRenderedReport) renderResult(lastRenderedReport, lastCacheHeader, { impact: false });
+    if (lastRenderedReport) renderResult(lastRenderedReport, lastCacheHeader);
     else syncFixPrompt();
   });
 
@@ -1752,8 +1675,8 @@ function initTouchPressSupport() {
 if (typeof document !== 'undefined') {
   syncFixPrompt();
   wireCopyControls();
-  initBackdropMotion();
   initScanAndChecker();
+  initBackdropMotion();
   initGuideFilters();
   initGuideReadingLiveness();
   initDisclosureFallback();

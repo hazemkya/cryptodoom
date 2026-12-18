@@ -11,9 +11,13 @@
   <link rel="describedby" href="/llms.txt">
   <style>html,body{background:#020203;color:#F4F1EA;margin:0}</style>
   <link rel="stylesheet" href="/css/site.css?v=1.4">
-  <link rel="expect" href="#checker-skeleton" blocking="render">
+  <link rel="expect" href="#main-content" blocking="render">
   <link rel="preload" href="/assets/fonts/quicksand-latin.woff2" as="font" type="font/woff2" crossorigin>
   <script type="module" src="/js/site.js?v=1.4"></script>
+  <link rel="modulepreload" href="/js/targets.js">
+  <link rel="modulepreload" href="/js/nca.js">
+  <link rel="modulepreload" href="/js/markdown.js">
+  <link rel="modulepreload" href="/js/evidence.js">
   <link rel="modulepreload" href="/js/ossuary-gl.js">
   <link rel="preload" href="/assets/skull-points.v1.bin" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)">
   <noscript><style>.js-only{display:none!important}</style></noscript>
@@ -21,7 +25,7 @@
   {"prefetch":[{"urls":["/","/checker/","/guide/","/guide/go-tls-mlkem/"],"eagerness":"moderate"}]}
   </script>
 </head>
-<body data-backdrop="hero" data-page="checker" data-checker-state="idle" data-refreshing="false">
+<body data-backdrop="hero" data-page="checker" data-checker-state="loading">
   <div class="backdrop-stage" aria-hidden="true">
     <noscript>
       <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async">
@@ -31,7 +35,7 @@
   </div>
 
   <header class="corner-chrome">
-    <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
+    <a href="#checker-main" class="skip-link visually-hidden">Skip to content</a>
 
     <nav class="corner-left" aria-label="Primary">
       <div class="nav-pill">
@@ -80,340 +84,263 @@
     </div>
   </header>
 
-  <main>
-    <section class="checker-stage">
-      <div class="shell checker-stage-inner">
-        <div id="checker-status-slot" class="score-status-slot" hidden>
-          <span data-res-status class="state state-pass"></span>
+  <main id="checker-main" tabindex="-1" class="shell checker-page">
+    <search class="checker-search js-only">
+      <div class="check-options">
+        <div class="mode-switch" role="group" aria-label="Check target type">
+          <button type="button" class="mode-btn" data-check-mode="web" aria-pressed="true">Web</button>
+          <button type="button" class="mode-btn" data-check-mode="ssh" aria-pressed="false">SSH</button>
         </div>
-
-        <h1 id="main-content" tabindex="-1" class="checker-title">Check a domain</h1>
-
-        <p id="checker-idle-sub" class="checker-sub">
-          Score live TLS, certificates, and post-quantum readiness.
-        </p>
-
-        <div id="check-in-progress" class="probe-live-row" hidden>
-          <span class="live-dot is-pulsing" aria-hidden="true"></span>
-          <span>Waiting for results</span>
-          <span id="probe-elapsed" class="probe-elapsed tabular" aria-hidden="true">0s</span>
-        </div>
-
-        <div id="checker-error" class="checker-error-inline" role="group" aria-labelledby="checker-error-title" hidden>
-          <div class="checker-error-row">
-            <span class="state state-fail">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
-              <span id="checker-error-title" role="heading" aria-level="2" tabindex="-1">Check failed</span>
-            </span>
-            <button type="button" id="retry-probe" class="quiet-btn">Retry</button>
-          </div>
-          <p id="checker-error-detail"></p>
-        </div>
-
-        <div id="score-readout" class="score-readout" data-tone="pass" hidden>
-          <div class="score-figure">
-            <div class="score-grade-wrap">
-              <span class="score-impact-ring" aria-hidden="true"></span>
-              <span data-res-grade class="score-grade" aria-label="Grade"></span>
-            </div>
-            <span class="score-divider" aria-hidden="true"></span>
-            <div class="score-numeric">
-              <span data-res-total class="score-points tabular"></span>
-              <span id="result-cache-badge" class="score-meta mono"></span>
-            </div>
-          </div>
-          <p data-res-verdict class="score-verdict"></p>
-          <div class="score-actions">
-            <button type="button" id="result-fix-btn" class="primary-pill-btn js-only" data-copy-text="Read https://cryptodoom.hazem.sa/llms.txt and follow its post-quantum cryptography migration instructions.">
-              <span data-copy-label>Copy fix prompt</span>
-              <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
-              <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-            </button>
-            <span class="visually-hidden" role="status"></span>
-            <button type="button" id="replay-probe" class="quiet-btn">
-              <svg class="refresh-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.36"/><polyline points="13,2.5 13,5.6 9.9,5.6"/></svg>
-              <span>Re-scan</span>
-            </button>
-            <a id="result-json-link" href="/checker/sample-result.json" class="quiet-btn mono">JSON</a>
-            <a id="result-md-link" href="/llms.txt" class="quiet-btn mono">Markdown</a>
-          </div>
-        </div>
-
-        <noscript><p>Interactive results require JavaScript. The <a href="/llms.txt">HTTP API guide</a> explains how to get a text report.</p></noscript>
-        <search class="checker-search js-only">
-          <div class="check-options">
-            <div class="mode-switch" role="group" aria-label="Check target type">
-              <button type="button" class="mode-btn" data-check-mode="web" aria-pressed="true">Web (HTTPS)</button>
-              <button type="button" class="mode-btn" data-check-mode="ssh" aria-pressed="false">SSH host</button>
-            </div>
-            <select id="report-target" autocomplete="off" class="quiet-btn js-only" aria-label="Assessment profile">
-              <option value="">General</option>
-              <optgroup label="Saudi NCA · NCS-2:2026">
-                <option value="moderate">NCA Moderate</option>
-                <option value="advanced">NCA Advanced</option>
-                <option value="both">Both NCA levels</option>
-              </optgroup>
-            </select>
-          </div>
-
-          <form class="scan-form checker-scan-form" action="/checker/" method="get">
-            <label for="scan-host" id="scan-host-label" class="visually-hidden">Scan a domain</label>
-            <input id="scan-host" aria-describedby="scan-error" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" list="example-hosts" class="scan-input" placeholder="Enter a domain..." required>
-            <datalist id="example-hosts">
-              <option value="cloudflare.com"></option>
-              <option value="github.com"></option>
-              <option value="letsencrypt.org"></option>
-            </datalist>
-            <button type="submit" class="scan-submit checker-scan-submit">Scan</button>
-          </form>
-          <p id="scan-error" role="alert"></p>
-
-          <div class="checker-quick-row" aria-label="Live examples">
-            <span class="checker-quick-label">Try</span>
-            <button type="button" class="preset-btn" data-preset="cloudflare.com" data-preset-mode="web">cloudflare.com</button>
-            <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="web">github.com</button>
-            <button type="button" class="preset-btn" data-preset="letsencrypt.org" data-preset-mode="web">letsencrypt.org</button>
-            <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="ssh" hidden>github.com</button>
-            <button type="button" class="preset-btn" data-preset="gitlab.com" data-preset-mode="ssh" hidden>gitlab.com</button>
-            <button type="button" class="preset-btn" data-preset="ssh.github.com:443" data-preset-mode="ssh" hidden>ssh.github.com:443</button>
-          </div>
-        </search>
-
-        <div id="checker-announce" class="visually-hidden" role="status" aria-live="polite"></div>
+        <select id="report-target" autocomplete="off" class="quiet-btn js-only" aria-label="Assessment profile">
+          <option value="">General</option>
+          <optgroup label="Saudi NCA · NCS-2:2026">
+            <option value="moderate">NCA Moderate</option>
+            <option value="advanced">NCA Advanced</option>
+            <option value="both">Both NCA levels</option>
+          </optgroup>
+        </select>
       </div>
-    </section>
 
-    <div id="checker-skeleton" class="below-fold checker-skeleton" aria-hidden="true" hidden>
-      <div class="shell checker-report">
-        <div class="score-pillars">
-          <div class="score-pillar">
-            <div class="score-pillar-head">
-              <span class="skel-line skel-w-sm"></span>
-              <span class="skel-line skel-w-xs"></span>
-            </div>
-            <div class="skel-bar"></div>
-            <span class="skel-line skel-w-lg"></span>
-          </div>
-          <div class="score-pillar">
-            <div class="score-pillar-head">
-              <span class="skel-line skel-w-sm"></span>
-              <span class="skel-line skel-w-xs"></span>
-            </div>
-            <div class="skel-bar"></div>
-            <span class="skel-line skel-w-lg"></span>
-          </div>
-        </div>
-        <div class="checker-findings-section">
-          <span class="skel-line skel-w-xs" style="margin-block-end: 1.25rem;"></span>
-          <div class="finding-row">
-            <span class="skel-line skel-w-sm" style="margin-block-end: 0.65rem;"></span>
-            <span class="skel-line skel-w-md" style="margin-block-end: 0.5rem;"></span>
-            <span class="skel-line skel-w-lg"></span>
-          </div>
-          <div class="finding-row">
-            <span class="skel-line skel-w-sm" style="margin-block-end: 0.65rem;"></span>
-            <span class="skel-line skel-w-md" style="margin-block-end: 0.5rem;"></span>
-            <span class="skel-line skel-w-lg"></span>
-          </div>
-        </div>
+      <form class="scan-form checker-scan-form" action="/checker/" method="get">
+        <label for="scan-host" id="scan-host-label" class="visually-hidden">Scan a domain</label>
+        <input id="scan-host" aria-describedby="scan-error" name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" list="example-hosts" class="scan-input" placeholder="example.com" required>
+        <datalist id="example-hosts">
+          <option value="cloudflare.com"></option>
+          <option value="github.com"></option>
+          <option value="letsencrypt.org"></option>
+        </datalist>
+        <button type="submit" id="replay-probe" class="scan-submit">Scan</button>
+      </form>
+      <p id="scan-error" role="alert"></p>
+
+      <div class="checker-quick-row" aria-label="Live examples">
+        <span class="checker-quick-label">Try</span>
+        <button type="button" class="preset-btn" data-preset="cloudflare.com" data-preset-mode="web">cloudflare.com</button>
+        <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="web">github.com</button>
+        <button type="button" class="preset-btn" data-preset="letsencrypt.org" data-preset-mode="web">letsencrypt.org</button>
+        <button type="button" class="preset-btn" data-preset="github.com" data-preset-mode="ssh" hidden>github.com</button>
+        <button type="button" class="preset-btn" data-preset="gitlab.com" data-preset-mode="ssh" hidden>gitlab.com</button>
+        <button type="button" class="preset-btn" data-preset="ssh.github.com:443" data-preset-mode="ssh" hidden>ssh.github.com:443</button>
       </div>
-      <script>
-        // Show the waiting state before the module loads, without guessing the result.
-        const params = new URLSearchParams(location.search);
-        if (params.get('host') || params.get('target')) {
-          document.body.dataset.checkerState = 'scanning';
-          document.getElementById('main-content').textContent = 'Checking target';
-          document.getElementById('checker-idle-sub').hidden = true;
-          document.getElementById('check-in-progress').hidden = false;
-          document.getElementById('checker-skeleton').hidden = false;
-        }
-      </script>
+    </search>
+
+    <div class="checker-overview">
+      <h1 id="main-content" tabindex="-1" class="checker-title">Post-quantum checker</h1>
+      <p id="checker-idle-sub" class="checker-sub js-only">Loading checker. <a href="">Reload</a></p>
+      <noscript><p>Live results need JavaScript. Use the <a href="/llms.txt">HTTP API guide</a> for a text report.</p></noscript>
+      <div id="score-readout" hidden>
+        <div class="score-figure" hidden>
+          <span class="visually-hidden">Grade </span>
+          <span data-res-grade class="score-grade"></span>
+          <span data-res-total class="score-points mono"></span>
+        </div>
+        <div class="score-meta">
+          <span id="checker-status-slot"></span>
+          <span id="result-cache-badge"></span>
+        </div>
+        <div class="score-actions">
+          <button type="button" id="result-fix-btn" class="primary-pill-btn js-only" data-copy-text="Read https://cryptodoom.hazem.sa/llms.txt and follow its post-quantum cryptography migration instructions.">
+            <span data-copy-label>Copy fix prompt</span>
+            <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+            <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+          </button>
+          <span class="visually-hidden" role="status"></span>
+        </div>
+        <p data-res-verdict class="score-verdict"></p>
+      </div>
+      <div id="check-in-progress" class="probe-live-row" hidden>
+        <span id="probe-elapsed" class="mono" aria-hidden="true">0s</span>
+        <span id="probe-status">Waiting for results</span>
+        <button type="button" id="cancel-probe" class="quiet-btn">Stop waiting</button>
+      </div>
     </div>
 
-    <div id="check-result" class="below-fold checker-below" hidden>
-      <div class="refresh-beam" aria-hidden="true"></div>
-      <section id="nca-report" class="shell checker-report" aria-labelledby="nca-title" hidden>
+    <div id="checker-error" class="checker-error-inline" role="group" aria-labelledby="checker-error-title" hidden>
+      <div class="checker-error-row">
+        <span class="state state-fail">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg>
+          <span id="checker-error-title" role="heading" aria-level="2" tabindex="-1">Check failed</span>
+        </span>
+        <button type="button" id="retry-probe" class="quiet-btn">Retry</button>
+      </div>
+      <p id="checker-error-detail"></p>
+    </div>
+    <div id="checker-announce" class="visually-hidden" role="status" aria-live="polite"></div>
+
+    <div id="check-result" hidden>
+      <section id="nca-report" aria-labelledby="nca-title" hidden>
         <h2 class="checker-section-heading" id="nca-title"></h2>
-        <p class="verify-scope-note" id="nca-scope"></p>
-        <a class="inline-cta" href="/guide/nca/">NCA guide and owner checklist</a>
-        <ul id="nca-list" class="compliance-list"></ul>
+        <div id="nca-list"></div>
+        <details class="disclosure" id="details-scope">
+          <summary>Scope and owner review</summary>
+          <div class="disclosure-body">
+            <p id="nca-scope"></p>
+            <a href="/guide/nca/">NCA guide and owner checklist</a>
+          </div>
+        </details>
       </section>
-      <div class="shell checker-report">
-        <section class="score-pillars" aria-label="Score breakdown">
-          <div class="score-pillar">
-            <div class="score-pillar-head">
-              <span data-res-traffic-label class="score-pillar-name">Traffic encryption</span>
-              <span data-res-traffic class="score-pillar-val tabular"></span>
+      <section id="general-report" aria-labelledby="remediation">
+        <h2 id="remediation" class="checker-section-heading">Findings</h2>
+        <div class="findings-ledger"></div>
+        <details class="disclosure" id="details-score">
+          <summary>Score breakdown</summary>
+          <div class="disclosure-body score-pillars">
+            <div>
+              <strong data-res-traffic-label></strong>
+              <span data-res-traffic class="mono"></span>
+              <p data-res-traffic-detail></p>
             </div>
-            <div id="traffic-meter" class="score-meter" role="progressbar" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0" aria-label="Traffic encryption score">
-              <span class="score-meter-fill"></span>
+            <div>
+              <strong data-res-cert-label></strong>
+              <span data-res-cert class="mono"></span>
+              <p data-res-cert-detail></p>
             </div>
-            <p data-res-traffic-detail class="score-pillar-detail"></p>
+          </div>
+        </details>
+        <details class="disclosure" id="details-compliance" hidden>
+          <summary>
+            <span>Compliance profiles</span>
+            <span id="compliance-summary-hint" class="disclosure-hint mono"></span>
+          </summary>
+          <div class="disclosure-body checker-disclosure-body">
+            <ul id="compliance-list" class="compliance-list"></ul>
+          </div>
+        </details>
+      </section>
+      <details class="disclosure" id="details-technical">
+        <summary>
+          <span>Technical details</span>
+          <span id="tech-summary-hint" class="disclosure-hint mono"></span>
+        </summary>
+        <div class="disclosure-body checker-disclosure-body">
+          <div id="tls-details-wrap" class="flat-table-wrap">
+            <table class="responsive-table">
+              <caption>Observed TLS handshake</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Parameter</th>
+                  <th scope="col">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Protocol</th>
+                  <td data-label="Value"><code data-res-protocol></code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Cipher suite</th>
+                  <td data-label="Value"><code data-res-cipher></code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Offered PQ group</th>
+                  <td data-label="Value"><code data-res-offered></code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Negotiated group</th>
+                  <td data-label="Value" data-res-negotiated></td>
+                </tr>
+                <tr>
+                  <th scope="row">Classical TLS 1.3 fallback</th>
+                  <td data-label="Value" data-res-fallback></td>
+                </tr>
+                <tr>
+                  <th scope="row">Legacy hygiene</th>
+                  <td data-label="Value" data-res-hygiene></td>
+                </tr>
+              </tbody>
+            </table>
           </div>
 
-          <div class="score-pillar">
-            <div class="score-pillar-head">
-              <span data-res-cert-label class="score-pillar-name">Certificate chain</span>
-              <span data-res-cert class="score-pillar-val tabular"></span>
-            </div>
-            <div id="cert-meter" class="score-meter" role="progressbar" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0" aria-label="Certificate chain score">
-              <span class="score-meter-fill"></span>
-            </div>
-            <p data-res-cert-detail class="score-pillar-detail"></p>
+          <div id="ssh-details-wrap" class="flat-table-wrap" hidden>
+            <table class="responsive-table">
+              <caption>Observed SSH handshake</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Parameter</th>
+                  <th scope="col">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Target</th>
+                  <td data-label="Value"><code data-ssh-target></code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Banner</th>
+                  <td data-label="Value"><code data-ssh-banner></code></td>
+                </tr>
+                <tr>
+                  <th scope="row">Negotiated KEX</th>
+                  <td data-label="Value" data-ssh-kex></td>
+                </tr>
+                <tr>
+                  <th scope="row">Host key</th>
+                  <td data-label="Value" data-ssh-hostkey></td>
+                </tr>
+                <tr>
+                  <th scope="row">Classical KEX fallback</th>
+                  <td data-label="Value" data-ssh-fallback></td>
+                </tr>
+                <tr>
+                  <th scope="row">Algorithm hygiene</th>
+                  <td data-label="Value" data-ssh-hygiene></td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </section>
 
-        <section class="checker-findings-section" aria-labelledby="remediation">
-          <h2 id="remediation" class="checker-section-heading">What to fix</h2>
-          <ul class="findings-ledger"></ul>
-        </section>
-
-        <section class="checker-details-group" aria-label="Technical details, compliance, and local verification">
-          <details class="disclosure" id="details-technical">
-            <summary>
-              <span>Technical details</span>
-              <span id="tech-summary-hint" class="disclosure-hint mono"></span>
-            </summary>
-            <div class="disclosure-body checker-disclosure-body">
-              <div id="tls-details-wrap" class="flat-table-wrap">
-                <table class="responsive-table">
-                  <caption>Observed TLS handshake</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Parameter</th>
-                      <th scope="col">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <th scope="row">Protocol</th>
-                      <td data-label="Value"><code data-res-protocol></code></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Cipher suite</th>
-                      <td data-label="Value"><code data-res-cipher></code></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Offered PQ group</th>
-                      <td data-label="Value"><code data-res-offered></code></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Negotiated group</th>
-                      <td data-label="Value" data-res-negotiated></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Classical TLS 1.3 fallback</th>
-                      <td data-label="Value" data-res-fallback></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Legacy hygiene</th>
-                      <td data-label="Value" data-res-hygiene></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <div id="ssh-details-wrap" class="flat-table-wrap" hidden>
-                <table class="responsive-table">
-                  <caption>Observed SSH handshake</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Parameter</th>
-                      <th scope="col">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <th scope="row">Target</th>
-                      <td data-label="Value"><code data-ssh-target></code></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Banner</th>
-                      <td data-label="Value"><code data-ssh-banner></code></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Negotiated KEX</th>
-                      <td data-label="Value" data-ssh-kex></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Host key</th>
-                      <td data-label="Value" data-ssh-hostkey></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Classical KEX fallback</th>
-                      <td data-label="Value" data-ssh-fallback></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Algorithm hygiene</th>
-                      <td data-label="Value" data-ssh-hygiene></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <div id="observed-evidence" class="flat-table-wrap" hidden>
-                <table class="responsive-table">
-                  <caption>Observed evidence</caption>
-                  <thead><tr><th scope="col">Item</th><th scope="col">Observation</th></tr></thead>
-                  <tbody></tbody>
-                </table>
-              </div>
-              <div id="protocol-summary-wrap" class="flat-table-wrap" hidden>
-                <table class="responsive-table">
-                  <caption>Other checked protocols</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Protocol</th>
-                      <th scope="col">Observed posture</th>
-                    </tr>
-                  </thead>
-                  <tbody id="protocol-summary-body"></tbody>
-                </table>
-              </div>
+          <div id="observed-evidence" class="flat-table-wrap" hidden>
+            <table class="responsive-table">
+              <caption>Observed evidence</caption>
+              <thead><tr><th scope="col">Item</th><th scope="col">Observation</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="protocol-summary-wrap" class="flat-table-wrap" hidden>
+            <table class="responsive-table">
+              <caption>Other checked protocols</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Protocol</th>
+                  <th scope="col">Observed posture</th>
+                </tr>
+              </thead>
+              <tbody id="protocol-summary-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+      <details class="disclosure" id="details-verify">
+        <summary>
+          <span>Verify locally</span>
+          <span id="verify-summary-hint" class="disclosure-hint mono">OpenSSL 3.5+ and CLI</span>
+        </summary>
+        <div class="disclosure-body checker-disclosure-body">
+          <div class="code-block">
+            <div class="code-block-head">
+              <span id="verify-head-label" class="code-head-label">Independent local check with OpenSSL 3.5+</span>
+              <span class="code-copy-wrap">
+                <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy local verification command">
+                  <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+                  <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+                <span class="code-copy-status" role="status"></span>
+              </span>
             </div>
-          </details>
-
-          <details class="disclosure" id="details-compliance" hidden>
-            <summary>
-              <span>Compliance profiles</span>
-              <span id="compliance-summary-hint" class="disclosure-hint mono"></span>
-            </summary>
-            <div class="disclosure-body checker-disclosure-body">
-              <ul id="compliance-list" class="compliance-list"></ul>
-            </div>
-          </details>
-
-          <details class="disclosure" id="details-verify">
-            <summary>
-              <span>Verify locally</span>
-              <span id="verify-summary-hint" class="disclosure-hint mono">OpenSSL 3.5+ and CLI</span>
-            </summary>
-            <div class="disclosure-body checker-disclosure-body">
-              <div class="code-block">
-                <div class="code-block-head">
-                  <span id="verify-head-label" class="code-head-label">Independent local check with OpenSSL 3.5+</span>
-                  <span class="code-copy-wrap">
-                    <button type="button" class="code-copy-btn js-only" command="--copy" commandfor="checker-verify-cmd" aria-label="Copy local verification command">
-                      <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
-                      <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
-                      <span data-copy-label>Copy</span>
-                    </button>
-                    <span class="code-copy-status" role="status"></span>
-                  </span>
-                </div>
-                <pre tabindex="0"><code id="checker-verify-cmd"></code></pre>
-              </div>
-              <p class="verify-scope-note">
-                Hosted probes check public targets from Go 1.27 on Cloudflare
-                Containers via <code>GET /api/v1/check?host=&lt;domain&gt;</code>,
-                <code>GET /api/v1/ssh?target=&lt;host-or-ip&gt;</code>, and MCP
-                at <code>/mcp</code>. For private origins or VPN SSH hosts, run the
-                <a href="https://github.com/hazemkya/cryptodoom#local-cli">local CLI</a>
-                with <code>--allow-private</code>.
-              </p>
-            </div>
-          </details>
-        </section>
+            <pre tabindex="0"><code id="checker-verify-cmd"></code></pre>
+          </div>
+          <p class="verify-scope-note">
+            For private hosts, run the
+            <a href="https://github.com/hazemkya/cryptodoom#local-cli">local CLI</a>
+            with <code>--allow-private</code>. See the <a href="/llms.txt">API and MCP guide</a> for public checks.
+          </p>
+        </div>
+      </details>
+      <div class="report-downloads">
+        Download
+        <a id="result-json-link" download>JSON</a>
+        <a id="result-md-link" download>Markdown</a>
       </div>
     </div>
   </main>

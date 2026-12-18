@@ -17,7 +17,7 @@ const index = load('public/guide/index.html');
 const template = load('scripts/guide.html');
 const checker = load('public/checker/index.html');
 const copyHead = checker.querySelector('#details-verify .code-block-head');
-// The prefetch rules are shared. Only the checker has a pre-paint script.
+// All pages share the same inline prefetch rules.
 const hashes = [...checker.querySelectorAll('script:not([src])')]
   .map(script => "'sha256-" + createHash('sha256').update(script.textContent).digest('base64') + "'").join(' ');
 // Cloudflare injects the analytics script at the edge, sometimes with a version suffix.
