@@ -72,6 +72,7 @@ Read `nca.edition`, `nca.revision` and `nca.scope`. Each `nca.groups` entry iden
   - `POST https://cryptodoom.hazem.sa/api/v1/check` with JSON body `{"host":"example.com","include_ssh":false}`.
   - **Standalone SSH endpoint:** `GET https://cryptodoom.hazem.sa/api/v1/ssh?target=<host-or-ip>` (accepts public hostnames, public IPv4/IPv6, `host:port`, or `ssh://user@host:port` on ports `22`, `443`, or `1024-65535`; also supports `POST /api/v1/ssh` with `{"target":"ssh.example.com:2222"}`, `&refresh=true`, and `&format=md`).
   - Errors follow RFC 9457 (`application/problem+json`). Hosted scans enforce dial-time SSRF protection (blocking private/loopback/metadata IPs and reserved suffixes) and per-IP/per-target rate limits.
+  - API and MCP request bodies are limited to 64 KiB (HTTP 413). For HTTP 429, respect `Retry-After`. If the shared daily scan limit is reached, fresh checks resume at 00:00 UTC. Omit `refresh` to use a still-valid cached report, or run the local CLI.
 - **Remote MCP server (Streamable HTTP):**
   - Endpoint: `https://cryptodoom.hazem.sa/mcp`
   - Tools: `check_domain` (`host`, optional `include_ssh`, `refresh`, `nca`), `check_ssh` (`target`, optional `port`, `refresh`, `nca`), `list_guides`, and `get_guide` (`path`).

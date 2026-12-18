@@ -1,16 +1,14 @@
 import type { ProbeRunner } from "./container.ts";
 import type { NCAAssessment } from "./nca.ts";
-import type { ProbeCoordinator } from "./probe-coordinator.ts";
-
-export interface RateLimitBinding {
-  limit(options: { key: string }): Promise<{ success: boolean }>;
-}
+import type { ProbeCoordinator, ScanBudget } from "./probe-coordinator.ts";
 
 export interface Env {
   ASSETS: Fetcher;
   PROBE_RUNNER: DurableObjectNamespace<ProbeRunner>;
   PROBE_COORDINATOR: DurableObjectNamespace<ProbeCoordinator>;
-  CHECK_IP_LIMITER: RateLimitBinding;
+  SCAN_BUDGET: DurableObjectNamespace<ScanBudget>;
+  REQUEST_IP_LIMITER: RateLimit;
+  CHECK_IP_LIMITER: RateLimit;
   USAGE: AnalyticsEngineDataset;
 }
 

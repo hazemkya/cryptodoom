@@ -226,11 +226,41 @@ test("NCA never projects stale reports or overwrites the original assessment", (
 async function loadWorker() {
   // Node has no Workers runtime. Stub the Durable Object base class.
   const hooks = registerHooks({ resolve(id, ctx, next) {
-    if (id === "cloudflare:workers") return { url: "data:text/javascript,export class DurableObject { constructor(ctx) { this.ctx = ctx } }", shortCircuit: true };
+    if (id === "cloudflare:workers") return { url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env } }", shortCircuit: true };
     return next(id, ctx);
   } });
   return import("./index.ts").finally(() => hooks.deregister());
 }
+
+const requestEnv = {
+  REQUEST_IP_LIMITER: { async limit() { return { success: true }; } },
+  USAGE: { writeDataPoint() {} },
+};
+
+test("API aliases and MCP share an early request limit and a 64 KiB body limit", async () => {
+  const { default: app } = await loadWorker();
+  const keys = new Set<string>();
+  const blocked = { REQUEST_IP_LIMITER: { async limit({ key }: { key: string }) {
+    keys.add(key);
+    return { success: false };
+  } } };
+  const big = " ".repeat(65_537);
+  for (const path of ["/api/check", "/api/v1/check", "/api/ssh", "/api/v1/ssh", "/mcp"]) {
+    const post = { method: "POST", headers: { "Content-Length": String(big.length) }, body: big };
+    const limited = await app.request(path, post, blocked);
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("Retry-After"), "60");
+    const oversized = await app.request(path, post, requestEnv);
+    assert.equal(oversized.status, 413);
+    assert.equal((await oversized.json()).status, 413);
+    const stream = { method: "POST", body: new Blob([big]).stream(), duplex: "half" } as RequestInit;
+    assert.equal((await app.request(path, stream, requestEnv)).status, 413);
+  }
+  assert.equal(keys.size, 1);
+  const exact = '{"host":"example.com"}'.padEnd(65_536);
+  const env = { ...requestEnv, PROBE_COORDINATOR: { getByName: () => ({ cached: sampleReport }) } };
+  assert.equal((await app.request("/api/check", { method: "POST", body: exact }, env)).status, 200);
+});
 
 test("raw text and negotiated guides keep UTF-8, metadata and HEAD semantics", async () => {
   const { default: app } = await loadWorker();
@@ -300,6 +330,69 @@ test("the probe pool replaces stale images, shares startup and never replays a s
   assert.equal(calls.length, 5);
 });
 
+test("fresh scans reuse the first runner and try the second only on a 503", async (t) => {
+  const { ProbeCoordinator } = await loadWorker();
+  t.mock.method(Math, "random", () => 0.9); // Random routing would pick the other runner.
+  const calls: string[] = [];
+  let primaryStatus = 200;
+  let reservations = 0;
+  let ready!: Promise<void>;
+  const coordinator = new ProbeCoordinator({
+    blockConcurrencyWhile(fn: () => Promise<void>) { ready = fn(); },
+    storage: { async get() {}, async put() {}, async setAlarm() {} },
+  }, {
+    SCAN_BUDGET: { getByName: () => ({ reserve() { reservations++; return 0; } }) },
+    PROBE_RUNNER: { getByName(name: string) {
+      return { async fetch() {
+        calls.push(name);
+        if (name === "instance-0" && primaryStatus !== 200) return new Response(null, { status: primaryStatus });
+        return Response.json(sampleReport());
+      } };
+    } },
+  });
+  await ready;
+  const scan = () => coordinator.check({ mode: "web", host: "example.com", includeSSH: false }, true);
+  const [first, concurrent] = await Promise.all([scan(), scan()]);
+  assert.ok(first.ok && concurrent.ok);
+  assert.ok((await scan()).ok);
+  assert.deepEqual(calls.splice(0), ["instance-0", "instance-0"]);
+  primaryStatus = 503;
+  assert.ok((await scan()).ok);
+  assert.deepEqual(calls.splice(0), ["instance-0", "instance-1"]);
+  primaryStatus = 502;
+  assert.equal((await scan()).ok, false);
+  assert.deepEqual(calls, ["instance-0"]);
+  assert.equal(reservations, 4, "merged callers and runner failover each consume only one slot");
+});
+
+test("the daily budget survives restarts, keeps cached reports available and resets at midnight UTC", async (t) => {
+  const { default: app, ProbeCoordinator, ScanBudget } = await loadWorker();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-18T23:59:50Z") });
+  const data = new Map();
+  const storage = { kv: { get: data.get.bind(data), put: data.set.bind(data) } };
+  const budget = new ScanBudget({ storage }, {});
+  for (let i = 0; i < 1_000; i++) assert.equal(budget.reserve(), 0);
+  const restarted = new ScanBudget({ storage }, {});
+  let ready!: Promise<void>;
+  const coordinator = new ProbeCoordinator({
+    blockConcurrencyWhile(fn: () => Promise<void>) { ready = fn(); },
+    storage: { async get(key: string) {
+      if (key === "entry") return { report: sampleReport(), storedAt: Date.now() };
+    } },
+  }, { SCAN_BUDGET: { getByName: () => restarted } });
+  await ready;
+  const env = { ...requestEnv, CHECK_IP_LIMITER: requestEnv.REQUEST_IP_LIMITER,
+    PROBE_COORDINATOR: { getByName: () => coordinator } };
+  const url = "/api/v1/check?host=example.com";
+  const limited = await app.request(url + "&refresh=true", {}, env);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Retry-After"), "10");
+  assert.match((await limited.json()).type, /daily-scan-limit$/);
+  assert.equal((await app.request(url, {}, env)).headers.get("X-Cryptodoom-Cache"), "HIT");
+  t.mock.timers.tick(10_000);
+  assert.equal(restarted.reserve(), 0);
+});
+
 test("API and MCP use one cached report for every NCA view of each web or SSH target", async () => {
   const { default: app } = await loadWorker();
   for (const mode of ["web", "ssh"] as const) {
@@ -307,7 +400,7 @@ test("API and MCP use one cached report for every NCA view of each web or SSH ta
     const report = web ? sampleReport() : sampleSSHReport();
     const keys = new Set<string>();
     const env = {
-      USAGE: { writeDataPoint() {} },
+      ...requestEnv,
       PROBE_COORDINATOR: { getByName(key: string) {
         keys.add(key);
         return { cached: async () => report };
@@ -363,7 +456,7 @@ test("API and MCP use one cached report for every NCA view of each web or SSH ta
 
 test("hosted Web requests reject unsupported ports before consulting the coordinator", async () => {
   const { default: app } = await loadWorker();
-  const env = { USAGE: { writeDataPoint() {} } };
+  const env = requestEnv;
   for (const req of [
     new Request("https://example.test/api/v1/check?host=example.com:8443"),
     new Request("https://example.test/api/check?host=example.com&port=8080"),
@@ -379,7 +472,7 @@ test("MCP accepts guide links emitted by the checker and rejects unsupported web
   const { default: app } = await loadWorker();
   const report = JSON.parse(readFileSync("public/checker/sample-result.json", "utf8"));
   const env = {
-    USAGE: { writeDataPoint() {} },
+    ...requestEnv,
     PROBE_COORDINATOR: { getByName: () => ({ cached: async () => report }) },
     ASSETS: { fetch: (req: Request) => new Response(readFileSync("public" + new URL(req.url).pathname)) },
   };
@@ -508,7 +601,7 @@ test("banner-only SSH stays unconfirmed in both reports and receives only the sh
       storage: { get: async (key: string) => key === "entry" ? entry : [] },
     }, {});
     await ready;
-    const env = { USAGE: { writeDataPoint() {} }, PROBE_COORDINATOR: { getByName: () => coordinator } };
+    const env = { ...requestEnv, PROBE_COORDINATOR: { getByName: () => coordinator } };
     const path = standalone ? "/api/v1/ssh?target=bastion.example.com:2222" : "/api/v1/check?host=example.com&ssh=true";
     const response = await app.request(path + "&format=md", {}, env);
     assert.equal(response.headers.get("Cache-Control"), "no-store");
@@ -569,22 +662,6 @@ function usageApp() {
     recordCheck(c, { mode: "web", outcome: "A", cache: "HIT", status: 200, durationMs: 5 });
     return c.json({ grade: "A" });
   });
-  // Like the MCP handler: the response streams back before the tool call (the check) has run.
-  app.post("/mcp", (c) => {
-    let finish: () => void = () => {};
-    const done = new Promise<void>((r) => (finish = r));
-    const body = new ReadableStream({
-      async start(ctrl) {
-        await new Promise((r) => setTimeout(r, 5));
-        recordCheck(c, { mode: "ssh", outcome: "rate-limited", cache: "", status: 429, durationMs: 1 });
-        ctrl.enqueue(new TextEncoder().encode("data: {}\n\n"));
-        ctrl.close();
-        finish();
-      },
-    });
-    (c.env as unknown as { done: Promise<void> }).done = done;
-    return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
-  });
   app.get("/guide/*", () => new Response("# guide", { headers: { "Content-Type": "text/markdown; charset=utf-8" } }));
   app.get("/explode", () => {
     throw new Error("kaboom");
@@ -612,36 +689,49 @@ test("usage: a check writes a probe row and the request writes its own row, neve
   assert.ok(!JSON.stringify(points).includes("example.com"));
 });
 
-test("usage: MCP checks that finish after the streamed response starts are still recorded", async () => {
-  const { app, env, points } = usageApp();
-  const res = await app.request(
-    "/mcp",
-    mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_ssh", arguments: {} } }),
-    env,
-  );
+test("usage: a streamed MCP call records the request and the later scan rejection", async () => {
+  const { default: app } = await loadWorker();
+  const { points, env } = usageApp();
+  const lookup = Promise.withResolvers<null>();
+  const params = { name: "check_ssh", arguments: { target: "example.com" } };
+  const req = mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+  req.headers = { ...req.headers, Host: "example.com", Accept: "application/json, text/event-stream" };
+  const res = await app.request("https://example.com/mcp", req, {
+    ...requestEnv, ...env,
+    PROBE_COORDINATOR: { getByName: () => ({ cached: () => lookup.promise }) },
+    CHECK_IP_LIMITER: { async limit() { return { success: false }; } },
+  }, { waitUntil() {} });
   assert.equal(points.length, 1, "request row is written when the response starts");
   assert.deepEqual(points[0].blobs?.slice(0, 3), ["mcp", "tools/call:check_ssh", "event-stream"]);
-  await res.text();
-  await (env as unknown as { done: Promise<void> }).done;
+  lookup.resolve(null);
+  assert.match(await res.text(), /429/);
   assert.equal(points.length, 2);
   assert.deepEqual(points[1].blobs?.slice(0, 5), ["probe", "ssh", "mcp", "rate-limited", ""]);
   assert.equal(points[1].doubles?.[0], 429);
 });
 
-test("usage: names MCP calls, skips unsized or large bodies, records format and browser fetch metadata", async () => {
+test("MCP counts each message even in a streamed batch and stops before dispatch", async () => {
+  const { default: app } = await loadWorker();
+  const { env, points } = usageApp();
+  const deltas: number[] = [];
+  const limiter = { async limit({ delta }: RateLimitOptions) {
+    deltas.push(delta);
+    return { success: deltas.length === 1 };
+  } };
+  const batch = [1, 2, 3].map(id => ({ jsonrpc: "2.0", id, method: "tools/list" }));
+  const body = new Blob([JSON.stringify(batch)]).stream();
+  const res = await app.request("/mcp", { method: "POST", body, duplex: "half" } as RequestInit,
+    { ...env, REQUEST_IP_LIMITER: limiter });
+  assert.equal(res.status, 429);
+  assert.deepEqual(deltas, [1, 2]);
+  assert.equal(points[0].blobs?.[1], "tools/list");
+});
+
+test("usage: records guide format and browser fetch metadata", async () => {
   const { app, env, points } = usageApp();
-  await (await app.request("/mcp", mcpPost({ jsonrpc: "2.0", id: 2, method: "initialize" }), env)).text();
-  await (await app.request("/mcp", { method: "POST", body: new Blob(["{}"]).stream(), duplex: "half" } as RequestInit, env)).text();
-  const big = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", pad: "x".repeat(70_000) });
-  await (await app.request("/mcp", mcpPost(JSON.parse(big)), env)).text();
   await app.request("/guide/go-tls-mlkem/", { headers: { "Sec-Fetch-Site": "same-origin" } }, env);
-  const requests = points.filter((p) => p.blobs?.[0] !== "probe");
-  assert.deepEqual(
-    requests.map((p) => p.blobs?.[1]),
-    ["initialize", "unparsed", "unparsed", "go-tls-mlkem"],
-  );
-  assert.deepEqual(requests[3].blobs?.slice(0, 3), ["guide", "go-tls-mlkem", "markdown"]);
-  assert.equal(requests[3].blobs?.[8], "same-origin");
+  assert.deepEqual(points[0].blobs?.slice(0, 3), ["guide", "go-tls-mlkem", "markdown"]);
+  assert.equal(points[0].blobs?.[8], "same-origin");
 });
 
 test("usage: records errors and never breaks a response when the write fails", async () => {

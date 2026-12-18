@@ -1,11 +1,12 @@
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { formatReportMarkdown } from "../public/js/markdown.js";
 import { buildMcpHandler } from "./mcp.ts";
 import { ncaOption, reportView, staleAssessment } from "./nca.ts";
 import { coordinatorName, ProbeCoordinator, type ProbeJob, type ProbeOutcome } from "./probe-coordinator.ts";
 import type { Env } from "./types.ts";
-import { type AppEnv, recordCheck, usageMiddleware } from "./usage.ts";
+import { type AppEnv, describeMcpRequest, recordCheck, usageMiddleware } from "./usage.ts";
 import {
   normalizeGuidePath,
   prefersMarkdown,
@@ -36,9 +37,6 @@ const postSSHSchema = z.object({
 
 const app = new Hono<AppEnv>();
 
-// Outermost, so it measures the whole request and sees the final response, including onError.
-app.use("*", usageMiddleware());
-
 // Baseline security headers on every Worker-served response.
 app.use("*", async (c, next) => {
   await next();
@@ -46,6 +44,29 @@ app.use("*", async (c, next) => {
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("X-Frame-Options", "DENY");
 });
+
+async function requestLimit(c: Context<AppEnv>, delta = 1) {
+  const key = "cryptodoom:" + rateLimitKey(getClientIP(c.req.raw));
+  if (!(await c.env.REQUEST_IP_LIMITER.limit({ key, delta })).success) {
+    return problemResponse(429, "request-rate-limited", "Too Many Requests", "Try again in one minute.", {
+      "Retry-After": "60",
+    });
+  }
+}
+
+// Bound requests before parsing JSON, inspecting MCP calls or looking up a cached report.
+for (const path of ["/api/*", "/mcp"]) {
+  app.use(path, async (c, next) => {
+    const limited = await requestLimit(c);
+    if (limited) return limited;
+    await next();
+  }, bodyLimit({
+    maxSize: 64 * 1024,
+    onError: () => problemResponse(413, "body-too-large", "Request Too Large", "Request bodies must be 64 KiB or smaller."),
+  }));
+}
+
+app.use("*", usageMiddleware());
 
 app.onError((err, c) => {
   console.error(JSON.stringify({ event: "unhandled_error", path: new URL(c.req.url).pathname, error: err.stack ?? String(err) }));
@@ -104,7 +125,7 @@ async function coordinate(env: Env, clientIP: string, job: ProbeJob, refresh: bo
     if (hit) return { ok: true, report: hit, cached: true };
   }
 
-  // Only requests that may start a probe spend per-IP tokens; cached reads stay free.
+  // Cached reads don't spend the stricter per-client scan allowance.
   const ipLimit = await env.CHECK_IP_LIMITER.limit({ key: rateLimitKey(clientIP) });
   if (!ipLimit.success) {
     return {
@@ -284,6 +305,15 @@ app.all("/api/*", () =>
 
 // Stateless Remote MCP endpoint (/mcp) for AI coding agents.
 app.all("/mcp", async (c) => {
+  if (c.req.method === "POST") {
+    const message = await c.req.raw.clone().json().catch(() => undefined);
+    c.set("mcpDetail", describeMcpRequest(message));
+    // The initial request check counted the first message of a legacy batch.
+    if (Array.isArray(message) && message.length > 1) {
+      const limited = await requestLimit(c, message.length - 1);
+      if (limited) return limited;
+    }
+  }
   const origin = new URL(c.req.url).origin;
   const handler = buildMcpHandler(
     c.env,
@@ -333,5 +363,6 @@ app.get("*", async (c) => {
 });
 
 export { ProbeCoordinator };
+export { ScanBudget } from "./probe-coordinator.ts";
 export { ProbeRunner } from "./container.ts";
 export default app;
