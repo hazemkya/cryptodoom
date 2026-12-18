@@ -20,9 +20,11 @@ const copyHead = checker.querySelector('#details-verify .code-block-head');
 // The prefetch rules are shared. Only the checker has a pre-paint script.
 const hashes = [...checker.querySelectorAll('script:not([src])')]
   .map(script => "'sha256-" + createHash('sha256').update(script.textContent).digest('base64') + "'").join(' ');
+// Cloudflare injects the analytics script at the edge, sometimes with a version suffix.
+const beacon = 'https://static.cloudflareinsights.com/beacon.min.js';
 appendFileSync(output + '/_headers', `
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' ${hashes}; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' ${hashes} ${beacon} ${beacon}/; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
 `);
 
 for (const row of index.querySelectorAll('.guide-row')) {
