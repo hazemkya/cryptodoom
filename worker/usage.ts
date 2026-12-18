@@ -5,7 +5,7 @@ import type { Env } from "./types.ts";
 // queried by scripts/usage.mjs. No IP address, cookie, or checked hostname is stored here.
 //
 // Two kinds of row share one column layout, told apart by blob1:
-//   * a request row for every Worker-served request (static CSS/JS/images never reach the Worker);
+//   * a request row for each request admitted by the initial rate and body limits;
 //   * a `probe` row for every readiness check that ran, written when the check finishes. Checks get
 //     their own row because MCP returns a streaming response before its tool call has run.
 //
@@ -39,11 +39,9 @@ export type Surface =
   | "health"
   | "other";
 
-export type AppEnv = { Bindings: Env; Variables: { surface: Surface } };
+export type AppEnv = { Bindings: Env; Variables: { surface: Surface; mcpDetail?: string } };
 
 const MAX_BLOB = 256;
-// MCP JSON-RPC requests are a few hundred bytes; larger or unsized bodies are not read twice.
-const MAX_MCP_PEEK_BYTES = 64 * 1024;
 
 export function classifyPath(pathname: string): { surface: Surface; detail: string } {
   if (pathname === "/") return { surface: "home", detail: "" };
@@ -74,16 +72,8 @@ function formatOf(contentType: string | null): string {
 }
 
 // Names the MCP JSON-RPC call ("initialize", "tools/list", "tools/call:check_domain", ...).
-export async function describeMcpRequest(req: Request): Promise<string> {
-  if (req.method !== "POST") return "";
-  const length = Number(req.headers.get("Content-Length") ?? NaN);
-  if (!(length <= MAX_MCP_PEEK_BYTES)) return "unparsed";
-  let msg: unknown;
-  try {
-    msg = await req.clone().json();
-  } catch {
-    return "invalid-json";
-  }
+export function describeMcpRequest(msg: unknown): string {
+  if (msg === undefined) return "invalid-json";
   const first = (Array.isArray(msg) ? msg[0] : msg) as { method?: unknown; params?: { name?: unknown } } | undefined;
   if (typeof first?.method !== "string") return "response";
   const tool = first.method === "tools/call" && typeof first.params?.name === "string" ? `:${first.params.name}` : "";
@@ -122,14 +112,12 @@ export function usageMiddleware(): MiddlewareHandler<AppEnv> {
     const started = Date.now();
     const { surface, detail: pathDetail } = classifyPath(new URL(c.req.url).pathname);
     c.set("surface", surface);
-    const detail = surface === "mcp" ? await describeMcpRequest(c.req.raw) : pathDetail;
-
     await next();
 
     write(
       c,
       surface,
-      [surface, detail, formatOf(c.res.headers.get("Content-Type")), "", ""],
+      [surface, c.get("mcpDetail") ?? pathDetail, formatOf(c.res.headers.get("Content-Type")), "", ""],
       [c.res.status, Date.now() - started],
     );
   };

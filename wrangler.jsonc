@@ -6,6 +6,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  "limits": { "cpu_ms": 50 },
   // Keep only the Worker's own console logs (errors such as probe_failed). Per-request
   // invocation logs would store each visitor's IP, location, and the host they checked.
   "observability": {
@@ -54,6 +55,10 @@
       {
         "name": "PROBE_COORDINATOR",
         "class_name": "ProbeCoordinator"
+      },
+      {
+        "name": "SCAN_BUDGET",
+        "class_name": "ScanBudget"
       }
     ]
   },
@@ -73,9 +78,18 @@
     {
       "tag": "v4",
       "deleted_classes": ["ProbeContainer"]
+    },
+    {
+      "tag": "v5",
+      "new_sqlite_classes": ["ScanBudget"]
     }
   ],
   "ratelimits": [
+    {
+      "name": "REQUEST_IP_LIMITER",
+      "namespace_id": "2002",
+      "simple": { "limit": 120, "period": 60 }
+    },
     {
       "name": "CHECK_IP_LIMITER",
       "namespace_id": "2001",

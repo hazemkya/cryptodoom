@@ -2,17 +2,30 @@ import { DurableObject } from "cloudflare:workers";
 import { hasCompleteHandshake, isCurrentObservation, isCurrentReport } from "../public/js/nca.js";
 import type { Env, ProbeReport } from "./types.ts";
 
-/**
- * The two fixed Durable Object names cap the pool under native scheduling.
- * Each lite container runs at most 5 probes at once (cmd/probe-server), so this
- * sets the site-wide probe capacity and the container cost ceiling.
- */
+// Each named lite container runs at most five probes at once (cmd/probe-server).
 export const CONTAINER_POOL_SIZE = 2;
 
 export const COMPLETE_TTL_MS = 5 * 60_000;
 const INCOMPLETE_TTL_MS = 60_000;
 const TARGET_WINDOW_MS = 60_000;
 const TARGET_PROBES_PER_WINDOW = 10;
+const DAILY_SCAN_LIMIT = 1_000;
+const DAY_MS = 86_400_000;
+
+/** One shared counter. Synchronous storage keeps the check and increment together. */
+export class ScanBudget extends DurableObject {
+  /** Reserve one fresh attempt, or return seconds until midnight UTC. */
+  reserve(): number {
+    const now = Date.now();
+    const day = Math.floor(now / DAY_MS);
+    const { kv } = this.ctx.storage;
+    const saved = kv.get<{ day: number; used: number }>("budget");
+    const used = saved?.day === day ? saved.used : 0;
+    if (used >= DAILY_SCAN_LIMIT) return Math.ceil(((day + 1) * DAY_MS - now) / 1000);
+    kv.put("budget", { day, used: used + 1 });
+    return 0;
+  }
+}
 
 export type ProbeJob = { needsNCA?: boolean } & (
   | { mode: "web"; host: string; includeSSH: boolean }
@@ -81,8 +94,6 @@ export class ProbeCoordinator extends DurableObject<Env> {
         retryAfter: "60",
       };
     }
-    this.probeTimes.push(now);
-
     this.inflight = this.probeAndStore(job);
     try {
       return await this.inflight;
@@ -105,6 +116,19 @@ export class ProbeCoordinator extends DurableObject<Env> {
   }
 
   private async probeAndStore(job: ProbeJob): Promise<ProbeOutcome> {
+    // Reserve after merging callers and before any runner, including failover.
+    const retryAfter = await this.env.SCAN_BUDGET.getByName("global").reserve();
+    if (retryAfter) {
+      return {
+        ok: false,
+        status: 429,
+        slug: "daily-scan-limit",
+        title: "Daily scan limit reached",
+        detail: "Fresh scans resume at 00:00 UTC. Cached reports and the local CLI remain available.",
+        retryAfter: String(retryAfter),
+      };
+    }
+    this.probeTimes.push(Date.now());
     await this.ctx.storage.put("probeTimes", this.probeTimes);
     const outcome = await runOnPool(this.env, job);
     if (outcome.ok && isCurrentObservation(outcome.report)) {
@@ -116,16 +140,14 @@ export class ProbeCoordinator extends DurableObject<Env> {
   }
 }
 
-/** Runs the probe on the container pool, moving to the next container when one is full. */
+/** Try the same runner first to avoid a second cold start. A 503 means no probe was accepted. */
 async function runOnPool(env: Env, job: ProbeJob): Promise<ProbeOutcome> {
   const payload =
     job.mode === "ssh" ? { mode: "ssh", host: job.host, port: job.port } : { host: job.host, include_ssh: job.includeSSH };
-  const start = Math.floor(Math.random() * CONTAINER_POOL_SIZE);
   let busy: Response | undefined;
 
   for (let i = 0; i < CONTAINER_POOL_SIZE; i++) {
-    const name = `instance-${(start + i) % CONTAINER_POOL_SIZE}`;
-    const container = env.PROBE_RUNNER.getByName(name);
+    const container = env.PROBE_RUNNER.getByName(`instance-${i}`);
     let res: Response;
     try {
       res = await container.fetch("http://probe/probe", {

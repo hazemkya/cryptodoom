@@ -119,8 +119,20 @@ It copies `public/` to `dist/site/` and builds all web guides from the
 Markdown in `public/guides/` using the shared `scripts/guide.html` template.
 
 The site, API, MCP server and probe container deploy together with `pnpm run deploy`.
-Two named Durable Objects start the probe image on demand and stop it after five
-idle minutes. The separate per-target coordinator owns caching and rate limits.
+The first runner takes fresh scans. A second handles overflow or startup failure.
+Both sleep after five idle minutes.
+
+API and MCP request bodies are limited to 64 KiB. Each client can make about
+120 requests per minute across both services, including up to 30 cache misses
+or refresh requests. Each message in an MCP batch counts separately. These
+limits apply per Cloudflare location and group IPv6 by /64. The Worker CPU
+limit is 50 ms per invocation. See `wrangler.jsonc` for these settings.
+
+Each target allows 10 fresh attempts per minute. All targets share 1,000 per
+UTC day (`DAILY_SCAN_LIMIT` in `worker/probe-coordinator.ts`). A failed attempt
+counts once, including any runner failover. Concurrent callers sharing a scan
+use one slot. Cached reports and guides use none. These controls limit work,
+but requests and storage can still incur charges.
 
 ## Licence
 
