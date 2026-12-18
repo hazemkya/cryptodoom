@@ -23,16 +23,17 @@ func scoreReport(r *Report) {
 		sniFlag = fmt.Sprintf(" -servername %s", r.Host)
 	}
 	r.OpenSSLVerifyCommands = []string{
+		fmt.Sprintf("openssl s_client -connect %s%s -brief </dev/null", connectAddr, sniFlag),
 		fmt.Sprintf("openssl s_client -connect %s%s -tls1_3 -groups X25519MLKEM768 -brief </dev/null", connectAddr, sniFlag),
 		fmt.Sprintf("openssl s_client -connect %s%s -tls1_3 -groups X25519:prime256v1:secp384r1 -brief </dev/null", connectAddr, sniFlag),
 	}
 
 	if !r.TLS.Reachable {
 		r.Score = 0
-		r.Grade = "F"
-		r.Status = "error"
+		r.Grade = ""
+		r.Status = "incomplete"
 		r.StatusLabel = "Unreachable"
-		r.Tone = "fail"
+		r.Tone = "warn"
 		r.Verdict = fmt.Sprintf("Could not complete a TLS handshake on %s:%d (%s).", r.Host, r.Port, r.TLS.Error)
 		r.FixGoal = "investigate the TLS handshake failure and repeat the check before changing TLS settings"
 		r.Breakdown = ScoreBreakdown{
@@ -41,9 +42,9 @@ func scoreReport(r *Report) {
 		}
 		r.Findings = []Finding{{
 			ID:       "tls-unreachable",
-			Severity: "fail",
-			Label:    "Fail",
-			Impact:   "-100 pts",
+			Severity: "info",
+			Label:    "Unconfirmed",
+			Impact:   "Not scored",
 			Title:    "TLS handshake failed",
 			Detail:   r.TLS.Error,
 			FixHref:  "/guides/inventory.md",
@@ -73,7 +74,7 @@ func scoreReport(r *Report) {
 			Impact:   "-10 pts",
 			Title:    fmt.Sprintf("Negotiated %s instead of browser-default X25519MLKEM768", r.TLS.NegotiatedGroup),
 			Detail:   "A NIST-curve hybrid was negotiated. For commercial browser compatibility, check support and preference for X25519MLKEM768 (0x11EC).",
-			FixHref:  "/guide/go-tls-mlkem/",
+			FixHref:  "/guides/go-tls-mlkem.md",
 			FixLabel: "Go TLS & ML-KEM guide",
 			RefHref:  "/guides/openssl-tls-mlkem.md",
 			RefLabel: "OpenSSL 3.5 / nginx config",
@@ -94,7 +95,7 @@ func scoreReport(r *Report) {
 			RefHref:  "/llms.txt",
 			RefLabel: "Compliance profiles",
 		})
-		fixActions = append(fixActions, "add hybrid X25519MLKEM768 (preserving classical fallback) for commercial web browsers")
+		fixActions = append(fixActions, "confirm browser compatibility requirements before adding hybrid X25519MLKEM768 or classical fallback")
 	default:
 		kexPts = 0
 		if r.TLS.ServerPrefersClassicalOverPQ {
@@ -109,7 +110,7 @@ func scoreReport(r *Report) {
 				Detail:   detail + " Check group preferences and confirm the default connection negotiates an approved hybrid.",
 				FixHref:  "/guides/openssl-tls-mlkem.md",
 				FixLabel: "OpenSSL 3.5 / nginx group order",
-				RefHref:  "/guide/go-tls-mlkem/",
+				RefHref:  "/guides/go-tls-mlkem.md",
 				RefLabel: "Go TLS & ML-KEM guide",
 			})
 			fixActions = append(fixActions, "prefer a supported, policy-approved hybrid over classical curves and verify default negotiation")
@@ -129,7 +130,7 @@ func scoreReport(r *Report) {
 				Impact:   "-45 pts",
 				Title:    "Classical key exchange negotiated",
 				Detail:   detail + " Recorded traffic from classical sessions remains at risk.",
-				FixHref:  "/guide/go-tls-mlkem/",
+				FixHref:  "/guides/go-tls-mlkem.md",
 				FixLabel: "Go TLS & ML-KEM guide",
 				RefHref:  "/guides/openssl-tls-mlkem.md",
 				RefLabel: "OpenSSL 3.5 / nginx config",
@@ -213,25 +214,24 @@ func scoreReport(r *Report) {
 			Impact:   "-10 pts",
 			Title:    "Classical TLS 1.3 fallback failed",
 			Detail:   "The TLS 1.3 offer with X25519, P-256 and P-384 failed. Check compatibility with required clients and the applicable fallback policy.",
-			FixHref:  "/guide/go-tls-mlkem/",
+			FixHref:  "/guides/go-tls-mlkem.md",
 			FixLabel: "Go TLS & ML-KEM guide",
 		})
-		fixActions = append(fixActions, "restore classical TLS 1.3 fallback (X25519, P-256, and P-384) alongside ML-KEM")
+		fixActions = append(fixActions, "check whether policy permits classical TLS 1.3 fallback (X25519, P-256 and P-384) before enabling it")
 	}
 	if r.TLS.MiddleboxMTUDrop {
-		hygienePts -= 10
-		trafficNotes = append(trafficNotes, "middlebox dropped ~1.5 KB PQ ClientHello")
+		trafficNotes = append(trafficNotes, "larger ClientHello did not complete")
 		findings = append(findings, Finding{
 			ID:       "tls-middlebox-mtu-drop",
-			Severity: "fail",
-			Label:    "Fail",
-			Impact:   "-10 pts",
-			Title:    "Middlebox or firewall dropped multi-packet PQ ClientHello",
-			Detail:   "A ~1.5 KB ClientHello carrying X25519MLKEM768 timed out or reset while a compact classical TLS 1.3 ClientHello succeeded. Check firewalls, load balancers, WAFs, and PMTUD for fragmented ClientHello intolerance.",
-			FixHref:  "/guide/go-tls-mlkem/",
+			Severity: "warn",
+			Label:    "Review",
+			Impact:   "Advisory",
+			Title:    "Larger ClientHello did not complete",
+			Detail:   "A larger ClientHello timed out or reset while a compact classical TLS 1.3 ClientHello succeeded. The offers also differed in supported groups. Confirm the cause locally.",
+			FixHref:  "/guides/go-tls-mlkem.md",
 			FixLabel: "Troubleshoot ClientHello sizing",
 		})
-		fixActions = append(fixActions, "fix middlebox/firewall drops on ~1.5 KB X25519MLKEM768 ClientHellos")
+		fixActions = append(fixActions, "confirm the cause of the larger ClientHello failure before changing network settings")
 	}
 	if r.TLS.SplitRolloutDetected {
 		fixActions = append(fixActions, "align TLS settings across the sampled addresses")
@@ -268,15 +268,15 @@ func scoreReport(r *Report) {
 		})
 	}
 
-	if r.TLS.IsBrowserDefaultPQ && hygienePts == 15 && !r.TLS.hygieneInconclusive() {
+	if r.TLS.IsBrowserDefaultPQ && hygienePts == 15 && !r.TLS.hygieneInconclusive() && !r.TLS.SplitRolloutDetected {
 		findings = append(findings, Finding{
 			ID:       "tls-pq-pass",
 			Severity: "pass",
 			Label:    "Pass",
 			Impact:   "+60 pts",
-			Title:    "Public TLS uses X25519MLKEM768 with classical fallback",
+			Title:    "TLS uses X25519MLKEM768 with classical fallback",
 			Detail:   "Confirmed full RFC 10024 hybrid key exchange (X25519 + NIST FIPS 203 ML-KEM-768), TLS 1.0/1.1 disabled, static RSA rejected, and classical TLS 1.3 fallback intact.",
-			FixHref:  "/guide/go-tls-mlkem/",
+			FixHref:  "/guides/go-tls-mlkem.md",
 			FixLabel: "Audit internal codebase next",
 			RefHref:  "/guides/inventory.md",
 			RefLabel: "Inventory procedure",
@@ -293,7 +293,8 @@ func scoreReport(r *Report) {
 	// A P-256 CA only breaks the served certificate if it is still valid at the cutoff;
 	// otherwise the risk is the renewal. Anything but an explicit "renewal" counts as
 	// breaking, so a missing value is graded strictly.
-	p256Breaks := r.Certificates.HasP256CA && r.Certificates.P256Cutoff != P256CutoffRenewal
+	public := !r.Certificates.PrivatePKI
+	p256Breaks := public && r.Certificates.HasP256CA && r.Certificates.P256Cutoff != P256CutoffRenewal
 	p256Renewal := false
 	p256Subjects := strings.Join(r.Certificates.P256CASubjects, ", ")
 	leafExpiry := leafExpiryDate(r.Certificates.Leaf)
@@ -351,12 +352,12 @@ func scoreReport(r *Report) {
 		})
 		fixActions = append(fixActions, "confirm public trust scope and reissue affected chains without P-256 CA keys after checking DANE TLSA and SPKI pins")
 
-	case r.Certificates.HasP256CA:
+	case public && r.Certificates.HasP256CA:
 		// The served certificate expires before the cutoff, so only its renewal is at risk.
 		p256Renewal = true
 		certScore = p256RenewalCertScore
 		certDetail = fmt.Sprintf("Chain uses ECDSA P-256 CA (%s). This certificate expires %s, before the %s public trust cutoff.", p256Subjects, leafExpiry, cutoffDate)
-		if !r.Certificates.MeetsMar2027SC081 {
+		if public && !r.Certificates.MeetsMar2027SC081 {
 			certScore -= 4
 			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
 		}
@@ -377,7 +378,7 @@ func scoreReport(r *Report) {
 	case pqCert:
 		certScore = 40
 		certDetail = fmt.Sprintf("Post-quantum certificate chain (%d-day leaf lifetime).", r.Certificates.LeafLifetimeDays)
-		if !r.Certificates.MeetsMar2027SC081 {
+		if public && !r.Certificates.MeetsMar2027SC081 {
 			certScore -= 4
 			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
 		}
@@ -392,11 +393,19 @@ func scoreReport(r *Report) {
 			FixLabel: "Inventory procedure",
 		})
 
+	case !public:
+		certScore = classicalCertScore
+		if r.Certificates.InterimStrengthOK {
+			certScore = 36
+		}
+		certDetail = fmt.Sprintf("%s verified with the supplied private trust store (%d-day lifetime). Review internal renewal policy.", describeLeafShort(leaf), r.Certificates.LeafLifetimeDays)
+		fixActions = append(fixActions, "verify private PKI renewal and signature migration with the service owner")
+
 	case r.Certificates.InterimStrengthOK:
 		certScore = 36
 		leafDesc := describeLeafShort(r.Certificates.Leaf)
 		certDetail = fmt.Sprintf("%s (%d-day lifetime); no P-256 CA.", leafDesc, r.Certificates.LeafLifetimeDays)
-		if !r.Certificates.MeetsMar2027SC081 {
+		if public && !r.Certificates.MeetsMar2027SC081 {
 			certScore -= 4
 			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
 		}
@@ -415,7 +424,7 @@ func scoreReport(r *Report) {
 		certScore = classicalCertScore
 		leafDesc := describeLeafShort(r.Certificates.Leaf)
 		certDetail = fmt.Sprintf("%s (%d-day lifetime; no P-256 CA).", leafDesc, r.Certificates.LeafLifetimeDays)
-		if !r.Certificates.MeetsMar2027SC081 {
+		if public && !r.Certificates.MeetsMar2027SC081 {
 			certScore -= 4
 			certDetail += " Leaf exceeds 100-day post-March 2027 CA/B Forum SC-081 limit."
 		}
@@ -424,8 +433,8 @@ func scoreReport(r *Report) {
 			Severity: "warn",
 			Label:    "Warning",
 			Impact:   "-6 pts vs interim",
-			Title:    "Classical chain passes Mar 2027 cutoff; move to P-384 or RSA-3072+ interim",
-			Detail:   fmt.Sprintf("%s avoids the 15 March 2027 P-256 CA cutoff, but final NIST IR 8547 (Oct 2026) deprecates all covered classical public-key algorithms after 31 December 2030 regardless of key size. Move to a P-384 or RSA-3072+ interim chain (+6 pts).", leafDesc),
+			Title:    "Plan the transition from a classical certificate",
+			Detail:   fmt.Sprintf("%s is classical. P-384 or RSA-3072+ earns interim credit in this checker. Both still require a post-quantum migration plan.", leafDesc),
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Inventory procedure",
 		})
@@ -433,7 +442,7 @@ func scoreReport(r *Report) {
 	}
 
 	// The lifetime deduction only applies where the certificate score is not already 0.
-	if !certCapGradeF && !r.Certificates.MeetsMar2027SC081 {
+	if public && !certCapGradeF && !r.Certificates.MeetsMar2027SC081 {
 		findings = append(findings, Finding{
 			ID:       "cert-sc081-lifetime",
 			Severity: "warn",
@@ -449,6 +458,7 @@ func scoreReport(r *Report) {
 
 	// --- 3. Multi-Protocol & CDN Advisories (honest, non-inflated diagnostics) ---
 	if r.TLS.CDNEdgeOnly {
+		fixActions = append(fixActions, "verify the CDN-to-origin connection separately")
 		findings = append(findings, Finding{
 			ID:       "cdn-edge-caveat",
 			Severity: "info",
@@ -461,14 +471,14 @@ func scoreReport(r *Report) {
 		})
 	}
 	if r.HTTP3 != nil && r.HTTP3.Advertised {
-		if r.HTTP3.UDPFragmentationSuspected {
+		if r.HTTP3.Error != "" && r.HTTP3.Reachable {
 			findings = append(findings, Finding{
 				ID:       "http3-udp-frag",
 				Severity: "warn",
 				Label:    "Warning",
 				Impact:   "HTTP/3",
 				Title:    "HTTP/3 QUIC PQ handshake failed while classical HTTP/3 succeeded",
-				Detail:   "Suspected UDP MTU fragmentation drop on multi-packet post-quantum QUIC Initial packets.",
+				Detail:   "The default connection did not complete. Confirm the cause locally before changing the QUIC configuration.",
 				FixHref:  "/guides/openssl-tls-mlkem.md",
 				FixLabel: "TLS / edge troubleshooting",
 			})
@@ -483,6 +493,25 @@ func scoreReport(r *Report) {
 				FixHref:  "/guides/inventory.md",
 				FixLabel: "Inventory procedure",
 			})
+		}
+	}
+	if mx := r.EmailMX; mx != nil {
+		for _, host := range mx.Hosts {
+			if host.Error != "" || !host.Reachable {
+				continue
+			}
+			var issues []string
+			if !host.STARTTLS {
+				issues = append(issues, "STARTTLS was not offered. Confirm the mail transport policy and enable encryption where required.")
+			} else if !host.IsPQHybrid && host.NegotiatedGroup != "" && host.NegotiatedGroup != "MLKEM1024" {
+				issues = append(issues, "STARTTLS negotiated "+host.NegotiatedGroup+". Review hybrid key exchange with the mail provider.")
+			}
+			if host.HasP256CA {
+				issues = append(issues, "A P-256 CA was observed. Check trust paths and pins before rotation.")
+			}
+			if len(issues) > 0 {
+				findings = append(findings, Finding{ID: "mx-transport", Severity: "warn", Label: "Review", Impact: "Email MX", Title: "Review mail transport for " + host.Host, Detail: strings.Join(issues, " ")})
+			}
 		}
 	}
 	if r.EmailMX != nil && r.EmailMX.DANERotationHazard {
@@ -523,7 +552,7 @@ func scoreReport(r *Report) {
 				Impact:   "SSH",
 				Title:    "Deprecated OpenSSH 10.4 and 10.5 experimental @openssh.com ML-DSA algorithm advertised",
 				Detail:   "Found " + strings.Join(r.SSH.LegacyExperimentalDrafts, ", ") + ". OpenSSH 10.6 dropped the experimental @openssh.com suffix (ssh-mldsa44-ed25519, IETF draft-ietf-sshm-composite-sigs) and no longer recognises the old names.",
-				FixHref:  "/llms.txt",
+				FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
 				FixLabel: "OpenSSH 10.6 guidance",
 			})
 		}
@@ -534,13 +563,13 @@ func scoreReport(r *Report) {
 				Label:    "Warning",
 				Impact:   "SSH",
 				Title:    "SSH negotiated classical key exchange (" + nonEmpty(r.SSH.NegotiatedKEX, "unknown") + ")",
-				Detail:   "Upgrade to OpenSSH 10.6 (or Go golang.org/x/crypto/ssh v0.38.0+ built with Go 1.24+) to enable RFC 10042 hybrid mlkem768x25519-sha256 by default.",
-				FixHref:  "/llms.txt",
+				Detail:   "Check the client and server preferences against the advertised options.",
+				FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
 				FixLabel: "SSH migration guidance",
 			})
 		}
 	}
-	if r.OIDC != nil && r.OIDC.Discovered && r.OIDC.Error == "" && !r.OIDC.HasPQJWK && len(r.OIDC.KeyAlgorithms) > 0 {
+	if r.OIDC != nil && r.OIDC.Discovered && r.OIDC.Error == "" && r.OIDC.UnconfirmedKeys == 0 && !r.OIDC.HasPQJWK && len(r.OIDC.KeyAlgorithms) > 0 {
 		findings = append(findings, Finding{
 			ID:       "oidc-classical-jwks",
 			Severity: "info",
@@ -551,6 +580,13 @@ func scoreReport(r *Report) {
 			FixHref:  "/guides/inventory.md",
 			FixLabel: "Inventory procedure",
 		})
+	}
+
+	for _, f := range findings {
+		if f.Severity == "warn" && (f.Impact == "Email MX" || f.Impact == "DANE TLSA" || f.Impact == "HTTP/3" || f.Impact == "SSH") {
+			fixActions = append(fixActions, "review the additional protocol findings with their service owners")
+			break
+		}
 	}
 
 	total := trafficScore + certScore
@@ -593,12 +629,20 @@ func scoreReport(r *Report) {
 		if r.TLS.IsPQHybrid || r.TLS.PQCLevel == "pure_mlkem" {
 			r.Verdict = fmt.Sprintf("Key exchange uses %s, but %s", r.TLS.NegotiatedGroup, breaks)
 		} else {
-			r.Verdict = "Classical key exchange only, AND " + breaks
+			r.Verdict = "This session negotiated a classical key exchange and " + breaks
 		}
-	case commercial == "inconclusive":
+	case r.TLS.SplitRolloutDetected:
+		r.Grade, r.Status, r.StatusLabel, r.Tone = "", "partial", "Mixed rollout", "warn"
+		r.Verdict = "Some sampled addresses used hybrid key exchange and others used classical key exchange. Check each address before relying on a site-wide result."
+	case r.TLS.hygieneInconclusive():
+		r.Grade = ""
 		r.Status, r.StatusLabel, r.Tone = "incomplete", "Incomplete", "warn"
-		r.Verdict = fmt.Sprintf("TLS on port %d negotiated %s. Required checks timed out. Retry before relying on this grade.", r.Port, r.TLS.NegotiatedGroup)
-	case (grade == "A+" || grade == "A") && commercial == "aligned" && !r.TLS.SplitRolloutDetected:
+		r.Verdict = fmt.Sprintf("TLS on port %d negotiated %s. Required checks timed out. Retry to obtain a grade.", r.Port, r.TLS.NegotiatedGroup)
+	case sshIncomplete:
+		r.Grade = ""
+		r.Status, r.StatusLabel, r.Tone = "incomplete", "SSH incomplete", "warn"
+		r.Verdict = "The requested SSH check is incomplete. Review the TLS findings and retry SSH before relying on a grade."
+	case (grade == "A+" || grade == "A") && commercial == "aligned":
 		r.Status = "ready"
 		r.StatusLabel = "Ready"
 		r.Tone = "pass"
@@ -606,10 +650,9 @@ func scoreReport(r *Report) {
 		if r.TLS.CDNEdgeOnly {
 			r.Verdict += fmt.Sprintf(" %s edge only; verify origin and internal services separately.", r.TLS.EdgeProvider)
 		}
-		if sshIncomplete {
-			r.Status, r.StatusLabel, r.Tone = "incomplete", "SSH incomplete", "warn"
-			r.Verdict += " The grade covers TLS. The requested SSH check is incomplete."
-		}
+	case (grade == "A+" || grade == "A") && public && !r.Certificates.MeetsMar2027SC081:
+		r.Status, r.StatusLabel, r.Tone = "partial", "Renewal needed", "warn"
+		r.Verdict = "Key exchange is ready. Plan shorter certificate lifetimes for future public renewals."
 	case grade == "A+" || grade == "A" || grade == "B" || grade == "C":
 		r.Status = "partial"
 		r.StatusLabel = "Partial"
@@ -682,30 +725,41 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 
 	// Inconclusive checks count as clean here; unconfirmed reports the claims they block.
 	unconfirmed := r.TLS.hygieneInconclusive()
-	cleanHygiene := r.TLS.Reachable && r.TLS.Protocol == "TLSv1.3" &&
-		(r.TLS.ClassicalTLS13FallbackOK || r.TLS.inconclusive(CheckClassicalTLS13Fallback)) &&
+	if !r.TLS.Reachable {
+		for _, name := range []string{"commercial_nist", "eu_uk_au", "us_cnsa2"} {
+			profiles[name] = ComplianceVerdict{Status: "inconclusive", Summary: "TLS handshake incomplete. Verify connectivity and retry."}
+		}
+		return profiles
+	}
+	cleanTLS := !r.TLS.SplitRolloutDetected && r.TLS.Protocol == "TLSv1.3" &&
 		!r.TLS.TLS10Accepted &&
 		!r.TLS.TLS11Accepted &&
 		!r.TLS.StaticRSAAccepted &&
 		!r.TLS.MiddleboxMTUDrop
-	cleanCert := r.Certificates.Verified &&
-		!r.Certificates.HasP256CA &&
-		len(r.Certificates.WeakSignatureAlgorithms) == 0 &&
-		r.Certificates.MeetsMar2027SC081
+	cleanHygiene := cleanTLS && (r.TLS.ClassicalTLS13FallbackOK || r.TLS.inconclusive(CheckClassicalTLS13Fallback))
+	trusted := r.Certificates.Verified && len(r.Certificates.WeakSignatureAlgorithms) == 0
+	cleanCert := trusted && (r.Certificates.PrivatePKI || (!r.Certificates.HasP256CA && r.Certificates.MeetsMar2027SC081))
 
 	// 1. Commercial Web (NIST IR 8547 final, 27 Oct 2026 + post-March 2027 browser & SC-081 rules)
 	switch {
-	case !r.TLS.Reachable || !cleanCert:
+	case r.TLS.SplitRolloutDetected:
+		profiles["commercial_nist"] = ComplianceVerdict{Status: "action_required", Summary: "Key exchange differs across sampled addresses. Verify each endpoint."}
+	case !cleanCert:
 		profiles["commercial_nist"] = ComplianceVerdict{
 			Status:  "action_required",
-			Summary: "Resolve certificate trust, weak signatures, ECDSA P-256 CA exposure, or >100-day SC-081 leaf lifetime (post-March 2027 rules) and enable TLS 1.3 X25519MLKEM768.",
+			Summary: "Resolve the certificate findings and verify the intended trust path and renewal policy.",
 		}
 	case r.TLS.IsBrowserDefaultPQ && cleanHygiene && unconfirmed:
 		profiles["commercial_nist"] = inconclusiveVerdict(r)
 	case r.TLS.IsBrowserDefaultPQ && cleanHygiene:
 		profiles["commercial_nist"] = ComplianceVerdict{
 			Status:  "aligned",
-			Summary: "Public TLS aligns with NIST IR 8547 (hybrid ML-KEM-768 active); track 2027 Merkle Tree Certificates and 100-day SC-081 renewal.",
+			Summary: "Hybrid ML-KEM-768 is active with a verified chain. Check the renewal policy for the intended clients.",
+		}
+	case r.TLS.IsBrowserDefaultPQ:
+		profiles["commercial_nist"] = ComplianceVerdict{
+			Status:  "action_required",
+			Summary: "Hybrid ML-KEM-768 is active. Review the remaining TLS protocol and compatibility findings.",
 		}
 	default:
 		profiles["commercial_nist"] = ComplianceVerdict{
@@ -737,13 +791,16 @@ func buildComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	// 3. US National Security Systems (CNSA 2.0 Jan 2027 acquisition gate: Category 5 ML-KEM-1024)
 	// draft-becker-cnsa2-tls-profile-07 §7.2.1 specifies standalone 0x0202.
 	// A Category 5 hybrid is an interim migration signal only.
-	standalone := hasSupportedGroup(r.TLS.SupportedPQGroups, "MLKEM1024")
+	standalone := r.TLS.NegotiatedGroup == "MLKEM1024" || hasSupportedGroup(r.TLS.SupportedPQGroups, "MLKEM1024")
 	hasCat5 := standalone || hasSupportedGroup(r.TLS.SupportedPQGroups, "SecP384r1MLKEM1024")
 	cat5Unknown := !standalone && (r.TLS.inconclusive(CheckPQGroupPrefix+"MLKEM1024") || !hasCat5 && r.TLS.inconclusive(CheckPQGroupPrefix+"SecP384r1MLKEM1024"))
+	// A strict CNSA endpoint can intentionally reject classical clients.
+	base := cleanTLS && trusted && r.Certificates.InterimStrengthOK
+	unknownTLS := r.TLS.inconclusive(CheckTLS10) || r.TLS.inconclusive(CheckTLS11) || r.TLS.inconclusive(CheckStaticRSA) || r.TLS.inconclusive(CheckPQClientHelloDrop)
 	switch {
-	case (hasCat5 || cat5Unknown) && cleanHygiene && cleanCert && r.Certificates.InterimStrengthOK && (unconfirmed || cat5Unknown):
+	case (hasCat5 || cat5Unknown) && base && (unknownTLS || cat5Unknown):
 		profiles["us_cnsa2"] = inconclusiveVerdict(r)
-	case hasCat5 && cleanHygiene && cleanCert && r.Certificates.InterimStrengthOK:
+	case hasCat5 && base:
 		summary := "The P-384 hybrid includes ML-KEM-1024. The CNSA 2.0 TLS draft calls for standalone MLKEM1024 (0x0202)."
 		if standalone {
 			summary = "Standalone MLKEM1024 is supported. Verify its use with TLS_AES_256_GCM_SHA384 and ML-DSA-87 under the CNSA 2.0 TLS draft."

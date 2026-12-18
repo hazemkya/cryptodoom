@@ -27,7 +27,7 @@ func TestIncompleteAndPerfectSSH(t *testing.T) {
 	s.IsPQKEX, s.IsPQHostKey, s.Error = true, true, ""
 	s.ClassicalFallbackInconclusive = true
 	scoreSSHReport(r, "sample.test")
-	if r.Status != "incomplete" || r.ComplianceProfiles["commercial_nist"].Status != "inconclusive" || strings.Contains(r.Breakdown.TrafficEncryption.Detail, "failed") {
+	if r.Status != "incomplete" || r.Grade != "" || r.ComplianceProfiles["commercial_nist"].Status != "inconclusive" || strings.Contains(r.Breakdown.TrafficEncryption.Detail, "failed") {
 		t.Fatal("timed-out SSH fallback must be unconfirmed")
 	}
 	s.ClassicalFallbackInconclusive = false
@@ -39,6 +39,26 @@ func TestIncompleteAndPerfectSSH(t *testing.T) {
 	scoreSSHReport(r, "sample.test")
 	if r.Score != 100 || r.Status != "ready" || r.Findings == nil || len(r.Findings) != 0 {
 		t.Fatal("a perfect SSH result must serialize an empty findings list")
+	}
+}
+
+func TestMixedResults(t *testing.T) {
+	r := hybridTLSReport()
+	r.TLS.SplitRolloutDetected = true
+	scoreReport(r)
+	if r.Grade != "" || r.Status != "partial" || r.ComplianceProfiles["commercial_nist"].Status != "action_required" {
+		t.Fatalf("split rollout reported as uniform: %s %s", r.Grade, r.Verdict)
+	}
+	for _, f := range r.Findings {
+		if f.ID == "tls-pq-pass" {
+			t.Fatal("site-wide pass on split rollout")
+		}
+	}
+	r = &Report{Mode: "ssh", SSH: &SSHResult{Reachable: true, NegotiatedKEX: "ecdh-sha2-nistp384", ClassicalFallbackOK: true,
+		HostKeyAlgorithm: "ecdsa-sha2-nistp384", AdvertisedKEX: []string{"mlkem1024nistp384-sha384", "ecdh-sha2-nistp384"}, AdvertisedHostKeys: []string{"ssh-mldsa-87"}}}
+	scoreSSHReport(r, "example.test")
+	if !strings.Contains(r.Verdict, "also advertised") || r.ComplianceProfiles["us_cnsa2"].Status == "aligned" {
+		t.Fatal(r.Verdict, r.ComplianceProfiles)
 	}
 }
 
@@ -183,7 +203,7 @@ func TestScoreReportMatrix(t *testing.T) {
 		r.TLS.NegotiatedGroup, r.TLS.NegotiatedGroupID = "X25519", "0x001D"
 		r.TLS.IsPQHybrid, r.TLS.IsBrowserDefaultPQ, r.TLS.PQCLevel = false, false, "classical_only"
 		scoreReport(r)
-		if r.Grade != "F" || !strings.HasPrefix(r.Verdict, "Classical key exchange only, AND the certificate chains to an ECDSA P-256 CA") {
+		if r.Grade != "F" || !strings.Contains(r.Verdict, "classical key exchange") || !strings.Contains(r.Verdict, "ECDSA P-256 CA") || strings.Contains(r.Verdict, "only") {
 			t.Fatalf("got grade=%s verdict=%q", r.Grade, r.Verdict)
 		}
 	})
@@ -445,7 +465,7 @@ func TestScoreReportMatrix(t *testing.T) {
 		if ids["tls-broken-classical-fallback"] || ids["tls-pq-pass"] || !ids["tls-checks-inconclusive"] {
 			t.Fatalf("unexpected findings %v", ids)
 		}
-		if r.Score != 96 {
+		if r.Score != 96 || r.Grade != "" {
 			t.Fatalf("inconclusive check must not change the score, got %d", r.Score)
 		}
 		if r.Status != "incomplete" || r.Tone == "pass" || strings.Contains(r.FixGoal, "443") || !strings.Contains(r.Verdict, "8443") {
@@ -470,7 +490,7 @@ func TestScoreReportMatrix(t *testing.T) {
 		if ids := findingIDs(r); !ids["tls-broken-classical-fallback"] || ids["tls-checks-inconclusive"] {
 			t.Fatalf("unexpected findings %v", ids)
 		}
-		if r.ComplianceProfiles["commercial_nist"].Status != "action_required" {
+		if profile := r.ComplianceProfiles["commercial_nist"]; profile.Status != "action_required" || strings.Contains(profile.Summary, "Enable") {
 			t.Fatalf("got %+v", r.ComplianceProfiles["commercial_nist"])
 		}
 	})

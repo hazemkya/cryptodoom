@@ -1,10 +1,10 @@
 # Guide: Node.js TLS 1.3 & Post-Quantum Crypto (Node 22.20+ / 24.5+)
 
-> **[Saudi NCA](/guides/nca.md)** — Review the deployed TLS defaults and each application KEM and signature separately. Standalone ML-KEM examples only demonstrate the API.
-
 Standards referenced:
 - **IETF RFC 10024** (`X25519MLKEM768` `0x11EC`, `SecP256r1MLKEM768` `0x11EB`, `SecP384r1MLKEM1024` `0x11ED`)
 - **NIST FIPS 203** (`ML-KEM-768` / `ML-KEM-1024`) and **NIST FIPS 204** (`ML-DSA-44` / `65` / `87`)
+
+[Saudi NCA requirements](/guides/nca.md) · Review the deployed TLS defaults and each application KEM and signature separately. Standalone ML-KEM examples only demonstrate the API.
 
 ## 1. Confirm Runtime & Bundled OpenSSL 3.5+
 
@@ -81,13 +81,23 @@ const { ciphertext, sharedKey } = crypto.encapsulate(publicKey);
 // do NOT throw — they return a pseudorandom key, so ALWAYS bind to AEAD like AES-256-GCM!)
 const recovered = crypto.decapsulate(privateKey, ciphertext);
 
-// Derive an AEAD key with domain-separated HKDF-SHA256 before encrypting payloads
-const aesKey = Buffer.from(
-  crypto.hkdfSync('sha256', sharedKey, Buffer.alloc(0), Buffer.from('cryptodoom-envelope-v1'), 32)
-);
+// Replace the context with your protocol and version on both sides.
+const context = Buffer.from('cryptodoom-envelope-v1');
+const key = secret => crypto.hkdfSync('sha256', secret, Buffer.alloc(0), context, 32);
+const nonce = crypto.randomBytes(12);
+const sender = crypto.createCipheriv('aes-256-gcm', key(sharedKey), nonce);
+sender.setAAD(context);
+const encrypted = Buffer.concat([sender.update('message'), sender.final()]);
+const tag = sender.getAuthTag();
+
+const receiver = crypto.createDecipheriv('aes-256-gcm', key(recovered), nonce);
+receiver.setAAD(context);
+receiver.setAuthTag(tag);
+// Only release the plaintext if final() authenticates it.
+const plaintext = Buffer.concat([receiver.update(encrypted), receiver.final()]);
 ```
 
-For hybrid application envelopes (combining `ML-KEM-768` + `X25519`), follow `/guides/envelope-hybrid-kem.md` (NIST SP 800-227 / X-Wing / HPKE) rather than inventing an ad-hoc combiner.
+For hybrid application envelopes (combining `ML-KEM-768` + `X25519`), follow the [hybrid envelope guide](/guides/envelope-hybrid-kem.md) (NIST SP 800-227 / X-Wing / HPKE) rather than inventing an ad-hoc combiner.
 
 ### FIPS 204 ML-DSA-65 signing & verification
 ```js

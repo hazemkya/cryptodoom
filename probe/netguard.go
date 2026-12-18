@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"code.dny.dev/ssrf"
+	"golang.org/x/net/idna"
 )
 
 var (
@@ -25,6 +26,18 @@ var (
 	hostnameRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	ipv4LikeRe = regexp.MustCompile(`^\d+(?:\.\d+)+$`)
 )
+
+// Apply IDNA before length and reserved-name checks, just like the hosted UI.
+func normalizeName(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return r > 127 }) >= 0 {
+		var err error
+		s, err = idna.Lookup.ToASCII(s)
+		if err != nil {
+			return ""
+		}
+	}
+	return strings.TrimRight(s, ".")
+}
 
 // CleanHostname normalizes and validates a public DNS hostname.
 // When allowPrivate is true (local CLI only), localhost, single-label names, and IP literals are permitted.
@@ -56,13 +69,16 @@ func CleanHostname(raw string, allowPrivate bool) (string, error) {
 		}
 	} else if strings.Count(s, ":") == 1 {
 		if h, p, err := net.SplitHostPort(s); err == nil {
+			if !allowPrivate && p != "443" {
+				return "", fmt.Errorf("%w: hosted Web checks require port 443", ErrInvalidHost)
+			}
 			if _, perr := strconv.Atoi(p); perr == nil {
 				s = h
 			}
 		}
 	}
 
-	s = strings.TrimRight(s, ".")
+	s = normalizeName(s)
 	if s == "" || len(s) > 253 {
 		return "", fmt.Errorf("%w: invalid length", ErrInvalidHost)
 	}
@@ -169,7 +185,7 @@ func CleanSSHTarget(raw string, explicitPort int, allowPrivate bool) (string, in
 		return "", 0, fmt.Errorf("%w: hosted SSH checks allow port 22, 443, or 1024-65535 (got %d)", ErrInvalidHost, port)
 	}
 
-	s = strings.TrimRight(s, ".")
+	s = normalizeName(s)
 	if s == "" || len(s) > 253 {
 		return "", 0, fmt.Errorf("%w: invalid target length", ErrInvalidHost)
 	}
@@ -406,6 +422,10 @@ func sanitizeProbeErr(err error) string {
 		strings.Contains(err.Error(), "prohibited IP address") ||
 		strings.Contains(err.Error(), "prohibited port") {
 		return "blocked by SSRF policy"
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return "Host lookup failed"
 	}
 	return sanitizeSingleLine(err.Error(), 180)
 }

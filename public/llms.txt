@@ -2,9 +2,7 @@
 
 > Free post-quantum cryptography migration guides and live readiness checks for software teams and AI coding agents. "Crypto" means cryptography, never cryptocurrency.
 
-Live site, API, and Remote MCP server: `https://cryptodoom.hazem.sa`. Every path linked below resolves on this origin. Requesting `Accept: text/markdown` on `/`, `/guide/`, `/guide/go-tls-mlkem/`, or `/api/v1/check` returns clean Markdown directly.
-
-**Choose the target before editing.** For Saudi NCA NCS-2:2026 read [the NCA guide](/guides/nca.md) first. Confirm Moderate or Advanced with the owner for each system. If unknown, compare both and defer level-specific edits. Use the selected profile in place of general browser defaults, fallback requirements and grade-based fixes below. Track transition dates separately from technical gaps.
+Live site, API, and Remote MCP server: `https://cryptodoom.hazem.sa`. Every path linked below resolves on this origin. Requesting `Accept: text/markdown` on `/`, `/guide/`, any `/guide/<slug>/` page, `/api/v1/check` or `/api/v1/ssh` returns clean Markdown directly.
 
 ### What cryptodoom covers
 
@@ -16,6 +14,8 @@ cryptodoom helps software teams and their AI coding agents move away from quantu
 - **Symmetric ciphers & hashes:** Under final NIST IR 8547 (27 October 2026), **AES-128, AES-256, and SHA-256/384/512 remain NIST-approved** (and **ChaCha20-Poly1305** [IETF RFC 8439] remains quantum-resistant for non-FIPS/commercial TLS) and do not need replacement (only remove genuinely broken or 112-bit legacy algorithms such as 3DES, RC4, SHA-1, MD5, or SHA-224). **Exceptions:** US National Security Systems (CNSA 2.0) require **AES-256** and **SHA-384/512** (disallowing both AES-128 and SHA-256), and **Australia's ASD ISM** stops approving AES-128/192 and SHA-224/256 after 2030.
 
 ### Transition timelines & compliance profiles
+
+**Choose the target before editing.** For Saudi NCA NCS-2:2026 read [the NCA guide](/guides/nca.md) first. Confirm Moderate or Advanced with the owner for each system. If unknown, compare both and defer level-specific edits. Use the selected profile in place of general browser defaults, fallback requirements and grade-based fixes below. Track transition dates separately from technical gaps.
 
 Prioritise **key establishment (TLS 1.3 / QUIC / SMTP / SSH hybrid key exchange and KEMs) before signatures**, because encrypted traffic recorded today can be decrypted later. Check which requirements apply to the system with its owner.
 
@@ -53,19 +53,21 @@ Fetch the files listed under Guides below relative to the same origin where you 
 
 ### How to run Job 2: Live system check (Checker)
 
-cryptodoom runs our own Go 1.27 probe engine on Cloudflare Containers (reusing the MIT scoring and agent-interface conventions of `ismywebsitepostquantum` while fixing protocol gaps, penalizing static non-PFS RSA, checking classical fallback and middlebox fragmentation drops, inspecting resolved IPv4/IPv6 endpoints, checking Chrome/Edge's 15 March 2027 P-256 CA cutoff, and covering HTTP/3 QUIC, Email MX STARTTLS + MTA-STS/DANE TLSA, opt-in SSH, OIDC/JWKS, and passive DNSSEC):
+cryptodoom runs its Go 1.27 checker on Cloudflare Containers. It samples IPv4 and IPv6 endpoints, TLS and certificates, advertised HTTP/3, mail transport, opt-in SSH, OIDC/JWKS and passive DNSSEC. The scoring and agent interface follow the MIT-licensed `ismywebsitepostquantum` conventions.
 
-- **Traffic encryption (60 points):** Standardized hybrid ML-KEM negotiation (`X25519MLKEM768` `0x11EC`, plus separate targeted checks for `SecP256r1MLKEM768` / `SecP384r1MLKEM1024` / `MLKEM1024`), TLS 1.3 with TLS 1.0/1.1 disabled, static non-PFS RSA key exchange rejected, classical fallback intact, and no middlebox MTU drops.
-- **Incomplete evidence.** Selected TLS checks retry once after a timeout. Treat `tls.inconclusive_checks` and PQ groups marked `inconclusive` as unconfirmed. If a handshake did not complete, do not interpret missing or false fields as proof of rejection. Retry with `refresh=true` and retain any confirmed failures.
+- **Traffic encryption (60 points).** General readiness scores hybrid ML-KEM negotiation (`X25519MLKEM768`), TLS 1.3, rejection of TLS 1.0/1.1 and static RSA, and classical fallback. Separate checks cover `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` and `MLKEM1024`. A larger ClientHello failure is advisory. Confirm the cause locally before changing network settings.
+- **Incomplete evidence.** Selected TLS checks retry once after a timeout. An empty `grade` means the result is ungraded. Never infer a grade from the component scores. Distinguish the SSH options advertised by the server from the algorithms selected on this connection. Treat `tls.inconclusive_checks` and PQ groups marked `inconclusive` as unconfirmed. If a handshake did not complete, do not interpret missing or false fields as proof of rejection. Retry with `refresh=true` and retain any confirmed failures.
 - **Certificate chain (40 points).** The general score applies the 15 March 2027 public web rules now. A P-256 CA caps the grade at F if the leaf is still valid at the cutoff (`certificates.p256_cutoff` is `breaks`). If it expires earlier, the chain earns up to 20 points (`renewal`). A strong interim chain without a P-256 CA earns up to 36. Full credit requires a post-quantum leaf key and post-quantum signatures through the root. Count partial days upward for the 100-day public TLS lifetime cap, which falls to 47 days on 15 March 2029.
 
 #### Calling the live Checker API, Remote MCP server, or local CLI
+
+General JSON and MCP responses omit Saudi assessments by default. API clients that need the combined observation can add `view=full` to the JSON request. The interactive checker uses this form to switch profiles without repeating a check.
 
 For Saudi NCA, set `nca` to `moderate`, `advanced` or `both` in the query string, JSON body or MCP arguments. The CLI accepts `--nca` with the same values. Targeted JSON identifies the selection in `nca_target`, retains both levels and omits the general grade and `fix_goal`. Markdown and CLI text show the selection.
 
 Read `nca.edition`, `nca.revision` and `nca.scope`. Each `nca.groups` entry identifies an issue and suggested owner. Its `checks` are zero-based indices into `nca.checks`. Keep every observation. For each level, a group counts once if any member fails. The corresponding `compliance_profiles.nca_moderate` or `compliance_profiles.nca_advanced` status is then `action_required`. Otherwise it stays `incomplete`. Retry inconclusive checks and complete the [owner checklist](/guides/nca.md).
 
-- **HTTP API (JSON or Markdown):**
+- **HTTP API (JSON or Markdown).** Hosted Web checks require HTTPS on port 443. For other HTTPS ports use the local CLI. An explicit `format=json` or `format=md` takes precedence over `Accept`.
   - `GET https://cryptodoom.hazem.sa/api/v1/check?host=<domain>` (optional `&ssh=true` for same-host port 22 pre-auth KEX, `&refresh=true` to bypass the shared result cache (up to five minutes, shortened to 60 seconds for incomplete TLS or SSH handshakes, including optional SSH), `&format=md` or `Accept: text/markdown` for Markdown output).
   - `POST https://cryptodoom.hazem.sa/api/v1/check` with JSON body `{"host":"example.com","include_ssh":false}`.
   - **Standalone SSH endpoint:** `GET https://cryptodoom.hazem.sa/api/v1/ssh?target=<host-or-ip>` (accepts public hostnames, public IPv4/IPv6, `host:port`, or `ssh://user@host:port` on ports `22`, `443`, or `1024-65535`; also supports `POST /api/v1/ssh` with `{"target":"ssh.example.com:2222"}`, `&refresh=true`, and `&format=md`).
@@ -74,19 +76,22 @@ Read `nca.edition`, `nca.revision` and `nca.scope`. Each `nca.groups` entry iden
   - Endpoint: `https://cryptodoom.hazem.sa/mcp`
   - Tools: `check_domain` (`host`, optional `include_ssh`, `refresh`, `nca`), `check_ssh` (`target`, optional `port`, `refresh`, `nca`), `list_guides`, and `get_guide` (`path`).
 - **Local CLI (private origins, internal services, staging):**
+  - `--allow-private` skips MX and DNSSEC. The primary TLS chain still uses system trust and public browser deadlines. For a private PKI, also pass `--private-ca roots.pem` to verify the primary certificate against only that bundle and exclude public browser deadlines. Hostname, validity, signature and trust checks still apply.
   - Run the exact same Go 1.27 engine locally (needs Go 1.27+; source: https://github.com/hazemkya/cryptodoom): `go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest check <host> --allow-private [--port 443] [--ssh] [--nca <level>] [--json]`.
   - Standalone SSH host on any port: `go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest ssh <host[:port]> --allow-private [--nca <level>] [--json]`.
 
 The following OpenSSL 3.5+ example tests **general browser compatibility** only.
 
 ```sh
-# 1) Hybrid PQ negotiation (also test SecP384r1MLKEM1024 / SecP256r1MLKEM768 separately if applicable)
+# 1) Observe the client default
+openssl s_client -connect <host>:443 -servername <host> -brief </dev/null
+# 2) Hybrid capability (also test SecP384r1MLKEM1024 / SecP256r1MLKEM768 separately if applicable)
 openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519MLKEM768 -brief </dev/null
-# 2) Classical TLS 1.3 fallback (confirm non-PQ peers still connect)
+# 3) Classical TLS 1.3 fallback (confirm non-PQ peers still connect)
 openssl s_client -connect <host>:443 -servername <host> -tls1_3 -groups X25519:prime256v1:secp384r1 -brief </dev/null
 ```
 
-The first probe checks optional hybrid support, the second checks classical fallback. Neither establishes the default negotiation. Treat timeouts as inconclusive.
+The first result shows the default connection. The two restricted offers only establish capability. Treat timeouts as inconclusive.
 
 ### General readiness recommendations
 
@@ -128,13 +133,12 @@ Live multi-protocol HTTP API, Remote MCP server, and schema reference.
 - [Live checker API](/api/v1/check?host=cryptodoom.hazem.sa): Live Go 1.27 readiness probe (JSON or `Accept: text/markdown`)
 - [Standalone SSH checker API](/api/v1/ssh?target=github.com): Live Go 1.27 pre-auth SSH post-quantum probe for public hostnames, IPs, and ports `22`, `443`, or `1024-65535`
 - [Remote MCP server](/mcp): Stateless Streamable HTTP MCP endpoint (`check_domain`, `check_ssh`, `list_guides`, `get_guide`)
-- [Sample checker schema](/checker/sample-result.json): Static example fixture (`"prototype_sample": true`) documenting legacy/failing fields
+- [Sample checker schema](/checker/sample-result.json): Combined `view=full` example fixture (`"prototype_sample": true`) documenting legacy/failing fields
 
 ## Web Pages
 
-Human-readable web pages corresponding to the guides and checker above.
+Every guide has a web page at `/guide/<slug>/` and a Markdown source at `/guides/<slug>.md`. The [guide index](/guides/index.txt) lists both paths.
 
-- [Go TLS 1.3 and ML-KEM-768 web guide](/guide/go-tls-mlkem/): Human-readable version of `/guides/go-tls-mlkem.md`
 - [Migration guides index](/guide/): Human-readable guide table
 - [Live TLS checker page](/checker/): Live multi-protocol checker UI accepting `?host=<domain>` from the site scan box
 

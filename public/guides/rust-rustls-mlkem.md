@@ -1,10 +1,10 @@
 # Guide: Rust `rustls` (0.23.48+) & Post-Quantum Crypto Migration
 
-> **[Saudi NCA](/guides/nca.md)** — Check the deployed provider's effective suites and groups against the selected level. Flag unsupported options instead of relying on the browser defaults below.
-
 Standards referenced:
 - **IETF RFC 10024** (`X25519MLKEM768` `0x11EC`, `SecP256r1MLKEM768` `0x11EB`, `SecP384r1MLKEM1024` `0x11ED`)
 - **NIST FIPS 203** (`ML-KEM-768` / `ML-KEM-1024`) and **NIST FIPS 204** (`ML-DSA-65` / `ML-DSA-87`)
+
+[Saudi NCA requirements](/guides/nca.md) · Check the deployed provider's effective suites and groups against the selected level. Flag unsupported options instead of relying on the browser defaults below.
 
 ## 1. `rustls` 0.23.48+: Use `aws_lc_rs` (Not `ring`-Only)
 
@@ -63,12 +63,12 @@ Check ecosystem crate features carefully so outbound HTTP/QUIC clients also nego
 ## 2. Application ML-KEM & ML-DSA in Rust
 
 - **Never implement ML-KEM or ML-DSA from scratch** (constant-time guarantees cannot be validated by unit tests).
-- Prefer **`aws-lc-rs`** (C/asm backend already in your `rustls` dependency tree; FIPS-validated only when built with its `fips` feature). The **RustCrypto** crates (`ml-kem`, `ml-dsa`, `slh-dsa`) are not independently audited, so use them only if `aws-lc-rs` is unavailable, paired with a published hybrid combiner (X-Wing or HPKE, both still Internet-Drafts, per `/guides/envelope-hybrid-kem.md`).
+- Prefer **`aws-lc-rs`** (C/asm backend already in your `rustls` dependency tree; FIPS-validated only when built with its `fips` feature). The **RustCrypto** crates (`ml-kem`, `ml-dsa`, `slh-dsa`) are not independently audited, so use them only if `aws-lc-rs` is unavailable, paired with a published hybrid combiner (X-Wing or HPKE, both still Internet-Drafts, per the [hybrid envelope guide](/guides/envelope-hybrid-kem.md)).
 - **Always pair ML-KEM with AEAD** (`aes-gcm`, `chacha20poly1305`, or `aws_lc_rs::aead`) because FIPS 203 implicit rejection returns a pseudorandom shared secret on corrupted 1,088-byte ciphertexts without returning `Err`.
 
 ## 3. Verify the general compatibility profile
 
-1. **Confirm default provider kx_groups order in unit test:** Assert `aws_lc_rs::default_provider().kx_groups[0].name() == rustls::NamedGroup::X25519MLKEM768` AND that `X25519` and `secp256r1` are also present.
+1. **Confirm default provider kx_groups order in unit test:** Assert `aws_lc_rs::default_provider().kx_groups[0].name() == rustls::NamedGroup::X25519MLKEM768` AND that `X25519` and `rustls::NamedGroup::SECP256R1` are also present.
 2. **Independent-peer TLS handshake test:** Start your `rustls` server (or connect your `rustls` client) against **OpenSSL 3.5+ / 4.x** or Go 1.27:
    ```sh
    # 1) Default client must negotiate X25519MLKEM768

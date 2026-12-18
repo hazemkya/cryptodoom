@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { Hono } from "hono";
-import { formatReportMarkdown } from "./markdown.ts";
+import { formatReportMarkdown } from "../public/js/markdown.js";
 import { isCurrentReport, reportView } from "./nca.ts";
 import type { ProbeReport } from "./types.ts";
 import {
@@ -19,7 +20,7 @@ test("validatePublicHost accepts clean public domains and normalizes URLs/ports"
   const cases: Array<[string, string]> = [
     ["cloudflare.com", "cloudflare.com"],
     ["  HTTPS://Example.COM:443/path?x=1 ", "example.com"],
-    ["user@a@cryptodoom.hazem.sa.:8443", "cryptodoom.hazem.sa"],
+    ["user@a@cryptodoom.hazem.sa.:443", "cryptodoom.hazem.sa"],
     ["sub.domain.co.uk.", "sub.domain.co.uk"],
   ];
   for (const [input, want] of cases) {
@@ -60,6 +61,21 @@ test("validatePublicHost blocks SSRF reserved suffixes, raw IPs, and injection p
   }
 });
 
+test("international names are canonicalized before policy checks and IPv6 is a host error", () => {
+  const name = "مثال.السعودية";
+  for (const result of [validatePublicHost(name, " 443 "), validatePublicSSHTarget(name)]) {
+    assert.ok(result.ok);
+    assert.equal(result.host, "xn--mgbh0fb.xn--mgberp4a5d4ar");
+  }
+  for (const result of [validatePublicHost("مثال。internal"), validatePublicSSHTarget("مثال。internal")]) {
+    assert.ok(!result.ok && result.status === 422);
+  }
+  for (const host of ["[2001:db8::7]", "2001:db8::7", "example.com:"]) {
+    const result = validatePublicHost(host);
+    assert.ok(!result.ok && result.slug === "invalid-host");
+  }
+});
+
 test("prefersMarkdown respects Accept quality values", () => {
   assert.equal(prefersMarkdown("text/markdown"), true);
   assert.equal(prefersMarkdown("text/markdown, text/html;q=0.8"), true);
@@ -96,7 +112,7 @@ test("problemResponse returns RFC 9457 application/problem+json", async () => {
 
 function sampleReport(): ProbeReport {
   return {
-    schema_version: "1.1",
+    schema_version: "1.2",
     host: "example.com",
     port: 443,
     checked_at: "2026-12-06T20:00:00Z",
@@ -164,7 +180,7 @@ function sampleReport(): ProbeReport {
       nca_advanced: { status: "action_required", summary: "One gap." },
     },
     nca: {
-      edition: "NCS-2:2026", revision: 3, scope: "Sampled connections only.",
+      edition: "NCS-2:2026", revision: 5, scope: "Sampled connections only.",
       groups: [{ owner: "TLS operator", issue: "Cipher suites", checks: [0] }],
       checks: [{
         item: "TLS suite", clause: "4-3-5", observed: "TLS_AES_128_GCM_SHA256",
@@ -188,12 +204,15 @@ test("formatReportMarkdown includes grade, protocols, findings, and cryptodoom.h
 
 test("NCA never projects stale reports or overwrites the original assessment", () => {
   const r = sampleReport();
-  assert.equal(reportView(r), r);
+  const general = reportView(r)!;
+  assert.ok(!("nca" in general));
+  assert.ok(!("nca_moderate" in general.compliance_profiles));
+  assert.ok(r.nca && r.compliance_profiles.nca_moderate);
   assert.equal(isCurrentReport(r), true);
   for (const old of [
     { ...r, schema_version: "1.0" }, { ...r, nca: undefined },
     { ...r, nca: { ...r.nca!, edition: "NCS-1:2020" } },
-    { ...r, nca: { ...r.nca!, revision: 2 } },
+    { ...r, nca: { ...r.nca!, revision: 4 } },
     { ...r, nca: { ...r.nca!, groups: [] } },
     { ...r, nca: { ...r.nca!, groups: [...r.nca!.groups, ...r.nca!.groups] } },
     { ...r, nca: { ...r.nca!, checks: [...r.nca!.checks, ...r.nca!.checks] } },
@@ -212,6 +231,39 @@ async function loadWorker() {
   } });
   return import("./index.ts").finally(() => hooks.deregister());
 }
+
+test("raw text and negotiated guides keep UTF-8, metadata and HEAD semantics", async () => {
+  const { default: app } = await loadWorker();
+  const paths = ["/llms.txt", ...readdirSync("public/guides").map(file => "/guides/" + file)];
+  const env = {
+    USAGE: { writeDataPoint() {} },
+    ASSETS: { async fetch(req: Request) {
+      const path = new URL(req.url).pathname;
+      if (!paths.includes(path)) return new Response("missing", { status: 404, headers: { "Content-Type": "text/html" } });
+      return new Response(req.method === "HEAD" ? null : readFileSync("public" + path), {
+        headers: { ETag: "v1", Vary: "Origin", "Content-Type": "text/plain" },
+      });
+    } },
+  };
+  for (const path of paths) {
+    const type = path.endsWith(".md") ? "text/markdown" : "text/plain";
+    for (const method of ["GET", "HEAD"]) {
+      const res = await app.request(path, { method }, env);
+      assert.equal(res.headers.get("Content-Type"), type + "; charset=utf-8", path);
+      assert.equal(res.headers.get("ETag"), "v1");
+      assert.equal(await res.text(), method === "HEAD" ? "" : readFileSync("public" + path, "utf8"));
+    }
+  }
+  for (const route of ["/", "/guide/", "/guide/nca/", "/guide/inventory", "/guide/go-tls-mlkem/"]) {
+    const res = await app.request(route, { headers: { Accept: "text/markdown" } }, env);
+    assert.equal(res.headers.get("Content-Type"), "text/markdown; charset=utf-8");
+    assert.match(res.headers.get("Vary")!, /Origin, Accept/i);
+    if (route === "/guide/nca/") assert.match(await res.text(), /§5-1-7[\s\S]*≥/);
+  }
+  const missing = await app.request("/guides/missing.md", {}, env);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("Content-Type"), "text/html");
+});
 
 test("the probe pool replaces stale images, shares startup and never replays a submitted job", async () => {
   const { ProbeRunner } = await loadWorker();
@@ -243,6 +295,9 @@ test("the probe pool replaces stale images, shares startup and never replays a s
   const results = await Promise.all([send(), send()]);
   assert.deepEqual(results.map(r => r.status), [503, 503]);
   assert.deepEqual(calls, ["stop", "start", "GET /healthz", "POST /probe", "POST /probe"]);
+  container.getTcpPort = () => { throw new Error("container startup"); };
+  assert.equal((await send()).status, 503);
+  assert.equal(calls.length, 5);
 });
 
 test("API and MCP use one cached report for every NCA view of each web or SSH target", async () => {
@@ -264,11 +319,25 @@ test("API and MCP use one cached report for every NCA view of each web or SSH ta
     assert.equal((await app.request(query + "&nca=typo", {}, env)).status, 400);
     assert.equal(keys.size, 0);
     const general = await app.request(query, {}, env);
-    assert.equal(general.headers.get("Cache-Control"), "public, max-age=300");
-    assert.deepEqual(await general.json(), report);
+    assert.equal(general.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual(await general.json(), reportView(report));
+    const full = await app.request(query + "&view=full", {}, env);
+    assert.deepEqual(await full.json(), report);
+    for (const [suffix, Accept, expected] of [
+      ["&format=json", "text/markdown", "application/json"],
+      ["", "application/json, text/markdown;q=0.5", "application/json"],
+      ["", "application/json;q=0.2, text/markdown", "text/markdown"],
+    ]) {
+      const chosen = await app.request(query + suffix, {headers: {Accept}}, env);
+      assert.equal(chosen.headers.get("Content-Type"), expected + "; charset=utf-8");
+    }
     const res = await app.request(query + "&nca=moderate", {}, env);
     const json = await res.json();
-    assert.deepEqual(Object.keys(json).sort(), ["checked_at", "compliance_profiles", "host", "mode", "nca", "nca_target", "port", "schema_version"]);
+    assert.equal(json.grade, undefined);
+    assert.equal(json.fix_goal, undefined);
+    assert.deepEqual(json.openssl_verify_commands, report.openssl_verify_commands.slice(0, 1));
+    if (web) assert.deepEqual(json.certificates, report.certificates);
+    else assert.deepEqual(json.ssh, report.ssh);
     assert.deepEqual(Object.keys(json.compliance_profiles).sort(), ["nca_advanced", "nca_moderate"]);
     assert.equal(json.nca_target, "moderate");
     const md = await (await app.request(path, mcpPost({ ...args, nca: "both", format: "md" }), env)).text();
@@ -289,6 +358,51 @@ test("API and MCP use one cached report for every NCA view of each web or SSH ta
     assert.equal(keys.size, 1);
     report.schema_version = "1.0";
     assert.equal((await app.request(query + "&nca=both", {}, env)).status, 503);
+  }
+});
+
+test("hosted Web requests reject unsupported ports before consulting the coordinator", async () => {
+  const { default: app } = await loadWorker();
+  const env = { USAGE: { writeDataPoint() {} } };
+  for (const req of [
+    new Request("https://example.test/api/v1/check?host=example.com:8443"),
+    new Request("https://example.test/api/check?host=example.com&port=8080"),
+    new Request("https://example.test/api/v1/check", mcpPost({ host: "example.com", port: 8443 })),
+  ]) {
+    const res = await app.request(req, {}, env);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).detail, /443.*CLI/);
+  }
+});
+
+test("MCP accepts guide links emitted by the checker and rejects unsupported web ports", async () => {
+  const { default: app } = await loadWorker();
+  const report = JSON.parse(readFileSync("public/checker/sample-result.json", "utf8"));
+  const env = {
+    USAGE: { writeDataPoint() {} },
+    PROBE_COORDINATOR: { getByName: () => ({ cached: async () => report }) },
+    ASSETS: { fetch: (req: Request) => new Response(readFileSync("public" + new URL(req.url).pathname)) },
+  };
+  async function call(name: string, args: object) {
+    const params = { name, arguments: args };
+    const req = mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+    req.headers = { ...req.headers, Host: "example.com", Accept: "application/json, text/event-stream" };
+    const res = await app.request("https://example.com/mcp", req, env, { waitUntil() {} });
+    const data = (await res.text()).split("\n").find(line => line.startsWith("data: "))!;
+    return JSON.parse(data.slice(6)).result;
+  }
+  for (const args of [{host: report.host + ":8443"}, {host: report.host, port: 8443}]) {
+    assert.ok((await call("check_domain", args)).isError);
+  }
+  const result = await call("check_domain", {host: report.host});
+  const { findings, nca, compliance_profiles } = JSON.parse(result.content[1].text);
+  assert.equal(nca, undefined);
+  assert.equal(compliance_profiles.nca_advanced, undefined);
+  const path = findings[0].fix_href;
+  assert.equal(path, "/guides/go-tls-mlkem.md");
+  for (const alias of [path, "/guide/go-tls-mlkem/"]) {
+    const guide = await call("get_guide", {path: alias});
+    assert.equal(guide.content[0].text, readFileSync("public" + path, "utf8"));
   }
 });
 
@@ -409,6 +523,10 @@ test("banner-only SSH stays unconfirmed in both reports and receives only the sh
     assert.equal(coordinator.cached(!standalone), null);
     entry.report = standalone ? sampleSSHReport() : { ...sampleReport(), ssh: sampleSSHReport().ssh };
     assert.equal(coordinator.cached(!standalone), entry.report);
+    entry.report.nca!.revision--;
+    assert.equal(coordinator.cached(!standalone), entry.report);
+    assert.equal(coordinator.cached(!standalone, true), null);
+    entry.report.nca!.revision++;
     if (!standalone) {
       entry.report.status = "vulnerable";
       entry.report.tls.inconclusive_checks = ["classical_tls13_fallback"];

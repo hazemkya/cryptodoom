@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { hasCompleteHandshake, isCurrentReport } from "../public/js/nca.js";
+import { hasCompleteHandshake, isCurrentObservation, isCurrentReport } from "../public/js/nca.js";
 import type { Env, ProbeReport } from "./types.ts";
 
 /**
@@ -14,9 +14,9 @@ const INCOMPLETE_TTL_MS = 60_000;
 const TARGET_WINDOW_MS = 60_000;
 const TARGET_PROBES_PER_WINDOW = 10;
 
-export type ProbeJob =
+export type ProbeJob = { needsNCA?: boolean } & (
   | { mode: "web"; host: string; includeSSH: boolean }
-  | { mode: "ssh"; host: string; port: number };
+  | { mode: "ssh"; host: string; port: number });
 
 export type ProbeOutcome =
   | { ok: true; report: ProbeReport; cached: boolean }
@@ -52,9 +52,10 @@ export class ProbeCoordinator extends DurableObject<Env> {
   }
 
   /** The cached report if still fresh, without probing. */
-  cached(includeSSH = false): ProbeReport | null {
-    if (!this.entry || !isCurrentReport(this.entry.report)) return null;
+  cached(includeSSH = false, needsNCA = false): ProbeReport | null {
+    if (!this.entry) return null;
     const { report, storedAt } = this.entry;
+    if (!(needsNCA ? isCurrentReport(report) : isCurrentObservation(report))) return null;
     const ttl = hasCompleteHandshake(report, includeSSH) ? COMPLETE_TTL_MS : INCOMPLETE_TTL_MS;
     return Date.now() - storedAt < ttl ? report : null;
   }
@@ -62,7 +63,7 @@ export class ProbeCoordinator extends DurableObject<Env> {
   /** Returns a fresh report, probing only when no fresh cached or in-flight result exists. */
   async check(job: ProbeJob, refresh: boolean): Promise<ProbeOutcome> {
     if (!refresh) {
-      const hit = this.cached(job.mode === "web" && job.includeSSH);
+      const hit = this.cached(job.mode === "web" && job.includeSSH, job.needsNCA);
       if (hit) return { ok: true, report: hit, cached: true };
     }
     // A probe already running for this target is as fresh as a new one would be.
@@ -106,7 +107,7 @@ export class ProbeCoordinator extends DurableObject<Env> {
   private async probeAndStore(job: ProbeJob): Promise<ProbeOutcome> {
     await this.ctx.storage.put("probeTimes", this.probeTimes);
     const outcome = await runOnPool(this.env, job);
-    if (outcome.ok && isCurrentReport(outcome.report)) {
+    if (outcome.ok && isCurrentObservation(outcome.report)) {
       this.entry = { report: outcome.report, storedAt: Date.now() };
       await this.ctx.storage.put("entry", this.entry);
     }
@@ -132,14 +133,14 @@ async function runOnPool(env: Env, job: ProbeJob): Promise<ProbeOutcome> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-    } catch (err) {
+    } catch {
       await busy?.body?.cancel();
       return {
         ok: false,
         status: 502,
         slug: "probe-unavailable",
         title: "Probe Engine Unavailable",
-        detail: err instanceof Error ? err.message : "Failed to contact probe container.",
+        detail: "The check could not be completed. Retry in a few seconds.",
       };
     }
     if (res.status !== 503) {

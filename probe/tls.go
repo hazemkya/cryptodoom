@@ -159,6 +159,7 @@ func probeTLSAndCerts(
 	port int,
 	ips []netip.Addr,
 	now time.Time,
+	roots *x509.CertPool,
 ) (TLSResult, CertificateResult) {
 	tlsRes := TLSResult{
 		OfferedPQGroup: "X25519MLKEM768 (0x11EC)",
@@ -258,7 +259,7 @@ func probeTLSAndCerts(
 	}
 
 	// Audit the certificate chain from the primary handshake immediately.
-	certRes = auditCertificateChain(primaryState.PeerCertificates, host, now)
+	certRes = auditCertificateChain(primaryState.PeerCertificates, host, now, roots)
 
 	// Run targeted PQ group probes, TLS 1.2 fallback, wire diagnostics, secondary IPs, and HTTP header edge check concurrently.
 	pqTargets := []struct {
@@ -307,7 +308,7 @@ func probeTLSAndCerts(
 			gp.Supported = true
 			gp.CipherSuite = tls.CipherSuiteName(st.CipherSuite)
 		} else if err != nil {
-			gp.Error = err.Error()
+			gp.Error = sanitizeProbeErr(err)
 		}
 		groupResults[idx] = gp
 		groupTimedOut[idx] = isTimeoutErr(err)
@@ -344,7 +345,7 @@ func probeTLSAndCerts(
 			tlsRes.ClassicalTLS12 = tlsAlgorithms(st)
 		}
 	}
-	if usedFallback && primaryState.Version == tls.VersionTLS12 {
+	if primaryState.Version == tls.VersionTLS12 {
 		tls12.OK = true
 		tlsRes.ClassicalTLS12 = tlsAlgorithms(primaryState)
 	} else {
@@ -629,7 +630,7 @@ const (
 	P256CutoffBreaks  = "breaks"
 )
 
-func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.Time) CertificateResult {
+func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.Time, roots *x509.CertPool) CertificateResult {
 	res := CertificateResult{}
 	if len(peerCerts) == 0 {
 		res.VerifyError = "server presented no certificates"
@@ -643,12 +644,18 @@ func auditCertificateChain(peerCerts []*x509.Certificate, host string, now time.
 	}
 
 	verifyOpts := x509.VerifyOptions{
+		Roots:         roots,
 		DNSName:       host,
 		Intermediates: intermediates,
 		CurrentTime:   now,
 	}
 	chains, verifyErr := leaf.Verify(verifyOpts)
 	res = summarizePaths(peerCerts, chains, now)
+	if roots != nil {
+		res.PrivatePKI = true
+		res.ChromeP256CutoffRisk = false
+		res.P256Cutoff = P256CutoffNone
+	}
 	if verifyErr != nil {
 		res.VerifyError = verifyErr.Error()
 	}

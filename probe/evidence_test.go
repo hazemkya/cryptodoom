@@ -160,3 +160,90 @@ func TestEvidenceSLHDSASignatureParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestIncompleteEvidenceRemainsUseful(t *testing.T) {
+	var o OIDCResult
+	o.recordSigningKeys([]jwkEntry{
+		{Kty: "RSA", Use: "sig"}, {Kty: "EC", KeyOps: []string{"verify"}},
+		{Kty: "AKP", Alg: "ML-DSA-65"}, {Kty: "unknown"}, {Kty: "RSA", Use: "enc"},
+	})
+	if o.Error != "" || !o.HasPQJWK || len(o.ClassicalOnlyKeys) != 2 || o.UnconfirmedKeys != 1 || len(o.KeyAlgorithms) != 4 {
+		t.Fatal(o)
+	}
+	r := hybridTLSReport()
+	r.OIDC = &o
+	o.Discovered = true
+	r.EmailMX = &MXResult{Checked: true, Hosts: []MXHostResult{
+		{Host: "plain", Reachable: true}, {Host: "unknown", Error: "timeout"},
+		{Host: "mail", Reachable: true, STARTTLS: true, NegotiatedGroup: "X25519", HasP256CA: true},
+	}}
+	scoreReport(r)
+	assessNCA(r)
+	requireNCA(t, r, "OIDC", unknown, unknown)
+	count := 0
+	for _, f := range r.Findings {
+		if f.ID == "mx-transport" {
+			count++
+			if strings.Contains(f.Title, "unknown") || strings.HasSuffix(f.Title, "mail") && !strings.Contains(f.Detail, "P-256") {
+				t.Fatal(f)
+			}
+		}
+	}
+	if count != 2 || r.Score != 96 {
+		t.Fatal(r.Findings)
+	}
+	r.EmailMX = &MXResult{Port25Blocked: true, Hosts: []MXHostResult{{Host: "timeout"}}}
+	r.TLS.Protocol = "TLSv1.2"
+	r.TLS.ClassicalTLS12 = &TLSAlgorithms{CipherSuite: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}
+	assessNCA(r)
+	requireNCA(t, r, "MX timeout", unknown, unknown)
+	for _, c := range r.NCA.Checks {
+		if strings.HasPrefix(c.Item, "TLS 1.2 fallback") || c.Item == "MX timeout" && !strings.Contains(c.Observed, "25") {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestAssessmentScope(t *testing.T) {
+	for _, mode := range []string{"web", "ssh"} {
+		r := &Report{Mode: mode, SSH: &SSHResult{Checked: true}}
+		if mode == "ssh" {
+			scoreSSHReport(r, "unavailable.test")
+		} else {
+			scoreReport(r)
+		}
+		if r.Grade != "" || r.Status != "incomplete" {
+			t.Fatal(r)
+		}
+		for _, p := range r.ComplianceProfiles {
+			if p.Status != "inconclusive" {
+				t.Fatal(p)
+			}
+		}
+	}
+	r := hybridTLSReport()
+	r.TLS.SupportedPQGroups = []GroupProbe{{Name: "MLKEM1024", Supported: true}}
+	r.TLS.ClassicalTLS13FallbackOK = false
+	for _, checks := range [][]string{nil, {CheckClassicalTLS13Fallback}, {CheckTLS10}} {
+		r.TLS.InconclusiveChecks = checks
+		scoreReport(r)
+		want := "interim"
+		if r.TLS.inconclusive(CheckTLS10) {
+			want = "inconclusive"
+		}
+		if got := r.ComplianceProfiles["us_cnsa2"].Status; got != want {
+			t.Fatalf("%v: got %s", checks, got)
+		}
+	}
+	r = hybridTLSReport()
+	r.Certificates = CertificateResult{Verified: true, PrivatePKI: true, HasP256CA: true, LeafLifetimeDays: 365}
+	scoreReport(r)
+	if r.Grade == "F" || r.Breakdown.CertificateChain.Score != classicalCertScore || strings.Contains(r.FixGoal, "public") || strings.Contains(r.FixGoal, "100 days") {
+		t.Fatal(r)
+	}
+	r.Certificates.Verified = false
+	scoreReport(r)
+	if r.Grade != "F" {
+		t.Fatal("private PKI skipped chain verification")
+	}
+}

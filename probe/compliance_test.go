@@ -105,10 +105,14 @@ func TestSSHComplianceProfiles(t *testing.T) {
 		}
 	})
 
-	t.Run("CNSA 2.0 aligned when the server offers ML-KEM-1024 and an ML-DSA-87 host key, even though the probe negotiated neither", func(t *testing.T) {
+	t.Run("CNSA distinguishes advertised options from a confirmed exchange", func(t *testing.T) {
 		p := sshServer("mlkem768x25519-sha256", "ssh-ed25519", cat5KEX, []string{"ssh-ed25519", "ssh-mldsa-87"})
-		if got := p["us_cnsa2"]; got.Status != "aligned" {
-			t.Fatalf("got %+v, want aligned", got)
+		if got := p["us_cnsa2"]; got.Status != "inconclusive" || !strings.Contains(got.Summary, "advertised") {
+			t.Fatalf("overstated an offer: %+v", got)
+		}
+		selected := sshServer(cat5KEX[0], "ssh-mldsa-87", cat5KEX, []string{"ssh-mldsa-87"})
+		if got := selected["us_cnsa2"]; got.Status != "aligned" {
+			t.Fatalf("negotiated pair: %+v", got)
 		}
 		eu := p["eu_uk_au"]
 		if !strings.Contains(eu.Summary, "BSI TR-02102-4") || !strings.Contains(eu.Summary, "intends to recommend") || strings.Contains(eu.Summary, "ML-KEM-768") {

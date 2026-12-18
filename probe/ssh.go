@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -143,21 +144,6 @@ func probeSSH(ctx context.Context, guard *netGuard, host string, port int) *SSHR
 	res.AdvertisedKEX = advKEX
 	res.AdvertisedHostKeys = advHostKeys
 
-	if !kexCompleted && err != nil {
-		res.Error = sanitizeProbeErr(err)
-		if banner != "" {
-			res.Reachable = true
-		}
-		return res
-	}
-
-	res.Reachable = true
-	res.NegotiatedKEX = negAlgos.KeyExchange
-	res.ReadCipher, res.WriteCipher = negAlgos.Read.Cipher, negAlgos.Write.Cipher
-	res.HostKeyAlgorithm = negAlgos.HostKey
-	res.IsPQKEX = isPQSSHKEX(res.NegotiatedKEX)
-	res.IsPQHostKey = isPQSSHHostKey(res.HostKeyAlgorithm)
-
 	// Flag experimental 10.4-10.5 @openssh.com ML-DSA names and weak SHA-1 algorithms.
 	for _, a := range advKEX {
 		if strings.Contains(a, "diffie-hellman-group1-sha1") || strings.Contains(a, "group14-sha1") || strings.Contains(a, "group-exchange-sha1") {
@@ -172,6 +158,21 @@ func probeSSH(ctx context.Context, guard *netGuard, host string, port int) *SSHR
 			res.WeakAlgorithms = append(res.WeakAlgorithms, a)
 		}
 	}
+
+	if !kexCompleted && err != nil {
+		res.Error = sanitizeProbeErr(err)
+		if banner != "" {
+			res.Reachable = true
+		}
+		return res
+	}
+
+	res.Reachable = true
+	res.NegotiatedKEX = negAlgos.KeyExchange
+	res.ReadCipher, res.WriteCipher = negAlgos.Read.Cipher, negAlgos.Write.Cipher
+	res.HostKeyAlgorithm = negAlgos.HostKey
+	res.IsPQKEX = isPQSSHKEX(res.NegotiatedKEX)
+	res.IsPQHostKey = isPQSSHHostKey(res.HostKeyAlgorithm)
 
 	// 2. Classical KEX fallback check (proves non-PQ SSH clients can still connect).
 	classicalKEX := []string{
@@ -327,6 +328,7 @@ func CheckSSH(ctx context.Context, req Request) (*Report, error) {
 		CheckedAt:     now.Format(time.RFC3339),
 		ResolvedIPs:   ipStrings,
 		OpenSSLVerifyCommands: []string{
+			fmt.Sprintf("ssh -vvv -o BatchMode=yes -o PreferredAuthentications=none -p %d %s 2>&1 | grep -E 'kex: algorithm|host key algorithm'", port, host),
 			fmt.Sprintf("ssh -vvv -o BatchMode=yes -o PreferredAuthentications=none -o KexAlgorithms=mlkem768x25519-sha256 -p %d %s 2>&1 | grep -E 'kex: algorithm|host key algorithm'", port, host),
 			fmt.Sprintf("ssh -vvv -o BatchMode=yes -o PreferredAuthentications=none -o KexAlgorithms=curve25519-sha256 -p %d %s 2>&1 | grep -E 'kex: algorithm'", port, host),
 		},
@@ -336,7 +338,7 @@ func CheckSSH(ctx context.Context, req Request) (*Report, error) {
 	if resolveErr != nil {
 		report.SSH = &SSHResult{
 			Checked: true,
-			Error:   resolveErr.Error(),
+			Error:   "Host lookup failed",
 		}
 		report.DurationMs = time.Since(start).Milliseconds()
 		scoreSSHReport(report, targetDisplay)
@@ -396,10 +398,10 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 	}
 	if !s.Reachable {
 		r.Score = 0
-		r.Grade = "F"
-		r.Status = "unreachable"
+		r.Grade = ""
+		r.Status = "incomplete"
 		r.StatusLabel = "Unreachable"
-		r.Tone = "fail"
+		r.Tone = "warn"
 		r.Verdict = fmt.Sprintf("Could not complete an SSH handshake on %s (%s).", targetDisplay, nonEmpty(s.Error, "connection failed"))
 		r.FixGoal = "verify SSH reachability and retry before changing algorithms"
 		r.Breakdown = ScoreBreakdown{
@@ -418,9 +420,9 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		}
 		r.Findings = []Finding{{
 			ID:       "ssh-unreachable",
-			Severity: "fail",
+			Severity: "info",
 			Label:    "Unreachable",
-			Impact:   "0 / 100",
+			Impact:   "Not scored",
 			Title:    fmt.Sprintf("SSH port %d did not respond on %s", r.Port, r.Host),
 			Detail:   nonEmpty(s.Error, "Connection timed out or was refused. Confirm the host/IP and port, or run the local cryptodoom CLI with --allow-private for private/VPN SSH hosts."),
 			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
@@ -451,18 +453,18 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		fixActions = append(fixActions, "upgrade SSH to negotiate RFC 10042 mlkem768x25519-sha256")
 	default:
 		kexScore = 10
-		kexNotes = append(kexNotes, fmt.Sprintf("Classical KEX only (%s)", nonEmpty(s.NegotiatedKEX, "unknown")))
+		kexNotes = append(kexNotes, fmt.Sprintf("Negotiated classical KEX (%s)", nonEmpty(s.NegotiatedKEX, "unknown")))
 		findings = append(findings, Finding{
 			ID:       "ssh-classical-kex",
 			Severity: "fail",
 			Label:    "Vulnerable",
 			Impact:   "-40 pts",
 			Title:    fmt.Sprintf("SSH negotiated classical key exchange (%s)", nonEmpty(s.NegotiatedKEX, "unknown")),
-			Detail:   "Recorded SSH sessions using classical-only key exchange can be decrypted later. Upgrade to OpenSSH 10.6 (or Go golang.org/x/crypto/ssh v0.38.0+ built with Go 1.24+) to enable RFC 10042 mlkem768x25519-sha256 by default.",
+			Detail:   "This connection used classical key exchange. Check the client and server preferences against the advertised options.",
 			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
 			FixLabel: "SSH migration guide",
 		})
-		fixActions = append(fixActions, "enable RFC 10042 mlkem768x25519-sha256 SSH key exchange")
+		fixActions = append(fixActions, "verify why this client and server selected classical SSH key exchange")
 	}
 
 	if s.ClassicalFallbackInconclusive {
@@ -532,12 +534,15 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 			Label:    "Interim",
 			Impact:   "36 / 40",
 			Title:    fmt.Sprintf("Host key uses classical %s (acceptable interim posture)", nonEmpty(s.HostKeyAlgorithm, "unknown")),
-			Detail:   "Hybrid PQ key exchange protects session confidentiality today. Plan OpenSSH 10.6 ssh-mldsa44-ed25519 host keys ahead of the 2030 signature transition.",
+			Detail:   "This grade reflects the key selected by this client. Compare the advertised host keys with deployed client preferences before changing the server.",
 			FixHref:  "/guides/ssh-openssh-and-libs-pqc.md",
 			FixLabel: "OpenSSH 10.6 guide",
 		})
 	}
 
+	if !s.IsPQHostKey && slices.ContainsFunc(s.AdvertisedHostKeys, isPQSSHHostKey) {
+		hostKeyNotes = append(hostKeyNotes, "a PQ host key was also advertised but was not selected by this client")
+	}
 	if len(s.LegacyExperimentalDrafts) > 0 {
 		hostKeyScore = max(0, hostKeyScore-10)
 		hostKeyNotes = append(hostKeyNotes, "deprecated @openssh.com ML-DSA drafts advertised")
@@ -598,7 +603,8 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 	r.ComplianceProfiles = buildSSHComplianceProfiles(r)
 
 	switch {
-	case s.ClassicalFallbackInconclusive && s.IsPQKEX && !capF:
+	case s.ClassicalFallbackInconclusive && !capF:
+		r.Grade = ""
 		r.Status, r.StatusLabel, r.Tone = "incomplete", "Incomplete", "warn"
 		r.Verdict = fmt.Sprintf("SSH on %s negotiated %s. Classical fallback is unconfirmed.", targetDisplay, s.NegotiatedKEX)
 	case (grade == "A+" || grade == "A") && r.ComplianceProfiles["commercial_nist"].Status == "aligned":
@@ -615,7 +621,10 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 		r.Status = "vulnerable"
 		r.StatusLabel = "Vulnerable"
 		r.Tone = "fail"
-		r.Verdict = fmt.Sprintf("SSH on %s negotiates classical %s only. Recorded sessions can be decrypted later.", targetDisplay, nonEmpty(s.NegotiatedKEX, "key exchange"))
+		r.Verdict = fmt.Sprintf("This SSH connection to %s used classical %s.", targetDisplay, s.NegotiatedKEX)
+		if slices.ContainsFunc(s.AdvertisedKEX, isPQSSHKEX) {
+			r.Verdict += " The server also advertised post-quantum key exchange."
+		}
 	default:
 		r.Status = "vulnerable"
 		r.StatusLabel = "Hygiene failure"
@@ -626,7 +635,7 @@ func scoreSSHReport(r *Report, targetDisplay string) {
 	if len(fixActions) > 0 {
 		r.FixGoal = strings.Join(fixActions, " and ")
 	} else {
-		r.FixGoal = "audit internal SSH bastions, user keys, and OpenSSH 10.6 ssh-mldsa44-ed25519 host key rollout (RFC 10042 key exchange already passes)"
+		r.FixGoal = "review internal SSH services, user keys and the host keys negotiated by deployed clients"
 	}
 
 }
@@ -635,15 +644,7 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	s := r.SSH
 	profiles := make(map[string]ComplianceVerdict, 3)
 
-	if s == nil || !s.Reachable {
-		msg := "SSH target was unreachable. Verify host, port, and firewall rules, or run the local cryptodoom CLI for private/VPN SSH hosts."
-		profiles["commercial_nist"] = ComplianceVerdict{Status: "action_required", Summary: msg}
-		profiles["eu_uk_au"] = ComplianceVerdict{Status: "action_required", Summary: msg}
-		profiles["us_cnsa2"] = ComplianceVerdict{Status: "action_required", Summary: msg}
-		return profiles
-	}
-
-	if s.NegotiatedKEX == "" {
+	if s == nil || !s.Reachable || s.NegotiatedKEX == "" {
 		for _, name := range []string{"commercial_nist", "eu_uk_au", "us_cnsa2"} {
 			profiles[name] = ComplianceVerdict{Status: "inconclusive", Summary: "SSH key exchange did not complete. Retry before evaluating the algorithms."}
 		}
@@ -653,7 +654,7 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	if isMLKEMSSHKEX(s.NegotiatedKEX) && cleanHygiene {
 		profiles["commercial_nist"] = ComplianceVerdict{
 			Status:  "aligned",
-			Summary: "Negotiates RFC 10042 hybrid ML-KEM-768 SSH key exchange with clean hygiene; plan OpenSSH 10.6 ssh-mldsa44-ed25519 host keys ahead of 2030.",
+			Summary: "Negotiated hybrid ML-KEM SSH key exchange with clean hygiene. Review host keys separately.",
 		}
 	} else {
 		profiles["commercial_nist"] = ComplianceVerdict{
@@ -662,10 +663,7 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 		}
 	}
 
-	// Policy profiles judge what the server offers, not only what the probe negotiated:
-	// x/crypto's client only speaks mlkem768x25519-sha256 and prefers classical host keys
-	// over ML-DSA, so a server offering ML-KEM-1024 or an ML-DSA-87 host key would never
-	// show it in the negotiated algorithms.
+	// Advertised alternatives are evidence of an offer, not of selection.
 	advKEX := s.AdvertisedKEX
 	if len(advKEX) == 0 && s.NegotiatedKEX != "" {
 		advKEX = []string{s.NegotiatedKEX}
@@ -674,23 +672,10 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	if len(advHostKeys) == 0 && s.HostKeyAlgorithm != "" {
 		advHostKeys = []string{s.HostKeyAlgorithm}
 	}
-	offersKEX := func(match func(string) bool) bool {
-		for _, a := range advKEX {
-			if match(a) {
-				return true
-			}
-		}
-		return false
-	}
-	pqKEX := s.IsPQKEX || offersKEX(isMLKEMSSHKEX)
-	cat5KEX := offersKEX(func(a string) bool { return strings.HasPrefix(a, "mlkem1024") })
-	nistCurveKEX := offersKEX(func(a string) bool { return isMLKEMSSHKEX(a) && strings.Contains(a, "nistp") })
-	mldsa87HostKey := false
-	for _, a := range advHostKeys {
-		if a == ssh.KeyAlgoMLDSA87 {
-			mldsa87HostKey = true
-		}
-	}
+	pqKEX := s.IsPQKEX || slices.ContainsFunc(advKEX, isPQSSHKEX)
+	cat5KEX := slices.ContainsFunc(advKEX, func(a string) bool { return strings.HasPrefix(a, "mlkem1024") })
+	nistCurveKEX := slices.ContainsFunc(advKEX, func(a string) bool { return isMLKEMSSHKEX(a) && strings.Contains(a, "nistp") })
+	mldsa87HostKey := slices.Contains(advHostKeys, ssh.KeyAlgoMLDSA87)
 
 	// ASD ISM (https://www.cyber.gov.au/ism/latest/guidelines-for-cryptography, December 2026
 	// release) approves DH, ECDH, ECDSA, ML-DSA (65 or 87), ML-KEM and RSA only: EdDSA and
@@ -698,7 +683,7 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 	// after 2030, and hybrids are "not recommended; however, it is not prohibited".
 	// BSI TR-02102-4 (2026-01) only says it intends to recommend the NIST-curve hybrids once
 	// their RFC is adopted.
-	if pqKEX && cleanHygiene {
+	if isMLKEMSSHKEX(s.NegotiatedKEX) && cleanHygiene {
 		eu := "Hybrid ML-KEM SSH key exchange follows EU and UK hybrid recommendations"
 		if nistCurveKEX {
 			eu = "Hybrid ML-KEM SSH key exchange, including a NIST-curve hybrid that BSI TR-02102-4 (2026-01) says it intends to recommend once its RFC is adopted, follows EU and UK hybrid recommendations"
@@ -735,10 +720,15 @@ func buildSSHComplianceProfiles(r *Report) map[string]ComplianceVerdict {
 			Status:  "action_required",
 			Summary: "No post-quantum SSH key exchange offered. CNSA 2.0 NSS acquisitions require Category 5 (ML-KEM-1024 key exchange, ML-DSA-87 signatures) starting 1 Jan 2027.",
 		}
+	case cat5KEX && mldsa87HostKey && noWeak && (!strings.HasPrefix(s.NegotiatedKEX, "mlkem1024") || s.HostKeyAlgorithm != ssh.KeyAlgoMLDSA87):
+		profiles["us_cnsa2"] = ComplianceVerdict{
+			Status:  "inconclusive",
+			Summary: "ML-KEM-1024 and ML-DSA-87 were advertised. Their use together was not confirmed on this connection.",
+		}
 	case cat5KEX && mldsa87HostKey && noWeak:
 		profiles["us_cnsa2"] = ComplianceVerdict{
 			Status:  "aligned",
-			Summary: "Server offers ML-KEM-1024 key exchange and an ML-DSA-87 host key, the CNSA 2.0 Category 5 algorithms.",
+			Summary: "Negotiated ML-KEM-1024 key exchange and an ML-DSA-87 host key.",
 		}
 	case cat5KEX && noWeak:
 		// CNSA 2.0 requires ML-DSA-87; ML-DSA-44/65 and composites with Ed25519 are not CNSA algorithms.

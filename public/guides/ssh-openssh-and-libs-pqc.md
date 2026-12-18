@@ -1,13 +1,13 @@
 # Guide: SSH Post-Quantum Migration (OpenSSH 10.6+ & SSH Libraries)
 
-> **[Saudi NCA](/guides/nca.md)** — Use §4-5 to check the negotiated exchange, host and user keys, and both traffic directions separately. The sample fallback list and composite keys are for general interoperability.
-
 Standards referenced:
 - **IETF RFC 10042** (`mlkem768x25519-sha256` hybrid SSH key exchange)
 - **NIST FIPS 203** (`ML-KEM-768` / `ML-KEM-1024`) and **NIST FIPS 204** (`ML-DSA`)
 - **OpenSSH 10.6** (`ssh-mldsa44-ed25519` composite host/user authentication)
 
 SSH represented **27% (6 of 22)** of real-world tasks in `PQCMigrate-Bench` and surfaced interop and verification failures (including a key-exchange combiner bug that passed all 33 existing regression tests yet failed against OpenSSH). Follow this guide in order: **key exchange first, host/user authentication second, cross-implementation verification always.**
+
+[Saudi NCA requirements](/guides/nca.md) · Use clause 4-5 to check the negotiated exchange, host and user keys, and both traffic directions separately. The sample fallback list and composite keys are for general interoperability.
 
 ## 1. OpenSSH 10.6+ Servers & Clients
 
@@ -82,6 +82,7 @@ cfg := &ssh.ClientConfig{
    ssh -vv -o BatchMode=yes -o KexAlgorithms=curve25519-sha256 <host> 2>&1 | grep 'kex: algorithm:'
    ```
 3. **Run cryptodoom's pre-auth SSH probe** (completes full KEX through `SSH_MSG_NEWKEYS` without authenticating):
-   - Public host: `GET https://cryptodoom.hazem.sa/api/v1/check?host=<host>&ssh=true`
-   - Private/internal host: `go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest check <host> --allow-private --ssh`
+   - For standalone SSH, use `/api/v1/ssh?target=<host>&port=<port>` or `cryptodoom ssh <host[:port]>` locally. Internal services require `--allow-private`.
+   - For an HTTPS assessment that includes SSH on port 22, use `/api/v1/check?host=<host>&ssh=true`.
+   - Compare the selected host key with the advertised list. A client may prefer a classical key even when the server offers both. Verify which key your deployed clients use.
 4. **Commit permanent tests** covering default PQ KEX, classical fallback, and malformed/truncated host-key signature rejection, and confirm full non-truncated test output.

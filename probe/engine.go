@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"sync"
 	"time"
@@ -20,12 +21,11 @@ func Check(ctx context.Context, req Request) (*Report, error) {
 	}
 
 	port := req.Port
-	if port <= 0 || port > 65535 {
+	if port == 0 {
 		port = 443
 	}
-	if !req.AllowPrivate && port != 443 {
-		// Hosted probes only scan standard TLS port 443 to prevent port-scanning abuse.
-		port = 443
+	if port < 1 || port > 65535 || (!req.AllowPrivate && port != 443) {
+		return nil, fmt.Errorf("%w: invalid HTTPS port %d (hosted checks require 443)", ErrInvalidHost, port)
 	}
 
 	timeout := req.Timeout
@@ -63,11 +63,17 @@ func Check(ctx context.Context, req Request) (*Report, error) {
 	}
 
 	defer assessNCA(report)
+	if req.AllowPrivate {
+		report.Scope = "Private access enabled. MX and DNSSEC skipped. The primary certificate uses system trust and public browser rules unless --private-ca is set."
+		if req.PrivateRoots != nil {
+			report.Scope = "Private access enabled. MX and DNSSEC skipped. The primary certificate uses only the supplied private CA bundle. Public browser deadlines are excluded."
+		}
+	}
 	if resolveErr != nil {
 		report.TLS = TLSResult{
 			OfferedPQGroup: "X25519MLKEM768 (0x11EC)",
 			PQCLevel:       "classical_only",
-			Error:          resolveErr.Error(),
+			Error:          "Host lookup failed",
 		}
 		report.DurationMs = time.Since(start).Milliseconds()
 		scoreReport(report)
@@ -88,7 +94,7 @@ func Check(ctx context.Context, req Request) (*Report, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		tlsRes, certRes = probeTLSAndCerts(runCtx, guard, host, port, ips, now)
+		tlsRes, certRes = probeTLSAndCerts(runCtx, guard, host, port, ips, now, req.PrivateRoots)
 	}()
 
 	// Auxiliary public-DNS/protocol probes skip raw IP literals (local CLI) where DNS/MX/OIDC don't apply.

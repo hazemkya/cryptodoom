@@ -1,7 +1,5 @@
 # Guide: Migrate Go TLS 1.3 & Key Encapsulation to ML-KEM-768
 
-> **[Saudi NCA](/guides/nca.md)** — Check the effective group list and permitted peers before using these commercial defaults. Neither Go's default offer nor a successful fallback establishes Saudi alignment.
-
 Standards referenced:
 - **NIST FIPS 203** — Module-Lattice-Based Key-Encapsulation Mechanism Standard (ML-KEM-768)
 - **NIST FIPS 204** — Module-Lattice-Based Digital Signature Standard (ML-DSA, native in Go 1.27 `crypto/mldsa`)
@@ -10,6 +8,8 @@ Standards referenced:
 - **NIST IR 8547** — Transition to Post-Quantum Cryptography Standards (final, 27 October 2026)
 
 Human-readable page: `/guide/go-tls-mlkem/`
+
+[Saudi NCA requirements](/guides/nca.md) · Check the effective group list and permitted peers before using these commercial defaults. Neither Go's default offer nor a successful fallback establishes Saudi alignment.
 
 ## Why this migration comes first
 

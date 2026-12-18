@@ -103,7 +103,7 @@ func probeOIDC(ctx context.Context, guard *netGuard, host string, port int) *OID
 
 	jBody, err := io.ReadAll(io.LimitReader(jResp.Body, 256*1024))
 	if err != nil {
-		res.Error = err.Error()
+		res.Error = sanitizeProbeErr(err)
 		return res
 	}
 
@@ -132,17 +132,26 @@ func (res *OIDCResult) recordSigningKeys(keys []jwkEntry) {
 		switch k.Kty + "/" + k.Alg {
 		case "AKP/ML-DSA-44", "AKP/ML-DSA-65", "AKP/ML-DSA-87":
 			res.HasPQJWK = true
+		case "RSA/", "EC/", "OKP/":
+			// RFC 7517 4.4 makes alg optional. The family alone does not
+			// identify a signature scheme or prove a key is used for signing.
+			if (k.Use == "sig" || slices.Contains(k.KeyOps, "verify")) &&
+				(k.Kty != "OKP" || k.Crv == "Ed25519" || k.Crv == "Ed448") {
+				classicalSet[label] = struct{}{}
+			} else {
+				res.UnconfirmedKeys++
+			}
 		case "RSA/RS256", "RSA/RS384", "RSA/RS512", "RSA/PS256", "RSA/PS384", "RSA/PS512",
 			"EC/ES256", "EC/ES384", "EC/ES512", "OKP/EdDSA", "OKP/Ed25519", "OKP/Ed448":
 			classicalSet[label] = struct{}{}
 		default:
-			res.Error = "unconfirmed JWKS signing algorithm"
+			res.UnconfirmedKeys++
 		}
 	}
 
 	res.KeyAlgorithms = sortedKeys(algSet)
 	res.ClassicalOnlyKeys = sortedKeys(classicalSet)
-	if len(res.KeyAlgorithms) == 0 {
+	if !res.HasPQJWK && len(classicalSet) == 0 {
 		res.Error = "no recognizable signing keys in JWKS"
 	}
 }
@@ -167,6 +176,9 @@ func formatJWKLabel(k jwkEntry) string {
 			return fmt.Sprintf("%s (%s)", alg, kty)
 		}
 		return alg
+	}
+	if k.Alg == "" && kty != "" {
+		return strings.TrimSuffix(kty+"/"+crv, "/") + " (alg omitted)"
 	}
 	if kty != "" && crv != "" {
 		return fmt.Sprintf("%s/%s", kty, crv)

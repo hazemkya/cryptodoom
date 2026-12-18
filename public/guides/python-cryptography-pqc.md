@@ -1,11 +1,11 @@
 # Guide: Python `cryptography` (v48–v51+) & TLS Post-Quantum Migration
 
-> **[Saudi NCA](/guides/nca.md)** — Assess both OpenSSL backends. The sample software keys and browser fallbacks do not establish Advanced protection.
-
 Standards referenced:
 - **NIST FIPS 203** (`ML-KEM-768` / `ML-KEM-1024`)
 - **NIST FIPS 204** (`ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`)
 - **IETF RFC 10024** (`X25519MLKEM768` over OpenSSL 3.5+ / 4.x in `ssl`)
+
+[Saudi NCA requirements](/guides/nca.md) · Assess both OpenSSL backends. The sample software keys and browser fallbacks do not establish Advanced protection.
 
 ## 1. Confirm `cryptography` Version & Linked OpenSSL 3.5+ / 4.x Backend
 
@@ -51,7 +51,7 @@ AAD = b"v1:mlkem768"
 def aead(secret):
     key = HKDF(
         algorithm=hashes.SHA256(), length=32, salt=None,
-        info=b"cryptodoom-envelope-v1",
+        info=b"cryptodoom-envelope-v1",  # Replace with your protocol and version.
     ).derive(secret)
     return AESGCM(key)
 
@@ -70,11 +70,11 @@ ciphertext, nonce, encrypted = encrypt(priv.public_key(), b"example")
 plaintext = decrypt(priv, ciphertext, nonce, encrypted)
 ```
 
-For CNSA 2.0 (Category 5), use `mlkem.MLKEM1024PrivateKey` with `hashes.SHA384()`. For hybrid envelopes combining `ML-KEM-768` + `X25519`, follow `/guides/envelope-hybrid-kem.md` (NIST SP 800-227 / X-Wing / HPKE).
+For CNSA 2.0 (Category 5), use `mlkem.MLKEM1024PrivateKey` with `hashes.SHA384()`. For hybrid envelopes combining `ML-KEM-768` + `X25519`, follow the [hybrid envelope guide](/guides/envelope-hybrid-kem.md) (NIST SP 800-227 / X-Wing / HPKE).
 
 ## 4. FIPS 204 ML-DSA & X.509 Certificates (`cryptography.hazmat.primitives.asymmetric.mldsa`)
 
-*(Version gating: raw `ML-DSA` signing/verification landed in `cryptography` **v48.0+** for the standard OpenSSL-backed wheels (v47.0 for AWS-LC/BoringSSL builds), X.509 ML-DSA certificate signing/loading requires **v49.0+**, default `x509.verification` acceptance requires **v50.0+**, and OpenSSH `ssh-mldsa44-ed25519` serialization requires **v51.0+**.)*
+Raw `ML-DSA` signing/verification landed in `cryptography` **v48.0+** for the standard OpenSSL-backed wheels (v47.0 for AWS-LC/BoringSSL builds), X.509 ML-DSA certificate signing/loading requires **v49.0+**, default `x509.verification` acceptance requires **v50.0+**, and OpenSSH `ssh-mldsa44-ed25519` serialization requires **v51.0+**.
 
 ```python
 from cryptography.hazmat.primitives.asymmetric import mldsa
