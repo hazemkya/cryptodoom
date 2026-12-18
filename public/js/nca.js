@@ -1,14 +1,20 @@
 // @ts-check
+import { evidenceMarkdown } from "./evidence.js";
 // Worker responses and browser downloads share the same immutable report view.
 /** @typedef {import("../../worker/types.ts").ProbeReport} ProbeReport */
 /** @typedef {import("../../worker/nca.ts").NCAAssessment} NCAAssessment */
 
-// Invalidate stored evidence and policy results without resetting per-target counters.
+/** General readiness is independent of NCA rule revisions.
+ * @param {ProbeReport} r */
+export function isCurrentObservation(r) {
+  return r?.schema_version === "1.2" && !!r.breakdown?.traffic_encryption && !!r.breakdown.certificate_chain;
+}
+
 /** @param {ProbeReport} r
  * @returns {r is ProbeReport & { nca: NCAAssessment }} */
 export function isCurrentReport(r) {
   const a = r.nca;
-  if (r.schema_version !== "1.1" || a?.edition !== "NCS-2:2026" || a.revision !== 3
+  if (!isCurrentObservation(r) || a?.edition !== "NCS-2:2026" || a.revision !== 5
     || !r.compliance_profiles?.nca_moderate || !r.compliance_profiles.nca_advanced
     || !Array.isArray(a.checks) || !a.checks.length || !Array.isArray(a.groups)) return false;
   // A broken index could hide a failed observation in every rendered view.
@@ -40,13 +46,20 @@ export const staleAssessment = "The current NCA assessment is unavailable. Retry
 /** @param {ProbeReport} r
  * @param {"moderate"|"advanced"|"both"} [target] */
 export function reportView(r, target) {
-  if (!target) return r;
+  if (!target) {
+    const { nca, compliance_profiles, ...report } = r;
+    const { nca_moderate, nca_advanced, ...profiles } = compliance_profiles ?? {};
+    return { ...report, compliance_profiles: profiles };
+  }
   if (!isCurrentReport(r)) return undefined;
   const { schema_version, host, port, mode = "web", checked_at, nca } = r;
   const { nca_moderate, nca_advanced } = r.compliance_profiles;
   return {
     schema_version, host, port, mode, checked_at, nca_target: target,
     compliance_profiles: { nca_moderate, nca_advanced }, nca,
+    ...(mode === "ssh" ? {} : { tls: r.tls, certificates: r.certificates }),
+    ssh: r.ssh,
+    openssl_verify_commands: r.openssl_verify_commands?.slice(0, 1),
   };
 }
 
@@ -81,7 +94,7 @@ export function ncaMarkdown(r) {
   const lines = [
     `# Saudi NCA ${r.nca.edition} · ${r.mode.toUpperCase()} ${host}:${r.port}`,
     "",
-    `Checked ${r.checked_at} · Policy revision ${r.nca.revision}`,
+    `Checked ${r.checked_at} · Checker rules v${r.nca.revision}`,
     "",
     r.nca.scope,
     "",
@@ -96,6 +109,10 @@ export function ncaMarkdown(r) {
       lines.push(`- **§${check.clause} · ${check.item}** — ${states.join(" · ")} — \`${observed}\``);
     }
     lines.push("", ...actions, "");
+  }
+  lines.push(...evidenceMarkdown(r), "");
+  if (r.openssl_verify_commands?.length) {
+    lines.push("## Verify the default connection", "", "```sh", ...r.openssl_verify_commands, "```", "");
   }
   return [...lines, "[NCA guide and owner checklist](https://cryptodoom.hazem.sa/guides/nca.md)", ""].join("\n");
 }

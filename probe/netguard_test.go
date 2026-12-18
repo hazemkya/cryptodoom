@@ -6,12 +6,26 @@ import (
 	"testing"
 )
 
+func TestInternationalDomain(t *testing.T) {
+	const arabic = "مثال.السعودية"
+	const ascii = "xn--mgbh0fb.xn--mgberp4a5d4ar"
+	if host, err := CleanHostname(arabic, false); err != nil || host != ascii {
+		t.Fatal(host, err)
+	}
+	if host, _, err := CleanSSHTarget(arabic, 22, false); err != nil || host != ascii {
+		t.Fatal(host, err)
+	}
+	if _, err := CleanHostname("مثال。internal", false); err == nil {
+		t.Fatal("reserved suffix accepted")
+	}
+}
+
 func TestCleanHostnamePublic(t *testing.T) {
 	valid := map[string]string{
 		"cloudflare.com":                     "cloudflare.com",
 		"  HTTPS://Example.COM:443/path?a=1": "example.com",
 		"user@sub.domain.co.uk.":             "sub.domain.co.uk",
-		"a@b@cryptodoom.hazem.sa:8443":       "cryptodoom.hazem.sa",
+		"a@b@cryptodoom.hazem.sa:443":        "cryptodoom.hazem.sa",
 		"payments.northstar-example.test.":   "payments.northstar-example.test",
 	}
 	for input, want := range valid {
@@ -28,6 +42,8 @@ func TestCleanHostnamePublic(t *testing.T) {
 	invalid := []string{
 		"",
 		"   ",
+		"https://example.com:8443/path",
+		"example.com:0",
 		"localhost",
 		"api.localhost",
 		"printer.local",
@@ -54,6 +70,13 @@ func TestCleanHostnamePublic(t *testing.T) {
 		if !errors.Is(err, ErrInvalidHost) && !errors.Is(err, ErrBlockedTarget) {
 			t.Errorf("CleanHostname(%q, false) error %v is neither ErrInvalidHost nor ErrBlockedTarget", input, err)
 		}
+	}
+}
+
+func TestHostedWebPortIsNeverRewritten(t *testing.T) {
+	_, err := Check(t.Context(), Request{Host: "example.test", Port: 8443})
+	if !errors.Is(err, ErrInvalidHost) {
+		t.Fatalf("custom port should fail validation: %v", err)
 	}
 }
 

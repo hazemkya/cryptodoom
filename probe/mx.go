@@ -166,7 +166,7 @@ func probeSingleMX(ctx context.Context, dialer *net.Dialer, mxHost string, pref 
 		hr.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
 		hr.NegotiatedGroup = curveName(state.CurveID)
 		hr.IsPQHybrid = isPQHybridCurve(state.CurveID)
-		certAudit := auditCertificateChain(state.PeerCertificates, mxHost, now)
+		certAudit := auditCertificateChain(state.PeerCertificates, mxHost, now, nil)
 		hr.HasP256CA = certAudit.HasP256CA
 	}
 	_ = client.Quit()

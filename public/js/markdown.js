@@ -1,18 +1,22 @@
-import { ncaMarkdown } from "../public/js/nca.js";
-import type { ReportView } from "./nca.ts";
-import type { ProbeReport } from "./types.ts";
+// @ts-check
+import { evidenceMarkdown } from "./evidence.js";
+import { ncaMarkdown } from "./nca.js";
+/** @typedef {import("../../worker/types.ts").ProbeReport} ProbeReport */
 
-function cleanInline(s: string | undefined, maxLen = 240): string {
+/** @param {string | undefined} s */
+function cleanInline(s, maxLen = 240) {
   if (!s) return "";
   return s.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim().slice(0, maxLen);
 }
 
-function tlsAlgorithms(handshake: ProbeReport["tls"]["classical_tls12"]) {
+/** @param {ProbeReport["tls"]["classical_tls12"]} handshake */
+function tlsAlgorithms(handshake) {
   return handshake ? ` (${cleanInline(handshake.negotiated_group, 48)}, ${cleanInline(handshake.cipher_suite, 80)})` : "";
 }
 
-/** The HTTP API and MCP share this summary, including how they represent missing observations. */
-export function formatReportMarkdown(r: ReportView): string {
+/** The API, MCP and browser downloads render the same observation.
+ * @param {import("../../worker/nca.ts").ReportView} r */
+export function formatReportMarkdown(r) {
   if ("nca_target" in r) return ncaMarkdown(r);
   const ssh = r.mode === "ssh";
   const host = cleanInline(r.host, 253);
@@ -27,18 +31,26 @@ export function formatReportMarkdown(r: ReportView): string {
     `- **Checked at:** ${cleanInline(r.checked_at, 40)} (${r.duration_ms} ms)`,
   ];
 
-  if (r.grade) {
+  if (ssh ? r.ssh?.negotiated_kex : r.tls.reachable) {
     const { traffic_encryption, certificate_chain } = r.breakdown;
-    for (const [part, label] of [
+    for (const [part, label] of /** @type {const} */ ([
       [traffic_encryption, ssh ? "Key exchange" : "Traffic encryption"],
       [certificate_chain, ssh ? "Host keys and hygiene" : "Certificate chain"],
-    ] as const) {
-      lines.push(`- **${cleanInline(part.label, 40) || label}:** ${part.score} / ${part.max}. ${cleanInline(part.detail, 320)}`);
+    ])) {
+      const points = r.grade ? `${part.score} / ${part.max}. ` : "";
+      if (points || part.detail) lines.push(`- **${cleanInline(part.label, 40) || label}:** ${points}${cleanInline(part.detail, 320)}`);
     }
   }
 
   if (!ssh) appendWebSummary(lines, r);
   if (ssh || r.ssh?.checked) appendSSHSummary(lines, r.ssh, ssh ? r.port : 22);
+
+  lines.push(...evidenceMarkdown(r));
+  const profiles = Object.entries(r.compliance_profiles ?? {}).filter(([key]) => !key.startsWith("nca_"));
+  if (profiles.length) {
+    lines.push("", "## Compliance profiles", "");
+    for (const [key, profile] of profiles) lines.push(`- **${key}** — ${profile.status.replaceAll("_", " ")}. ${profile.summary}`);
+  }
 
   if (r.findings?.length) {
     lines.push("", "## Findings", "");
@@ -48,7 +60,7 @@ export function formatReportMarkdown(r: ReportView): string {
   }
 
   if (r.openssl_verify_commands?.length) {
-    lines.push("", `## Independent ${ssh ? "OpenSSH 10.0+" : "OpenSSL 3.5+"} Verification`, "", "```sh", ...r.openssl_verify_commands.map((cmd) => cleanInline(cmd, 240)), "```");
+    lines.push("", `## Independent ${ssh ? "OpenSSH 10.0+" : "OpenSSL 3.5+"} Verification`, "", "```sh", ...r.openssl_verify_commands.map((cmd) => cleanInline(cmd, 768)), "```");
   }
 
   const guide = ssh ? " and https://cryptodoom.hazem.sa/guides/ssh-openssh-and-libs-pqc.md" : "";
@@ -56,7 +68,7 @@ export function formatReportMarkdown(r: ReportView): string {
     "",
     "## Recommended Agent Action",
     "",
-    `Read https://cryptodoom.hazem.sa/llms.txt${guide}, then ${cleanInline(r.fix_goal, 300)} on ${target}.`,
+    `Read https://cryptodoom.hazem.sa/llms.txt${guide}, then ${cleanInline(r.fix_goal, 1600)} on ${target}.`,
     "",
     "For Saudi NCS-2:2026 use `nca=moderate`, `nca=advanced` or `nca=both`.",
     "",
@@ -64,10 +76,12 @@ export function formatReportMarkdown(r: ReportView): string {
   return lines.join("\n");
 }
 
-function appendWebSummary(lines: string[], r: ProbeReport) {
+/** @param {string[]} lines @param {ProbeReport} r */
+function appendWebSummary(lines, r) {
   const tls = r.tls;
   const timedOut = new Set(tls.inconclusive_checks ?? []);
-  const state = (id: string, yes: boolean, yesText: string, noText: string) =>
+  /** @param {string} id @param {boolean} yes @param {string} yesText @param {string} noText */
+  const state = (id, yes, yesText, noText) =>
     timedOut.has(id) ? "UNKNOWN (timed out)" : yes ? yesText : noText;
 
   lines.push("", "## TLS & Protocol Summary", "");
@@ -77,10 +91,10 @@ function appendWebSummary(lines: string[], r: ProbeReport) {
     lines.push(
       `- **Protocol / Cipher:** ${cleanInline(tls.protocol, 32) || "unknown"} / ${cleanInline(tls.cipher_suite, 80) || "n/a"}`,
       `- **${tls.used_classical_fallback ? "Fallback group (default failed)" : "Negotiated group"}:** ${cleanInline(tls.negotiated_group, 48) || "none"} ${tls.negotiated_group_id ? `(${cleanInline(tls.negotiated_group_id, 16)})` : ""}`.trim(),
-      `- **Classical TLS 1.3 fallback:** ${state("classical_tls13_fallback", tls.classical_tls13_fallback_ok, "OK" + tlsAlgorithms(tls.classical_tls13_fallback), "FAILED")}`,
-      `- **Legacy hygiene:** TLS 1.0=${state("tls10", tls.tls10_accepted, "ACCEPTED", "off")}, TLS 1.1=${state("tls11", tls.tls11_accepted, "ACCEPTED", "off")}, Static RSA=${state("static_rsa", tls.static_rsa_accepted, "ACCEPTED", "off")}, Middlebox MTU drop=${state("pq_clienthello_drop", tls.middlebox_mtu_drop, "DETECTED", "no")}`,
+      `- **Classical TLS 1.3 fallback:** ${tls.protocol === "TLSv1.2" && !tls.classical_tls13_fallback_ok && !timedOut.has("classical_tls13_fallback") ? "N/A (TLS 1.2 negotiated)" : state("classical_tls13_fallback", tls.classical_tls13_fallback_ok, "OK" + tlsAlgorithms(tls.classical_tls13_fallback), "FAILED")}`,
+      `- **Legacy hygiene:** TLS 1.0=${state("tls10", tls.tls10_accepted, "ACCEPTED", "off")}, TLS 1.1=${state("tls11", tls.tls11_accepted, "ACCEPTED", "off")}, Static RSA=${state("static_rsa", tls.static_rsa_accepted, "ACCEPTED", "off")}, Large ClientHello failure=${state("pq_clienthello_drop", tls.middlebox_mtu_drop, "observed (cause unconfirmed)", "not observed")}`,
     );
-    if (tls.classical_tls12 && !timedOut.has("classical_tls12")) {
+    if (tls.protocol !== "TLSv1.2" && tls.classical_tls12 && !timedOut.has("classical_tls12")) {
       lines.push(`- **Classical TLS 1.2:** Accepted${tlsAlgorithms(tls.classical_tls12)}`);
     }
   }
@@ -99,21 +113,23 @@ function appendWebSummary(lines: string[], r: ProbeReport) {
       ? `- **HTTP/3 (QUIC):** ${http3.error ? "default unconfirmed, fallback " : ""}group=${cleanInline(http3.negotiated_group, 48) || "none"}, pq=${http3.is_pq_hybrid}, classical_fallback=${fallback}`
       : "- **HTTP/3 (QUIC):** Handshake unconfirmed.");
   }
-  if (email_mx?.error) {
+  if (email_mx?.port_25_blocked) {
+    lines.push("- **Email MX:** Port 25 timed out. STARTTLS unconfirmed. Verify from a network with mail access.");
+  } else if (email_mx?.error) {
     lines.push("- **Email MX:** Lookup unconfirmed.");
   } else if (email_mx?.hosts?.length) {
     const summary = email_mx.hosts.map((h) => {
       const host = cleanInline(h.host, 120);
       if (h.error || !h.reachable) return `${host} (STARTTLS unconfirmed)`;
       if (!h.starttls) return `${host} (STARTTLS not offered)`;
-      return `${host} (STARTTLS=true, group=${cleanInline(h.negotiated_group, 48) || "none"}, pq=${h.is_pq_hybrid})`;
+      return `${host} (STARTTLS=true, group=${cleanInline(h.negotiated_group, 48) || "none"}, pq=${h.is_pq_hybrid}${h.has_p256_ca ? ", P-256 CA" : ""})`;
     });
     lines.push(`- **Email MX:** ${summary.join("; ")}${email_mx.mta_sts_found ? ` | MTA-STS: ${cleanInline(email_mx.mta_sts_mode, 20)}` : ""}`);
   }
-  if (oidc?.error || (oidc?.discovered && !oidc.key_algorithms?.length)) {
+  if ((oidc?.error || oidc?.discovered) && !oidc.key_algorithms?.length) {
     lines.push("- **OIDC / JWKS:** Signing keys unconfirmed.");
   } else if (oidc?.discovered) {
-    lines.push(`- **OIDC / JWKS:** ${cleanInline(oidc.jwks_uri)} | pq_jwk=${oidc.has_pq_jwk} | algorithms=${oidc.key_algorithms?.map((a) => cleanInline(a, 60)).join(", ")}`);
+    lines.push(`- **OIDC / JWKS:** ${cleanInline(oidc.jwks_uri)} | pq_jwk=${oidc.has_pq_jwk ? "true" : oidc.unconfirmed_keys ? "unconfirmed" : "false"} | algorithms=${oidc.key_algorithms?.map((a) => cleanInline(a, 60)).join(", ")}${oidc.unconfirmed_keys ? " · unconfirmed keys: " + oidc.unconfirmed_keys : ""}`);
   }
   if (dnssec?.checked) {
     lines.push(dnssec.error
@@ -122,7 +138,8 @@ function appendWebSummary(lines: string[], r: ProbeReport) {
   }
 }
 
-function appendSSHSummary(lines: string[], s: ProbeReport["ssh"], port: number) {
+/** @param {string[]} lines @param {ProbeReport["ssh"]} s @param {number} port */
+function appendSSHSummary(lines, s, port) {
   lines.push(
     "",
     `## SSH Handshake Summary (port ${port})`,
@@ -142,12 +159,6 @@ function appendSSHSummary(lines: string[], s: ProbeReport["ssh"], port: number) 
     lines.push("- **SSH:** No completed key exchange. Host key and fallback are unconfirmed.");
   }
 
-  if (s?.advertised_kex?.length) {
-    lines.push(`- **Advertised KEX:** ${s.advertised_kex.map((a) => cleanInline(a, 64)).join(", ")}`);
-  }
-  if (s?.advertised_host_keys?.length) {
-    lines.push(`- **Advertised host keys:** ${s.advertised_host_keys.map((a) => cleanInline(a, 64)).join(", ")}`);
-  }
   if (s?.weak_algorithms?.length) {
     lines.push(`- **Weak algorithms:** ${s.weak_algorithms.map((a) => cleanInline(a, 64)).join(", ")}`);
   }

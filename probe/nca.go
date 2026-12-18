@@ -57,12 +57,15 @@ func (a *NCAAssessment) add(owner, issue string, check NCACheck) {
 }
 
 func assessNCA(r *Report) {
-	a := &NCAAssessment{Edition: "NCS-2:2026", Revision: 3,
+	a := &NCAAssessment{Edition: "NCS-2:2026", Revision: 5,
 		Scope: "Sampled connections only. Confirm the target level, enabled options and private controls with the owner. No certification."}
 	if r.Mode != "ssh" {
 		a.Scope += " Up to four TLS addresses, two mail hosts and advertised HTTP/3. Certificate paths for the primary TLS connection can include roots from the checker's trust store. Verify the origin separately."
 		if r.TLS.EdgeProvider != "" {
 			a.Scope += " " + r.TLS.EdgeProvider + " detected on primary HTTPS. Confirm the operator for each endpoint."
+		}
+		if r.Scope != "" {
+			a.Scope += " " + r.Scope
 		}
 		a.web(r)
 	}
@@ -156,7 +159,7 @@ func (a *NCAAssessment) web(r *Report) {
 		if f := t.ClassicalTLS13Fallback; f != nil && !t.UsedClassicalFallback {
 			a.connection(owner, "TLS 1.3 fallback", "TLSv1.3", f.CipherSuite, f.NegotiatedGroup)
 		}
-		if f := t.ClassicalTLS12; f != nil && !(t.UsedClassicalFallback && t.Protocol == "TLSv1.2") {
+		if f := t.ClassicalTLS12; f != nil && t.Protocol != "TLSv1.2" {
 			a.connection(owner, "TLS 1.2 fallback", "TLSv1.2", f.CipherSuite, f.NegotiatedGroup)
 		}
 		a.add(owner, "", NCACheck{"Downgrade protection", "4-3-2", "Effective policy unavailable", missing, missing, "Verify every enabled version and suite, downgrade controls and HSTS where applicable."})
@@ -184,7 +187,13 @@ func (a *NCAAssessment) web(r *Report) {
 	}
 	if mx := r.EmailMX; mx != nil && len(mx.Hosts) > 0 {
 		for _, h := range mx.Hosts {
-			a.connection("Mail operator", "MX "+h.Host, h.Protocol, h.CipherSuite, h.NegotiatedGroup)
+			if mx.Port25Blocked && !h.Reachable {
+				a.add("Mail operator", "TLS availability", NCACheck{"MX " + h.Host, "4-3", "Port 25 timed out", unknown, unknown, "Confirm STARTTLS locally from a network with mail access."})
+			} else if h.Reachable && h.Error == "" && !h.STARTTLS && h.Protocol == "" {
+				a.add("Mail operator", "TLS availability", NCACheck{"MX " + h.Host, "4-1, 4-3", "STARTTLS not offered", review, review, "Confirm the required protection for this mail route and how it is enforced."})
+			} else {
+				a.connection("Mail operator", "MX "+h.Host, h.Protocol, h.CipherSuite, h.NegotiatedGroup)
+			}
 			if h.HasP256CA {
 				a.add("Mail operator", "Mail CA keys", NCACheck{"MX " + h.Host + " CA", "5-1", "P-256", fail, fail, "Obtain a chain using listed CA keys and verify all issuer signatures."})
 			}
@@ -198,18 +207,20 @@ func (a *NCAAssessment) web(r *Report) {
 		skipped = append(skipped, "SSH")
 	}
 	if d := r.DNSSEC; d != nil && d.Checked {
-		state := review
+		state, observed := review, "DNSKEY: "+nonEmpty(strings.Join(d.Algorithms, ", "), "unconfirmed")
 		if d.Error != "" {
 			state = unknown
+		} else if !d.Signed {
+			observed = "No DNSKEY or DS observed"
 		}
-		a.add("DNS operator", "", NCACheck{"DNSSEC", "4-4", "DNSKEY: " + nonEmpty(strings.Join(d.Algorithms, ", "), "unconfirmed"), state, state,
+		a.add("DNS operator", "", NCACheck{"DNSSEC", "4-4", observed, state, state,
 			"Verify actual zone signatures (P-384/SHA-384 or Ed448), message authentication and §4-1. DNSKEY and DS alone cannot prove use."})
 	} else {
 		skipped = append(skipped, "DNSSEC")
 	}
 	if o := r.OIDC; o != nil && (o.Discovered || o.Error != "") {
 		state := review
-		if o.Error != "" || len(o.KeyAlgorithms) == 0 {
+		if o.Error != "" || o.UnconfirmedKeys > 0 || len(o.KeyAlgorithms) == 0 {
 			state = unknown
 		}
 		a.add("Identity provider", "", NCACheck{"OIDC", "3-8, 4-1", "JWKS: " + nonEmpty(strings.Join(o.KeyAlgorithms, ", "), "unconfirmed"), state, state, "Verify actual token signatures, validation and rotation locally. Published keys alone are insufficient."})
@@ -284,11 +295,17 @@ func tlsSuite(version, suite string) (string, string) {
 }
 
 func (a *NCAAssessment) ssh(s *SSHResult) {
+	if s != nil {
+		if options := slices.Concat(s.WeakAlgorithms, s.LegacyExperimentalDrafts); len(options) > 0 {
+			a.add("SSH operator", "", NCACheck{"Advertised SSH options outside the lists", "4-5-2, 4-5-3", strings.Join(options, ", "), fail, fail,
+				"Remove unlisted options from the effective configuration. This check covers the advertised list only."})
+		}
+	}
 	if s == nil || s.NegotiatedKEX == "" {
 		a.add("SSH operator", "", NCACheck{"SSH", "4-5", "No completed key exchange", unknown, unknown, "Obtain the negotiated algorithms and effective configuration."})
 		return
 	}
-	a.add("SSH operator", "", NCACheck{"SSH version", "4-5-1", "SSH-2 handshake", pass, pass, "Allow only SSH-2."})
+	a.add("SSH operator", "", NCACheck{"SSH version", "4-5-1", "SSH-2 observed", review, review, "Confirm the effective configuration allows only SSH-2."})
 	a.sshAlgorithms("SSH", SSHAlgorithms{s.NegotiatedKEX, s.HostKeyAlgorithm, s.ReadCipher, s.WriteCipher})
 	if s.ClassicalFallback != nil {
 		a.sshAlgorithms("SSH fallback", *s.ClassicalFallback)

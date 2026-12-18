@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { formatReportMarkdown } from "./markdown.ts";
+import { formatReportMarkdown } from "../public/js/markdown.js";
 import { ncaOption, reportView, staleAssessment } from "./nca.ts";
 import type { Env, ProbeReport } from "./types.ts";
 import { normalizeGuidePath, validatePublicHost, validatePublicSSHTarget } from "./validation.ts";
@@ -10,14 +10,14 @@ const refreshOption = z.boolean().optional().default(false)
   .describe("Bypass the shared cache and run a fresh check. Results are cached for five minutes, or 60 seconds for incomplete TLS or SSH handshakes.");
 
 export interface CheckRunner {
-  (opts: { host: string; includeSSH: boolean; refresh: boolean }): Promise<
+  (opts: { host: string; includeSSH: boolean; refresh: boolean; needsNCA: boolean }): Promise<
     | { ok: true; report: ProbeReport; cached: boolean }
     | { ok: false; status: number; detail: string }
   >;
 }
 
 export interface SSHCheckRunner {
-  (opts: { host: string; port: number; refresh: boolean }): Promise<
+  (opts: { host: string; port: number; refresh: boolean; needsNCA: boolean }): Promise<
     | { ok: true; report: ProbeReport; cached: boolean }
     | { ok: false; status: number; detail: string }
   >;
@@ -29,7 +29,7 @@ function toolOutput(report: ProbeReport, target: z.infer<typeof ncaOption>) {
   return {
     content: [
       { type: "text" as const, text: formatReportMarkdown(view) },
-      { type: "text" as const, text: JSON.stringify(view, null, 2) },
+      { type: "text" as const, text: JSON.stringify(view) },
     ],
   };
 }
@@ -53,7 +53,8 @@ export function buildMcpHandler(
           description:
             "Check a public domain's post-quantum cryptography readiness (TLS 1.3 ML-KEM hybrids, classical fallback, TLS 1.0/1.1 & static RSA hygiene, certificate chain & Chrome/Edge 15 March 2027 P-256 CA cutoff, HTTP/3 QUIC, Email MX STARTTLS, OIDC/JWKS, DNSSEC, and optional port-22 SSH KEX).",
           inputSchema: z.object({
-            host: z.string().describe("Public DNS hostname to check (for example cloudflare.com)."),
+            host: z.string().describe("Public DNS hostname for HTTPS on port 443 (for example cloudflare.com)."),
+            port: z.union([z.number(), z.string()]).optional().describe("Only 443 is supported for hosted Web checks."),
             nca: ncaOption,
             include_ssh: z
               .boolean()
@@ -63,8 +64,8 @@ export function buildMcpHandler(
             refresh: refreshOption,
           }),
         },
-        async ({ host, include_ssh, refresh, nca }) => {
-          const valid = validatePublicHost(host);
+        async ({ host, port, include_ssh, refresh, nca }) => {
+          const valid = validatePublicHost(host, port);
           if (!valid.ok) {
             return {
               isError: true,
@@ -76,6 +77,7 @@ export function buildMcpHandler(
             host: valid.host,
             includeSSH: Boolean(include_ssh),
             refresh: Boolean(refresh),
+            needsNCA: !!nca,
           });
           if (!res.ok) {
             return {
@@ -120,6 +122,7 @@ export function buildMcpHandler(
               host: valid.host,
               port: valid.port,
               refresh: Boolean(refresh),
+            needsNCA: !!nca,
             });
             if (!res.ok) {
               return {

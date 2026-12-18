@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <meta name="description" content="">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020203">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="describedby" href="/llms.txt">
+  <link rel="alternate" type="text/markdown">
+  <style>html,body{background:#020203;color:#F4F1EA;margin:0}</style>
+  <link rel="stylesheet" href="/css/site.css?v=1.4">
+  <link rel="expect" href="#guide-head" blocking="render">
+  <link rel="preload" href="/assets/fonts/quicksand-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script type="module" src="/js/site.js?v=1.4"></script>
+  <link rel="modulepreload" href="/js/ossuary-gl.js">
+  <link rel="preload" href="/assets/skull-points.v1.bin" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)">
+  <noscript><style>.js-only{display:none!important}</style></noscript>
+  <script type="speculationrules">
+  {"prefetch":[{"urls":["/","/checker/","/guide/","/guide/go-tls-mlkem/"],"eagerness":"moderate"}]}
+  </script>
+</head>
+<body data-backdrop="receded" data-page="guide">
+  <div class="read-progress" aria-hidden="true"></div>
+
+  <div class="backdrop-stage" aria-hidden="true">
+    <noscript>
+      <img class="backdrop-still" src="/assets/skull-still.webp" alt="" width="1152" height="720" decoding="async">
+    </noscript>
+    <canvas class="backdrop-canvas"></canvas>
+    <div class="backdrop-scrim"></div>
+  </div>
+
+  <header class="corner-chrome">
+    <a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
+
+    <nav class="corner-left" aria-label="Primary">
+      <div class="nav-pill">
+        <a href="/" class="nav-brand">cryptodoom</a>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <a href="/checker/" class="nav-link">Checker</a>
+        <a href="/guide/" class="nav-link" aria-current="page">Guides</a>
+      </div>
+    </nav>
+
+    <div class="corner-right">
+      <button type="button" id="fix-it-trigger" class="fix-it-btn js-only" data-copy-text="">
+        <span class="fix-it-content fix-it-idle">
+          <span>Copy prompt</span>
+          <span class="fix-marks" aria-hidden="true">
+            <span class="visually-hidden"> for </span>
+            <img src="/assets/brands/claude.svg" alt="Claude," width="15" height="15">
+            <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="ChatGPT," width="24" height="24">
+            <span class="visually-hidden"> or </span>
+            <img src="/assets/brands/cursor-light.svg" alt="Cursor" width="15" height="15">
+          </span>
+          <span class="visually-hidden"> for your coding agent</span>
+          <svg class="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>
+        </span>
+        <span class="fix-it-content fix-it-feedback" aria-hidden="true">
+          <span data-copy-feedback>Copied</span>
+          <svg class="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3.2,8.4 6.5,11.6 13,4.8"/></svg>
+          <svg class="icon-fail" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg>
+        </span>
+      </button>
+      <span class="visually-hidden" role="status"></span>
+      <noscript>
+        <a href="/llms.txt" class="fix-it-btn">
+          <span class="fix-it-content fix-it-idle">
+            <span>Agent guide</span>
+            <span class="fix-marks">
+              <span class="visually-hidden"> for </span>
+              <img src="/assets/brands/claude.svg" alt="Claude," width="15" height="15">
+              <img class="mark-openai" src="/assets/brands/openai-black.svg" alt="ChatGPT," width="24" height="24">
+              <span class="visually-hidden"> or </span>
+              <img src="/assets/brands/cursor-light.svg" alt="Cursor" width="15" height="15">
+            </span>
+          </span>
+        </a>
+      </noscript>
+    </div>
+  </header>
+
+  <main>
+    <div class="shell shell-wide">
+      <section id="guide-head" class="page-head">
+        <h1 id="main-content" tabindex="-1"></h1>
+        <p class="page-lead"></p>
+        <div class="page-meta-row"><a>Raw Markdown</a></div>
+      </section>
+
+      <div class="guide-layout">
+        <article class="guide-article"></article>
+        <aside class="guide-toc" aria-label="On this page">
+          <p class="guide-toc-title">On this page</p>
+          <ol></ol>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell shell-wide footer-inner">
+      <span>cryptodoom · Cryptography, never cryptocurrency.</span>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/checker/">Checker</a>
+        <a href="/guide/" aria-current="page">Guides</a>
+        <a href="/llms.txt">llms.txt</a>
+        <button type="button" id="motion-toggle" class="footer-motion-toggle js-only">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><line x1="5.5" y1="3" x2="5.5" y2="13"/><line x1="10.5" y1="3" x2="10.5" y2="13"/></svg>
+          <span>Pause motion</span>
+        </button>
+        <noscript><span class="motion-static-note">Still view</span></noscript>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

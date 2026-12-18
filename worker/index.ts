@@ -1,13 +1,13 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { hasCompleteHandshake } from "../public/js/nca.js";
-import { formatReportMarkdown } from "./markdown.ts";
+import { formatReportMarkdown } from "../public/js/markdown.js";
 import { buildMcpHandler } from "./mcp.ts";
-import { isCurrentReport, ncaOption, reportView, staleAssessment } from "./nca.ts";
-import { COMPLETE_TTL_MS, coordinatorName, ProbeCoordinator, type ProbeJob, type ProbeOutcome } from "./probe-coordinator.ts";
+import { ncaOption, reportView, staleAssessment } from "./nca.ts";
+import { coordinatorName, ProbeCoordinator, type ProbeJob, type ProbeOutcome } from "./probe-coordinator.ts";
 import type { Env } from "./types.ts";
 import { type AppEnv, recordCheck, usageMiddleware } from "./usage.ts";
 import {
+  normalizeGuidePath,
   prefersMarkdown,
   problemResponse,
   rateLimitKey,
@@ -17,6 +17,7 @@ import {
 
 const postCheckSchema = z.object({
   host: z.string(),
+  port: z.union([z.number(), z.string()]).optional(),
   include_ssh: z.boolean().optional(),
   ssh: z.boolean().optional(),
   refresh: z.boolean().optional(),
@@ -49,7 +50,7 @@ app.use("*", async (c, next) => {
 app.onError((err, c) => {
   console.error(JSON.stringify({ event: "unhandled_error", path: new URL(c.req.url).pathname, error: err.stack ?? String(err) }));
   if (new URL(c.req.url).pathname.startsWith("/api/")) {
-    return problemResponse(500, "internal-error", "Internal Server Error", err.message || "Unexpected error.");
+    return problemResponse(500, "internal-error", "Internal Server Error", "The request could not be completed. Retry in a few seconds.");
   }
   return new Response("Internal Server Error", { status: 500 });
 });
@@ -99,7 +100,7 @@ async function coordinate(env: Env, clientIP: string, job: ProbeJob, refresh: bo
   const coordinator = env.PROBE_COORDINATOR.getByName(coordinatorName(job));
 
   if (!refresh) {
-    const hit = await coordinator.cached(job.mode === "web" && job.includeSSH);
+    const hit = await coordinator.cached(job.mode === "web" && job.includeSSH, job.needsNCA);
     if (hit) return { ok: true, report: hit, cached: true };
   }
 
@@ -136,7 +137,8 @@ async function respondToCheck(
     return problemResponse(400, "invalid-nca", "Invalid NCA level", "Choose moderate, advanced or both.");
   }
 
-  const result = await executeProbe(c, job, refresh);
+  const combined = !target.data && c.req.query("view") === "full";
+  const result = await executeProbe(c, { ...job, needsNCA: combined || !!target.data }, refresh);
   if (!result.ok) {
     return problemResponse(
       result.status,
@@ -148,37 +150,30 @@ async function respondToCheck(
   }
 
   const { report, cached } = result;
-  const view = reportView(report, target.data);
+  // The interactive checker requests the combined observation for instant profile changes.
+  const view = combined ? report : reportView(report, target.data);
   if (!view) return problemResponse(503, "nca-unavailable", "Assessment unavailable", staleAssessment, { "Retry-After": "5" });
 
-  // POST bodies are not part of an HTTP cache key. Share the coordinator's evidence only.
-  const cacheable = c.req.method === "GET" && !refresh && isCurrentReport(report)
-    && hasCompleteHandshake(report, job.mode === "web" && job.includeSSH);
-  const md = format === "md" || format === "markdown" || prefersMarkdown(c.req.header("Accept") ?? null);
+  // The coordinator owns freshness. A second HTTP cache can outlive a re-scan.
+  format ??= c.req.query("format")?.toLowerCase();
+  const md = format === "md" || format === "markdown"
+    || (format !== "json" && prefersMarkdown(c.req.header("Accept") ?? null, "application/json"));
   return new Response(md ? formatReportMarkdown(view) : JSON.stringify(view), {
     headers: {
       "Content-Type": md ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8",
-      "Cache-Control": cacheable ? `public, max-age=${COMPLETE_TTL_MS / 1000}` : "no-store",
+      "Cache-Control": "no-store",
       "X-Cryptodoom-Cache": cached ? "HIT" : "MISS",
       Vary: "Accept",
     },
   });
 }
 
-async function handleCheckRequest(
-  c: Context<AppEnv>,
-  rawHost: string | undefined,
-  includeSSH: boolean,
-  refresh: boolean,
-  formatParam: string | undefined,
-  nca?: string,
-): Promise<Response> {
-  const valid = validatePublicHost(rawHost);
-  if (!valid.ok) {
-    return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
-  }
+async function handleCheckRequest(c: Context<AppEnv>, input: z.infer<typeof postCheckSchema>) {
+  const valid = validatePublicHost(input.host, input.port, ...(c.req.queries("port") ?? []));
+  if (!valid.ok) return problemResponse(valid.status, valid.slug, valid.title, valid.detail);
 
-  return respondToCheck(c, { mode: "web", host: valid.host, includeSSH }, refresh, formatParam, nca);
+  const includeSSH = Boolean(input.include_ssh ?? input.ssh);
+  return respondToCheck(c, { mode: "web", host: valid.host, includeSSH }, !!input.refresh, input.format, input.nca);
 }
 
 async function handleSSHRequest(
@@ -200,13 +195,11 @@ async function handleSSHRequest(
 // GET & POST /api/v1/check (+ /api/check alias)
 for (const path of ["/api/v1/check", "/api/check"]) {
   app.get(path, async (c) => {
-    const rawHost = c.req.query("host");
-    const sshParam = (c.req.query("ssh") ?? c.req.query("include_ssh") ?? "").toLowerCase();
-    const includeSSH = sshParam === "1" || sshParam === "true";
-    const refreshParam = (c.req.query("refresh") ?? "").toLowerCase();
-    const refresh = refreshParam === "1" || refreshParam === "true";
-    const format = c.req.query("format")?.toLowerCase();
-    return handleCheckRequest(c, rawHost, includeSSH, refresh, format);
+    return handleCheckRequest(c, {
+      host: c.req.query("host") ?? "",
+      ssh: /^(1|true)$/i.test(c.req.query("ssh") ?? c.req.query("include_ssh") ?? ""),
+      refresh: /^(1|true)$/i.test(c.req.query("refresh") ?? ""),
+    });
   });
 
   app.post(path, async (c) => {
@@ -225,15 +218,7 @@ for (const path of ["/api/v1/check", "/api/check"]) {
         'Expected JSON object {"host": string, "include_ssh"?: boolean, "refresh"?: boolean, "format"?: "json"|"md", "nca"?: "moderate"|"advanced"|"both"}.',
       );
     }
-    const body = parsed.data;
-    return handleCheckRequest(
-      c,
-      body.host,
-      Boolean(body.include_ssh ?? body.ssh),
-      Boolean(body.refresh),
-      body.format,
-      body.nca,
-    );
+    return handleCheckRequest(c, parsed.data);
   });
 
   app.all(path, () =>
@@ -322,33 +307,29 @@ app.all("/mcp", async (c) => {
 });
 
 // Agent-friendly Markdown content negotiation on HTML pages.
-const MARKDOWN_ROUTES: Record<string, string> = {
-  "/": "/llms.txt",
-  "/guide": "/guides/index.txt",
-  "/guide/": "/guides/index.txt",
-  "/guide/go-tls-mlkem": "/guides/go-tls-mlkem.md",
-  "/guide/go-tls-mlkem/": "/guides/go-tls-mlkem.md",
-};
+function markdownPath(path: string) {
+  if (path === "/") return "/llms.txt";
+  if (path === "/guide" || path === "/guide/") return "/guides/index.txt";
+  const slug = path.match(/^\/guide\/([a-z0-9-]+)\/?$/)?.[1];
+  return slug && `/guides/${slug}.md`;
+}
 
 app.get("*", async (c) => {
   const url = new URL(c.req.url);
-  const mdPath = MARKDOWN_ROUTES[url.pathname];
-  if (mdPath && prefersMarkdown(c.req.raw.headers.get("Accept"))) {
-    const asset = await c.env.ASSETS.fetch(new Request(`${url.origin}${mdPath}`));
-    if (asset.ok) {
-      const headers = new Headers(asset.headers);
-      headers.set("Content-Type", "text/markdown; charset=utf-8");
-      headers.set("Vary", "Accept");
-      return new Response(asset.body, { status: 200, headers });
-    }
+  const alternate = markdownPath(url.pathname);
+  const markdown = alternate && prefersMarkdown(c.req.raw.headers.get("Accept"));
+  const request = markdown ? new Request(url.origin + alternate, c.req.raw) : c.req.raw;
+  const res = await c.env.ASSETS.fetch(request);
+  const raw = normalizeGuidePath(url.pathname);
+  if (!alternate && !raw) return res;
+
+  const headers = new Headers(res.headers);
+  if (alternate) headers.append("Vary", "Accept");
+  if (res.ok && (markdown || raw) && !headers.get("Content-Type")?.startsWith("text/html")) {
+    const type = markdown || raw?.endsWith(".md") ? "text/markdown" : "text/plain";
+    headers.set("Content-Type", type + "; charset=utf-8");
   }
-  const res = await c.env.ASSETS.fetch(c.req.raw);
-  if (mdPath) {
-    const headers = new Headers(res.headers);
-    headers.append("Vary", "Accept");
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
-  }
-  return res;
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 });
 
 export { ProbeCoordinator };

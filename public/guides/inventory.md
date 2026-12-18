@@ -1,7 +1,5 @@
 # Cryptographic Inventory Procedure
 
-> **[Saudi NCA](/guides/nca.md)** — Record the system owner, purpose, data sensitivity, trust boundaries and mandated level per data flow. Use the Saudi checklist for algorithm and fallback decisions.
-
 Run this before changing any code. Final **NIST IR 8547 (27 October 2026)**
 deprecates all covered quantum-vulnerable classical public-key algorithms
 (RSA, ECDH, ECDSA, EdDSA, DH — regardless of key size) after 31 December 2030
@@ -18,6 +16,8 @@ evaluated), which is likely to affect Windows clients that use the system trust
 store. Firefox plans to prefer P-384 ahead of X25519/P-256 when hybrid PQ is
 unavailable and is evaluating interim mitigations to move away from P-256, but
 has announced no P-256 CA cutoff date; Safari has not announced a cutoff.
+
+[Saudi NCA requirements](/guides/nca.md) · Record the system owner, purpose, data sensitivity, trust boundaries and mandated level per data flow. Use the Saudi checklist for algorithm and fallback decisions.
 
 ## 1. Classify what you find
 

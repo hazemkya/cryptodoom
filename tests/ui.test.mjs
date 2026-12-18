@@ -25,6 +25,22 @@ test("missing protocol evidence stays unconfirmed", () => {
   assert.match(ssh.text, /fallback unconfirmed/);
 });
 
+test("protocol rows reserve pass for complete HTTP/3 fallback and consistent mail hosts", () => {
+  const http3 = { advertised: true, reachable: true, is_pq_hybrid: true, classical_fallback_ok: false };
+  const mx = {host: "mail.example", reachable: true, starttls: true, is_pq_hybrid: true};
+  const rows = other => buildProtocolRows({http3, email_mx: {checked: true, hosts: [mx, {...mx, ...other}]}});
+  const [quic, mail] = rows({starttls: false, is_pq_hybrid: false});
+  assert.equal(quic.tone, "warn");
+  assert.match(quic.text, /fallback failed/);
+  assert.equal(mail.tone, "fail");
+  assert.equal(rows({is_pq_hybrid: false})[1].tone, "warn");
+  http3.classical_fallback_ok = true;
+  assert.deepEqual(rows({}).map(r => r.tone), ["pass", "pass"]);
+  Object.assign(http3, {error: "timeout", negotiated_group: "X25519", udp_fragmentation_suspected: true});
+  assert.match(rows({})[0].text, /Default handshake unconfirmed.*X25519.*cause unconfirmed/);
+  assert.equal(rows({})[0].tone, "warn");
+});
+
 test("the focused search form opts out of the hero fade and uses full-size input text", () => {
   const css = fs.readFileSync("public/css/site.css", "utf8");
   const focused = css.match(/\.hero-lockup:focus-within[^{]*\{([^}]+)\}/)?.[1] ?? "";
@@ -78,8 +94,9 @@ test("NCA reports preserve the sample and keep general fixes out of exports and 
     assert.ok(checker.includes(`<option value="${level}">`));
     const view = reportView(sample, level);
     const md = ncaMarkdown(view);
+    assert.match(md, /Checker rules v5/);
     assert.ok(md.includes(sample.checked_at) && md.includes(sample.host) && md.includes("§5-1-7"));
-    assert.equal(md.match(/^## /gm).length, sample.nca.groups.length);
+    assert.equal(md.match(/^## /gm).length, sample.nca.groups.length + 2);
     assert.equal(md.match(/^- \*\*§/gm).length, sample.nca.checks.length);
     assert.equal(md.match(/Verify an approved hybrid/g).length, 1);
     assert.ok(!md.includes(sample.fix_goal) && !("grade" in view));
@@ -108,7 +125,7 @@ test("NCA group badges preserve mixed evidence and prioritize failures by select
 
 test("cleanHostname validates public domains and blocks injection / SSRF targets", () => {
   assert.equal(cleanHostname("https://Cloudflare.COM:443/path?x=1"), "cloudflare.com");
-  assert.equal(cleanHostname("user@a@cryptodoom.hazem.sa.:8443"), "cryptodoom.hazem.sa");
+  assert.equal(cleanHostname("user@a@cryptodoom.hazem.sa.:8443"), "");
   assert.equal(cleanHostname("example.com; rm -rf /"), "");
   assert.equal(cleanHostname("example.com$(whoami)"), "");
   assert.equal(cleanHostname("127.0.0.1"), "");
@@ -138,6 +155,10 @@ test("cleanSSHTarget parses public hostnames, IPs, and ports while rejecting pri
     port: 2222,
     display: "[2606:4700:4700::1111]:2222",
   });
+  assert.equal(cleanSSHTarget("[2606:4700:4700:0:0:0:0:1111]:2222").display, "[2606:4700:4700::1111]:2222");
+  assert.equal(cleanSSHTarget("[::ffff:1.1.1.1]:2222").display, "1.1.1.1:2222");
+  assert.equal(cleanSSHTarget("ssh://git@example.com:22", "2222").display, "example.com:2222");
+  assert.equal(cleanSSHTarget("ssh://git@example.com", "bad").ok, false);
   assert.equal(cleanSSHTarget("10.0.0.1:22").ok, false);
   assert.equal(cleanSSHTarget("169.254.169.254").ok, false);
   assert.equal(cleanSSHTarget("localhost").ok, false);
@@ -158,7 +179,7 @@ test("static HTML pages have exactly one h1, direct-copy Fix it controls, and no
   const pages = [
     { file: "public/index.html", page: "landing", host: "" },
     { file: "public/guide/index.html", page: "guides-index", host: "" },
-    { file: "public/guide/go-tls-mlkem/index.html", page: "guide", host: "" },
+    { file: "dist/site/guide/go-tls-mlkem/index.html", page: "guide", host: "" },
     { file: "public/checker/index.html", page: "checker", host: "" },
   ];
 
@@ -275,7 +296,7 @@ test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, an
     "public/index.html",
     "public/checker/index.html",
     "public/guide/index.html",
-    "public/guide/go-tls-mlkem/index.html",
+    "dist/site/guide/go-tls-mlkem/index.html",
   ];
 
   for (const file of pages) {
@@ -286,12 +307,12 @@ test("HTML pages preload WebGL + font, keep skull-still.webp inside noscript, an
 
     assert.match(head, /<meta name="color-scheme" content="dark">/, `${file}: missing dark color-scheme meta`);
     assert.match(head, /<style>html,body\{background:#020203;color:#F4F1EA;margin:0\}<\/style>/, `${file}: missing inline obsidian ground style`);
-    assert.match(head, /<link rel="preload" href="\/assets\/fonts\/quicksand-latin\.woff2" as="font" type="font\/woff2" crossorigin>/, `${file}: missing font preload`);
+    assert.match(head, /<link rel="preload" href="\/assets\/fonts\/quicksand-latin\.woff2" as="font" type="font\/woff2" crossorigin(?:="")?>/, `${file}: missing font preload`);
     assert.match(head, /<link rel="modulepreload" href="\/js\/ossuary-gl\.js">/, `${file}: missing ossuary-gl modulepreload`);
-    assert.match(head, /<link rel="preload" href="\/assets\/skull-points\.v1\.bin" as="fetch" crossorigin media="\(prefers-reduced-motion: no-preference\)">/, `${file}: missing skull-points preload`);
-    assert.match(head, /<script type="module" src="\/js\/site\.js\?v=1\.2"><\/script>/, `${file}: site.js should be in <head>`);
+    assert.match(head, /<link rel="preload" href="\/assets\/skull-points\.v1\.bin" as="fetch" crossorigin(?:="")? media="\(prefers-reduced-motion: no-preference\)">/, `${file}: missing skull-points preload`);
+    assert.match(head, /<script type="module" src="\/js\/site\.js\?v=1\.4"><\/script>/, `${file}: site.js should be in <head>`);
     assert.match(head, /<noscript><style>\.js-only\{display:none!important\}<\/style><\/noscript>/, `${file}: missing js-only noscript style`);
-    const cssIndex = head.indexOf('<link rel="stylesheet" href="/css/site.css?v=1.2">');
+    const cssIndex = head.indexOf('<link rel="stylesheet" href="/css/site.css?v=1.4">');
     assert.ok(
       cssIndex >= 0 && cssIndex < head.indexOf('rel="preload"'),
       `${file}: stylesheet should appear before preloads to avoid competing on first paint`,

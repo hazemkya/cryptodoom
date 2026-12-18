@@ -21,7 +21,9 @@ export class ProbeRunner extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     this.starting ??= this.ready().finally(() => { this.starting = undefined; });
-    const port = await this.starting;
+    // Only a startup failure is safe to send to the other instance.
+    const port = await this.starting.catch(() => null);
+    if (!port) return new Response("Startup unavailable", {status: 503});
     return port.fetch(request);
   }
 

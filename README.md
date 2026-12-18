@@ -32,9 +32,9 @@ tools `check_domain`, `check_ssh`, `list_guides`, `get_guide`).
 
 ### Local CLI
 
-The hosted checker only scans public targets. For private origins, internal
-services, staging, or SSH on any port, run the same probe engine locally
-(Go 1.27 or newer):
+Hosted Web checks require a public domain on HTTPS port 443. Use the local CLI
+for other HTTPS ports, private origins or internal services. These examples
+require Go 1.27 or newer.
 
 ```sh
 go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest check internal.example --allow-private
@@ -42,14 +42,23 @@ go run github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest ssh 10.0.0.5:2222 --
 ```
 
 Or install it with `go install github.com/hazemkya/cryptodoom/cmd/cryptodoom@latest`.
-Add `--json` for the full report, and run `cryptodoom check -h` for all flags. Exit
+Add `--json` for the selected assessment, and run `cryptodoom check -h` for all flags. Exit
 status is 0 when the check completed (an unreachable host still yields a
 report), 1 when the target was invalid or blocked or the probe failed, and 2 on
 usage errors.
 
+Private access skips MX and DNSSEC. By default, certificate verification uses
+system roots and public browser rules. For a private PKI, add
+`--private-ca roots.pem` alongside `--allow-private`. Only the supplied roots
+are trusted for the primary TLS chain. Public browser deadlines are excluded.
+The CLI still checks the name, validity period, trust path and weak signatures.
+
 ### Saudi NCA assessments
 
-Select **NCA Moderate**, **NCA Advanced** or **Compare NCA levels** in the checker.
+Under **Saudi NCA**, select **NCA Moderate**, **NCA Advanced** or **Both NCA levels**.
+General API, MCP and CLI results omit NCA data. API clients using the previous
+combined JSON shape can append `&view=full` to the target query. Schema 1.2
+also drops the unmeasured `mtc_trust_anchors_supported` field.
 Both levels use the same evidence. The CLI accepts `--nca moderate`, `--nca advanced`
 or `--nca both` for both commands. Use the same values for `nca` in API queries,
 POST bodies or MCP arguments. JSON retains both levels and identifies the target.
@@ -104,6 +113,10 @@ pnpm dev       # local Worker, Durable Objects and probe container (needs Docker
 | `worker/` | Cloudflare Worker: API, MCP server, per-target probe coordinator |
 | `public/` | site, guides, and `llms.txt` |
 | `tests/guides/` | Go, Node.js and Python sample tests, with OpenSSL interoperability checks |
+
+Wrangler runs `node scripts/build-site.mjs` for development and deployment.
+It copies `public/` to `dist/site/` and builds all web guides from the
+Markdown in `public/guides/` using the shared `scripts/guide.html` template.
 
 The site, API, MCP server and probe container deploy together with `pnpm run deploy`.
 Two named Durable Objects start the probe image on demand and stop it after five

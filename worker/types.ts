@@ -55,6 +55,7 @@ interface TLSHandshake {
 }
 
 export interface ProbeReport {
+  scope?: string;
   schema_version: string;
   mode?: "web" | "ssh";
   host: string;
@@ -84,6 +85,7 @@ export interface ProbeReport {
     used_classical_fallback?: boolean;
     is_pq_hybrid: boolean;
     is_browser_default_pq: boolean;
+    server_prefers_classical_over_pq: boolean;
     pqc_level: string;
     supported_pq_groups?: Array<{
       name: string;
@@ -127,6 +129,7 @@ export interface ProbeReport {
     }>;
   };
   certificates: {
+    private_pki?: boolean;
     verified: boolean;
     verify_error?: string;
     leaf?: Certificate;
@@ -208,6 +211,7 @@ export interface ProbeReport {
     discovered: boolean;
     issuer?: string;
     jwks_uri?: string;
+    unconfirmed_keys?: number;
     key_algorithms?: string[];
     has_pq_jwk: boolean;
     classical_only_keys?: string[];

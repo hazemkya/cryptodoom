@@ -1,22 +1,26 @@
 package probe
 
-import "time"
+import (
+	"crypto/x509"
+	"time"
+)
 
 // SchemaVersion identifies the wire JSON schema emitted by the checker API and CLI.
-const SchemaVersion = "1.1"
+const SchemaVersion = "1.2"
 
 // Request configures a single multi-protocol or standalone SSH readiness check.
 type Request struct {
-	Mode          string        `json:"mode,omitempty"` // "" or "web" for HTTPS/domain audit; "ssh" for standalone SSH check
-	Host          string        `json:"host"`
-	Port          int           `json:"port,omitempty"`
-	IncludeSSH    bool          `json:"include_ssh,omitempty"`
-	IncludeMX     *bool         `json:"include_mx,omitempty"`
-	IncludeHTTP3  *bool         `json:"include_http3,omitempty"`
-	IncludeOIDC   *bool         `json:"include_oidc,omitempty"`
-	IncludeDNSSEC *bool         `json:"include_dnssec,omitempty"`
-	AllowPrivate  bool          `json:"-"` // Local CLI only; never populated from untrusted HTTP input.
-	Timeout       time.Duration `json:"-"`
+	Mode          string         `json:"mode,omitempty"` // "" or "web" for HTTPS/domain audit; "ssh" for standalone SSH check
+	Host          string         `json:"host"`
+	Port          int            `json:"port,omitempty"`
+	IncludeSSH    bool           `json:"include_ssh,omitempty"`
+	IncludeMX     *bool          `json:"include_mx,omitempty"`
+	IncludeHTTP3  *bool          `json:"include_http3,omitempty"`
+	IncludeOIDC   *bool          `json:"include_oidc,omitempty"`
+	IncludeDNSSEC *bool          `json:"include_dnssec,omitempty"`
+	AllowPrivate  bool           `json:"-"` // Local CLI only; never populated from untrusted HTTP input.
+	PrivateRoots  *x509.CertPool `json:"-"` // Explicit local trust store for the primary certificate path.
+	Timeout       time.Duration  `json:"-"`
 }
 
 func (r Request) wantMX() bool     { return r.IncludeMX == nil || *r.IncludeMX }
@@ -26,6 +30,7 @@ func (r Request) wantDNSSEC() bool { return r.IncludeDNSSEC == nil || *r.Include
 
 // Report is the complete, deterministic post-quantum readiness result for a host.
 type Report struct {
+	Scope                 string                       `json:"scope,omitempty"`
 	SchemaVersion         string                       `json:"schema_version"`
 	Mode                  string                       `json:"mode,omitempty"`
 	Host                  string                       `json:"host"`
@@ -90,7 +95,6 @@ type TLSResult struct {
 	TLS11Accepted                bool            `json:"tls11_accepted"`
 	StaticRSAAccepted            bool            `json:"static_rsa_accepted"`
 	DraftKyberAccepted           bool            `json:"draft_kyber_accepted"`
-	MTCTrustAnchorsSupported     bool            `json:"mtc_trust_anchors_supported"`
 	CDNEdgeOnly                  bool            `json:"cdn_edge_only"`
 	EdgeProvider                 string          `json:"edge_provider,omitempty"`
 	EdgeCaveat                   string          `json:"edge_caveat,omitempty"`
@@ -155,6 +159,7 @@ type IPProbeResult struct {
 }
 
 type CertificateResult struct {
+	PrivatePKI           bool            `json:"private_pki,omitempty"`
 	Verified             bool            `json:"verified"`
 	VerifyError          string          `json:"verify_error,omitempty"`
 	Leaf                 *CertSummary    `json:"leaf,omitempty"`
@@ -263,6 +268,7 @@ type SSHResult struct {
 }
 
 type OIDCResult struct {
+	UnconfirmedKeys   int      `json:"unconfirmed_keys,omitempty"`
 	Checked           bool     `json:"checked"`
 	Discovered        bool     `json:"discovered"`
 	Issuer            string   `json:"issuer,omitempty"`

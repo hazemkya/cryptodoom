@@ -2,17 +2,20 @@
  * cryptodoom — Core Client Controller (Zero External Dependencies)
  * - Single-source constant for the /llms.txt path
  * - Direct-copy agent prompt controls (top-right pill, checker results, and guides index)
- * - Optimistic SWR checker cache, live probe telemetry, in-place refresh, and impact lock-in
+ * - Session cache, elapsed time and in-place refresh
  * - Filterable guides ledger, scroll-spy TOC, and quiet WCAG 2.2.2 motion toggle
  */
 
-import { evidenceGroups, hasCompleteHandshake, isCurrentReport, labels, ncaMarkdown, reportView, selectedLevels, staleAssessment } from './nca.js?v=1.2';
+import { validatePublicHost, validatePublicSSHTarget } from './targets.js';
+import { evidenceGroups, hasCompleteHandshake, isCurrentReport, labels, reportView, selectedLevels, staleAssessment } from './nca.js';
+import { evidenceRows } from './evidence.js';
+import { formatReportMarkdown } from './markdown.js';
 
 export const LLMS_PATH = '/llms.txt';
 export const DEFAULT_ORIGIN = 'https://cryptodoom.hazem.sa';
 
 const PAUSE_STORAGE_KEY = 'cryptodoom:motion-paused';
-const CACHE_PREFIX = 'cryptodoom:report:v1.1:';
+const CACHE_PREFIX = 'cryptodoom:report:v1.2:';
 const CACHE_TTL_MS = 300_000;
 
 function getOrigin() {
@@ -29,229 +32,45 @@ function prefersReducedMotion() {
   );
 }
 
-const HOSTNAME_RE =
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-
-const BLOCKED_SUFFIXES = [
-  '.localhost',
-  '.local',
-  '.internal',
-  '.arpa',
-  '.home.arpa',
-  '.localdomain',
-];
-
 export function cleanHostname(raw) {
-  let s = String(raw || '')
-    .trim()
-    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-    .split(/[/?#]/)[0]
-    .replace(/^.*@/, '')
-    .toLowerCase()
-    .replace(/\.+$/, '');
-  if ((s.match(/:/g) || []).length === 1) {
-    s = s.replace(/:\d+$/, '');
-  }
-  s = s.replace(/\.+$/, '');
-  if (!s || s.length > 253 || !HOSTNAME_RE.test(s) || /^\d+(?:\.\d+)+$/.test(s)) return '';
-  if (s === 'localhost' || BLOCKED_SUFFIXES.some((sfx) => s.endsWith(sfx))) return '';
-  return s;
+  return validatePublicHost(raw).host || '';
 }
 
-function parseIPv4Octets(s) {
-  const parts = s.split('.');
-  if (parts.length !== 4) return null;
-  const nums = [];
-  for (const part of parts) {
-    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
-    const n = Number(part);
-    if (n < 0 || n > 255) return null;
-    nums.push(n);
-  }
-  return nums;
+function sshTargetLabel(host, port, showDefault = false) {
+  if (!port || (port === 22 && !showDefault)) return host;
+  return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-function isBlockedIPv4([a, b, c]) {
-  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
-  if (a === 192 && b === 88 && c === 99) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a === 198 && b === 51 && c === 100) return true;
-  if (a === 203 && b === 0 && c === 113) return true;
-  return false;
-}
-
-function parseIPv6Groups(raw) {
-  if (!raw || raw.includes('%')) return null;
-  const halves = raw.split('::');
-  if (halves.length > 2) return null;
-  const parseHalf = (half) => {
-    if (!half) return [];
-    const tokens = half.split(':');
-    const out = [];
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      if (tok.includes('.')) {
-        if (i !== tokens.length - 1) return null;
-        const v4 = parseIPv4Octets(tok);
-        if (!v4) return null;
-        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
-      } else {
-        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
-        out.push(Number.parseInt(tok, 16));
-      }
-    }
-    return out;
-  };
-  if (halves.length === 1) {
-    const groups = parseHalf(halves[0]);
-    return groups && groups.length === 8 ? groups : null;
-  }
-  const left = parseHalf(halves[0]);
-  const right = parseHalf(halves[1]);
-  if (!left || !right || left.length + right.length >= 8) return null;
-  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
-}
-
-function isBlockedIPv6(groups) {
-  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
-  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
-    return isBlockedIPv4([g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff]);
-  }
-  if ((g0 & 0xe000) !== 0x2000) return true;
-  if (g0 === 0x2001 && (g1 === 0x0db8 || g1 === 0x0000 || (g1 === 0x0002 && g2 === 0))) return true;
-  if (g0 === 0x2002) return true;
-  return false;
-}
-
-export function cleanSSHTarget(raw) {
-  let s = String(raw || '')
-    .trim()
-    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-    .split(/[/?#]/)[0]
-    .replace(/^.*@/, '')
-    .toLowerCase()
-    .trim();
-
-  if (!s) {
-    return {
-      ok: false,
-      title: 'Invalid SSH target',
-      detail: 'Enter a public SSH hostname, public IP address, or host:port such as github.com or ssh.example.com:2222.',
-    };
-  }
-
-  let port = 22;
-  if (s.startsWith('[')) {
-    const closeIdx = s.indexOf(']');
-    if (closeIdx < 1) {
-      return { ok: false, title: 'Invalid SSH target', detail: `Malformed IPv6 target "${s}".` };
-    }
-    const rest = s.slice(closeIdx + 1);
-    s = s.slice(1, closeIdx);
-    if (rest) {
-      if (!/^:\d{1,5}$/.test(rest)) {
-        return { ok: false, title: 'Invalid SSH port', detail: `Invalid port suffix "${rest}".` };
-      }
-      port = Number.parseInt(rest.slice(1), 10);
-    }
-  } else if ((s.match(/:/g) || []).length === 1) {
-    const [hostPart, portPart] = s.split(':');
-    if (!/^\d{1,5}$/.test(portPart)) {
-      return { ok: false, title: 'Invalid SSH port', detail: `Invalid port "${portPart}".` };
-    }
-    s = hostPart;
-    port = Number.parseInt(portPart, 10);
-  }
-
-  if (!(port === 22 || port === 443 || (port >= 1024 && port <= 65535))) {
-    return {
-      ok: false,
-      title: 'Disallowed SSH port',
-      detail: `Hosted SSH checks allow port 22, 443, or 1024-65535 (got ${port}). Use the local cryptodoom CLI for other ports.`,
-    };
-  }
-
-  s = s.replace(/\.+$/, '');
-  if (!s || s.length > 253) {
-    return { ok: false, title: 'Invalid SSH target', detail: 'Enter a valid public hostname or IP address.' };
-  }
-
-  if (/^\d+(?:\.\d+)+$/.test(s)) {
-    const octets = parseIPv4Octets(s);
-    if (!octets) {
-      return { ok: false, title: 'Invalid IP address', detail: `"${s}" is not a valid IPv4 address.` };
-    }
-    if (isBlockedIPv4(octets)) {
-      return {
-        ok: false,
-        title: 'Blocked private IP',
-        detail: `Private, loopback, or reserved IP "${s}" cannot be scanned from the hosted checker. Use the local cryptodoom CLI with --allow-private for internal or VPN SSH hosts.`,
-      };
-    }
-    const host = octets.join('.');
-    return { ok: true, host, port, display: port === 22 ? host : `${host}:${port}` };
-  }
-
-  if (s.includes(':')) {
-    const groups = parseIPv6Groups(s);
-    if (!groups) {
-      return { ok: false, title: 'Invalid IP address', detail: `"${s}" is not a valid IPv6 address.` };
-    }
-    if (isBlockedIPv6(groups)) {
-      return {
-        ok: false,
-        title: 'Blocked private IP',
-        detail: `Non-global or reserved IPv6 address "${s}" cannot be scanned from the hosted checker. Use the local cryptodoom CLI with --allow-private for internal SSH hosts.`,
-      };
-    }
-    return { ok: true, host: s, port, display: port === 22 ? s : `[${s}]:${port}` };
-  }
-
-  if (s === 'localhost' || BLOCKED_SUFFIXES.some((sfx) => s.endsWith(sfx))) {
-    return {
-      ok: false,
-      title: 'Blocked local hostname',
-      detail: `Local or reserved hostname "${s}" cannot be scanned from the hosted checker. Use the local cryptodoom CLI with --allow-private for internal SSH hosts.`,
-    };
-  }
-
-  if (!HOSTNAME_RE.test(s)) {
-    return {
-      ok: false,
-      title: 'Invalid SSH target',
-      detail: 'Enter a public SSH hostname, public IP address, or host:port such as github.com or ssh.example.com:2222.',
-    };
-  }
-
-  return { ok: true, host: s, port, display: port === 22 ? s : `${s}:${port}` };
+export function cleanSSHTarget(raw, explicitPort) {
+  const result = validatePublicSSHTarget(raw, explicitPort);
+  return result.ok ? { ...result, display: sshTargetLabel(result.host, result.port) } : result;
 }
 
 // --- 1. Context-Aware Agent Prompts ---
 export function buildFixPrompt({ page, host, mode, port, fixGoal, guidePath, nca, includeSSH } = {}) {
   const origin = getOrigin();
   const instructionsUrl = `${origin}${LLMS_PATH}`;
+  let source = 'Start from the local inventory.';
+  if (host) {
+    const query = new URLSearchParams({ format: 'md' });
+    if (nca) query.set('nca', nca);
+    if (mode === 'ssh') {
+      query.set('target', host);
+      query.set('port', String(port || 22));
+    } else {
+      query.set('host', host);
+      if (includeSSH) query.set('ssh', 'true');
+    }
+    source = `Review the current report at ${origin}/api/v1/${mode === 'ssh' ? 'ssh' : 'check'}?${query} and verify its timestamp.`;
+  }
   if (nca || guidePath === '/guides/nca.md') {
     const target = nca === 'moderate' || nca === 'advanced'
       ? `Assess the NCS-2:2026 ${labels[nca]} target state.`
       : 'Compare both levels of NCS-2:2026. Confirm the required level before editing.';
-    let source = 'Start from the local inventory.';
-    if (host) {
-      const query = new URLSearchParams({ nca, format: 'md' });
-      if (mode === 'ssh') {
-        query.set('target', host);
-        query.set('port', String(port || 22));
-      } else {
-        query.set('host', host);
-        if (includeSSH) query.set('ssh', 'true');
-      }
-      source = `Review the current report at ${origin}/api/v1/${mode === 'ssh' ? 'ssh' : 'check'}?${query} and verify its timestamp.`;
-    }
     return `Read ${origin}/guides/nca.md. ${target} ${source} Address confirmed gaps by clause and verify the changes. Keep owner evidence local and list unresolved items.`;
+  }
+  if (guidePath === '/guides/go-tls-mlkem.md' || (page === 'guide' && !guidePath)) {
+    return `Read ${instructionsUrl} and ${origin}/guides/go-tls-mlkem.md. Confirm the applicable policy, then migrate Go TLS and key establishment. Test permitted peers and verify that prohibited options are rejected.`;
   }
   if (guidePath && guidePath.startsWith('/guides/')) {
     return `Read ${instructionsUrl} and ${origin}${guidePath}, then apply its post-quantum migration steps to this codebase.`;
@@ -259,29 +78,27 @@ export function buildFixPrompt({ page, host, mode, port, fixGoal, guidePath, nca
   if (page === 'checker' && host) {
     const goal = fixGoal || 'confirm the applicable policy, complete the check and address confirmed findings';
     if (mode === 'ssh') {
-      const target = port && port !== 22 ? `${host}:${port}` : host;
-      return `Read ${instructionsUrl} and ${origin}/guides/ssh-openssh-and-libs-pqc.md, then ${goal} on ${target}.`;
+      const target = sshTargetLabel(host, port);
+      return `${source} Read ${instructionsUrl} and ${origin}/guides/ssh-openssh-and-libs-pqc.md, then ${goal} on ${target}.`;
     }
-    return `Read ${instructionsUrl}, then ${goal} on ${host}.`;
-  }
-  if (page === 'guide') {
-    return `Read ${instructionsUrl} and ${origin}/guides/go-tls-mlkem.md. Confirm the applicable policy, then migrate Go TLS and key establishment. Test permitted peers and verify that prohibited options are rejected.`;
+    return `${source} Read ${instructionsUrl}, then ${goal} on ${host}.`;
   }
   return `Read ${instructionsUrl} and follow its post-quantum cryptography migration instructions.`;
 }
 
-function syncFixPrompt(opts = {}) {
-  const page = opts.page || document.body.dataset.page || 'landing';
-  const host = opts.host ?? document.body.dataset.checkedHost ?? '';
-  const mode = opts.mode || document.body.dataset.checkedMode || 'web';
-  const port = opts.port ?? Number(document.body.dataset.checkedPort || 0);
-  const fixGoal = opts.fixGoal ?? document.body.dataset.checkedFixGoal ?? '';
-  const nca = document.getElementById('report-target')?.value;
-  const prompt = buildFixPrompt({ page, host, mode, port, fixGoal, nca, includeSSH: opts.includeSSH });
-
+function syncFixPrompt(request = {}) {
+  const prompt = buildFixPrompt({
+    page: document.body.dataset.page,
+    guidePath: document.body.dataset.guidePath,
+    nca: document.getElementById('report-target')?.value,
+    ...request,
+  });
   for (const id of ['fix-it-trigger', 'result-fix-btn']) {
     const el = document.getElementById(id);
-    if (el) el.setAttribute('data-copy-text', prompt);
+    if (el && el.dataset.copyText !== prompt) {
+      resetCopyVisual(el);
+      el.dataset.copyText = prompt;
+    }
   }
 }
 
@@ -289,6 +106,12 @@ function syncFixPrompt(opts = {}) {
 const copyTimers = new WeakMap();
 const copyRafs = new WeakMap();
 let lastAnnouncement = '';
+
+// Repeated actions need a distinct live-region update even when the message is unchanged.
+function announcement(message) {
+  lastAnnouncement = message === lastAnnouncement ? message + '\u00A0' : message;
+  return lastAnnouncement;
+}
 
 function legacyCopy(text) {
   const prevFocus = document.activeElement;
@@ -329,9 +152,7 @@ function setCopyVisual(button, state, message) {
   button.removeAttribute('data-copied');
   button.removeAttribute('data-failed');
 
-  let announced = message;
-  if (announced === lastAnnouncement) announced += '\u00A0';
-  lastAnnouncement = announced;
+  const announced = announcement(message);
 
   if (status) status.textContent = '';
   void button.offsetWidth;
@@ -345,7 +166,7 @@ function setCopyVisual(button, state, message) {
 
   const feedbackEl = button.querySelector('[data-copy-feedback]');
   if (feedbackEl) {
-    feedbackEl.textContent = state === 'ok' ? 'Copied' : 'Copy failed';
+    feedbackEl.textContent = state === 'ok' ? 'Prompt copied' : 'Copy failed';
   }
 
   copyRafs.set(
@@ -383,14 +204,14 @@ async function performCopyText(button, text) {
     ok = legacyCopy(text);
   }
   if (ok) {
-    setCopyVisual(button, 'ok', 'Copied');
+    setCopyVisual(button, 'ok', button.matches('[data-copy-text], [data-copy-guide]') ? 'Prompt copied. Paste it into your coding agent.' : 'Copied');
   } else {
     setCopyVisual(button, 'fail', 'Copy failed');
   }
 }
 
 async function performCopy(button, target) {
-  const text = target.matches('input, textarea') ? target.value : target.innerText.trim();
+  const text = target.matches('input, textarea') ? target.value : target.textContent;
   await performCopyText(button, text);
 }
 
@@ -588,7 +409,7 @@ function initBackdropMotion() {
   ensureEngineAndStart();
 }
 
-// --- 6. Optimistic SWR Client Cache for Checker Reports ---
+// --- 6. Session Cache for Checker Reports ---
 function cacheKey(mode, host, portOrFlag) {
   return `${CACHE_PREFIX}${mode}|${host}|${portOrFlag}`;
 }
@@ -597,13 +418,14 @@ function readCachedReport(mode, host, portOrFlag) {
   try {
     const raw = sessionStorage.getItem(cacheKey(mode, host, portOrFlag));
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.report || !isCurrentReport(parsed.report)) return null;
-    if (Date.now() - parsed.savedAt > CACHE_TTL_MS) {
+    const report = JSON.parse(raw);
+    if (!report || !isCurrentReport(report)) return null;
+    const age = Date.now() - Date.parse(report.checked_at);
+    if (!Number.isFinite(age) || age < 0 || age >= CACHE_TTL_MS) {
       sessionStorage.removeItem(cacheKey(mode, host, portOrFlag));
       return null;
     }
-    return parsed.report;
+    return report;
   } catch {
     return null;
   }
@@ -615,10 +437,7 @@ function writeCachedReport(mode, host, portOrFlag, report) {
       sessionStorage.removeItem(cacheKey(mode, host, portOrFlag));
       return;
     }
-    sessionStorage.setItem(
-      cacheKey(mode, host, portOrFlag),
-      JSON.stringify({ savedAt: Date.now(), report }),
-    );
+    sessionStorage.setItem(cacheKey(mode, host, portOrFlag), JSON.stringify(report));
   } catch {
     // ignore quota errors
   }
@@ -626,7 +445,7 @@ function writeCachedReport(mode, host, portOrFlag, report) {
 
 // --- 7. Live Multi-Protocol Checker ---
 function fallbackStatus(result) {
-  if (result.classical_fallback_inconclusive) return 'unconfirmed';
+  if (result.classical_fallback_inconclusive || result.classical_fallback_ok == null) return 'unconfirmed';
   return result.classical_fallback_ok ? 'OK' : 'failed';
 }
 
@@ -637,12 +456,12 @@ export function buildProtocolRows(report) {
     let text = 'Not advertised';
     let tone = 'muted';
     if (report.http3.advertised) {
-      if (report.http3.udp_fragmentation_suspected) {
-        text = 'PQ QUIC failed while classical QUIC succeeded, likely UDP MTU drop';
+      if (report.http3.error && report.http3.reachable) {
+        text = `Default handshake unconfirmed · classical fallback negotiated ${report.http3.negotiated_group || 'an unknown group'} · cause unconfirmed`;
         tone = 'warn';
       } else if (report.http3.reachable) {
         text = `${report.http3.negotiated_group || 'connected'} (ALPN ${report.http3.alpn || 'h3'}, classical fallback ${fallbackStatus(report.http3)})`;
-        tone = report.http3.is_pq_hybrid && !report.http3.classical_fallback_inconclusive ? 'pass' : 'warn';
+        tone = report.http3.is_pq_hybrid && fallbackStatus(report.http3) === 'OK' ? 'pass' : 'warn';
       } else {
         text = `Advertised, unreachable (${report.http3.error || 'timeout'})`;
         tone = 'warn';
@@ -660,15 +479,16 @@ export function buildProtocolRows(report) {
         text = `${hosts.map((h) => h.host).join(', ')}, port 25 timed out; verify with local CLI`;
         tone = 'muted';
       } else {
-        const anyPQ = hosts.some((h) => h.is_pq_hybrid);
-        const anySTARTTLS = hosts.some((h) => h.starttls);
+        const allPQ = hosts.every(h => h.starttls && h.is_pq_hybrid && !h.has_p256_ca);
         const parts = hosts.map((h) =>
-          h.error || !h.reachable ? `${h.host}: STARTTLS unconfirmed` : h.starttls ? `${h.host}: ${h.negotiated_group || h.protocol || 'STARTTLS'}` : `${h.host}: no STARTTLS`,
+          h.error || !h.reachable ? `${h.host}: STARTTLS unconfirmed` : h.starttls ? `${h.host}: ${h.negotiated_group || h.protocol || 'STARTTLS'}${h.has_p256_ca ? ' · P-256 CA' : ''}` : `${h.host}: no STARTTLS`,
         );
         if (report.email_mx.mta_sts_found) parts.push(`MTA-STS: ${report.email_mx.mta_sts_mode}`);
         if (report.email_mx.dane_rotation_hazard) parts.push('DANE TLSA present');
         text = parts.join(' · ');
-        tone = hosts.some(h => h.error || !h.reachable) ? 'muted' : anyPQ ? 'pass' : anySTARTTLS ? 'warn' : 'fail';
+        if (hosts.some(h => h.reachable && !h.error && !h.starttls)) tone = 'fail';
+        else if (hosts.some(h => h.error || !h.reachable) || report.email_mx.error) tone = 'muted';
+        else tone = allPQ && !report.email_mx.dane_rotation_hazard ? 'pass' : 'warn';
       }
     }
     rows.push({ label: 'Email MX STARTTLS', tone, text });
@@ -681,18 +501,18 @@ export function buildProtocolRows(report) {
       text = 'Key exchange unconfirmed';
     } else if (report.ssh.negotiated_kex) {
       text = `KEX ${report.ssh.negotiated_kex || 'unknown'} · host key ${report.ssh.host_key_algorithm || 'unknown'} · classical fallback ${fallbackStatus(report.ssh)}`;
-      tone = report.ssh.is_pq_kex && report.ssh.classical_fallback_ok ? 'pass' : 'warn';
+      tone = report.ssh.is_pq_kex && fallbackStatus(report.ssh) === 'OK' ? 'pass' : 'warn';
     }
     rows.push({ label: 'SSH (port 22)', tone, text });
   }
 
   const oidc = report.oidc;
   if (oidc?.checked && (oidc.discovered || oidc.error)) {
-    const confirmed = !oidc.error && oidc.key_algorithms?.length;
+    const confirmed = oidc.key_algorithms?.length;
     rows.push({
       label: 'OIDC and JWKS',
       tone: confirmed ? 'info' : 'muted',
-      text: confirmed ? `Published keys: ${oidc.key_algorithms.join(', ')}` : 'Signing keys unconfirmed',
+      text: confirmed ? `Published keys: ${oidc.key_algorithms.join(', ')}${oidc.unconfirmed_keys ? ' · unconfirmed keys: ' + oidc.unconfirmed_keys : ''}` : 'Signing keys unconfirmed',
     });
   }
 
@@ -734,6 +554,10 @@ function makeStateBadge(tone, label) {
   text.textContent = label;
   span.append(text);
   return span;
+}
+
+export function guidePagePath(href) {
+  return href.replace(/^\/guides\/([a-z0-9-]+)\.md$/, '/guide/$1/');
 }
 
 function isSafeRelativeHref(href) {
@@ -791,21 +615,29 @@ function initScanAndChecker() {
   const scanInput = document.getElementById('scan-host');
   const isCheckerPage = document.body.dataset.page === 'checker';
 
-  if (scanInput && scanForm) {
-    scanInput.addEventListener('input', () => {
-      scanForm.removeAttribute('data-invalid');
-    });
+  if (!scanForm || !scanInput) return;
+  const scanError = document.getElementById('scan-error');
+  scanForm.noValidate = true;
+
+  function clearValidation() {
+    scanInput.removeAttribute('aria-invalid');
+    scanForm.removeAttribute('data-invalid');
+    scanError.textContent = '';
   }
 
-  if (scanForm && !isCheckerPage) {
+  function invalidInput(message) {
+    scanInput.setAttribute('aria-invalid', 'true');
+    scanError.textContent = announcement(message);
+    shakeForm(scanForm);
+    scanInput.focus();
+  }
+
+  scanInput.addEventListener('input', clearValidation);
+  if (!isCheckerPage) {
     scanForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      const host = cleanHostname(scanInput?.value);
-      if (!host) {
-        shakeForm(scanForm);
-        scanInput?.focus();
-        return;
-      }
+      const { host, detail } = validatePublicHost(scanInput.value);
+      if (!host) return invalidInput(detail);
       const submitBtn = scanForm.querySelector('.scan-submit');
       if (submitBtn) {
         submitBtn.setAttribute('data-busy', '');
@@ -816,8 +648,6 @@ function initScanAndChecker() {
     return;
   }
 
-  if (!isCheckerPage) return;
-
   const titleEl = document.getElementById('main-content');
   const idleSubEl = document.getElementById('checker-idle-sub');
   const statusSlot = document.getElementById('checker-status-slot');
@@ -827,10 +657,7 @@ function initScanAndChecker() {
   const errorDetailEl = document.getElementById('checker-error-detail');
   const retryBtn = document.getElementById('retry-probe');
   const probeTelemetry = document.getElementById('check-in-progress');
-  const probePhaseEl = document.getElementById('probe-phase-label');
   const probeElapsedEl = document.getElementById('probe-elapsed');
-  const probeProgressBar = document.getElementById('probe-progress-bar');
-  const probeStepEls = Array.from(document.querySelectorAll('#probe-steps li'));
   const skeletonPanel = document.getElementById('checker-skeleton');
   const resultPanel = document.getElementById('check-result');
   const announceEl = document.getElementById('checker-announce');
@@ -845,11 +672,11 @@ function initScanAndChecker() {
 
   let activeMode = 'web';
   let activeController = null;
+  let currentSearch;
   let lastRequest;
   let lastRenderedReport = null;
   let lastCacheHeader;
   let telemetryTimer = 0;
-  let scanningDelayTimer = 0;
   let cancelAnims = [];
 
   const MODE_META = {
@@ -860,7 +687,6 @@ function initScanAndChecker() {
       placeholder: 'Enter a domain...',
       inputMode: 'url',
       examples: ['cloudflare.com', 'github.com', 'letsencrypt.org'],
-      steps: ['TLS 1.3 and ML-KEM', 'Fallback and cert chain', 'HTTP/3, MX, and DNSSEC', 'Score'],
     },
     ssh: {
       idleTitle: 'Check an SSH host',
@@ -869,11 +695,10 @@ function initScanAndChecker() {
       placeholder: 'hostname, IP, or host:port...',
       inputMode: 'text',
       examples: ['github.com', 'gitlab.com', 'ssh.github.com:443'],
-      steps: ['TCP and SSH banner', 'Pre-auth ML-KEM KEX', 'Classical fallback and host keys', 'Score'],
     },
   };
 
-  function setActiveMode(mode, { focusInput = false } = {}) {
+  function setActiveMode(mode) {
     activeMode = mode === 'ssh' ? 'ssh' : 'web';
     const meta = MODE_META[activeMode];
     document.body.dataset.checkMode = activeMode;
@@ -901,18 +726,37 @@ function initScanAndChecker() {
       btn.hidden = !matchesMode;
     });
 
-    const state = document.body.dataset.checkerState || 'idle';
-    if (state === 'idle' || state === 'error') {
-      if (titleEl) titleEl.textContent = meta.idleTitle;
-      if (idleSubEl) idleSubEl.textContent = meta.idleSub;
-      if (state === 'error') setCheckerState('idle');
-    }
+    titleEl.textContent = meta.idleTitle;
+    idleSubEl.textContent = meta.idleSub;
+  }
 
-    scanForm?.removeAttribute('data-invalid');
-    if (focusInput && scanInput) {
-      scanInput.focus();
-      scanInput.select();
+  function clearResult(keepReport = false) {
+    finishProbe();
+    if (!keepReport) {
+      lastRenderedReport = null;
+      lastCacheHeader = null;
     }
+    announceEl.textContent = '';
+    ncaPanel.hidden = true;
+    for (const id of ['result-json-link', 'result-md-link']) {
+      const link = document.getElementById(id);
+      if (link.protocol === 'blob:') URL.revokeObjectURL(link.href);
+      link.removeAttribute('href');
+      link.removeAttribute('download');
+    }
+    syncFixPrompt();
+  }
+
+  function resetChecker(mode) {
+    activeController?.abort();
+    lastRequest = null;
+    clearResult();
+    clearValidation();
+    setActiveMode(mode);
+    scanInput.value = '';
+    retryBtn.hidden = true;
+    presetBtns.forEach(btn => btn.removeAttribute('aria-current'));
+    setCheckerState('idle');
   }
 
   function stopAnimations() {
@@ -920,92 +764,36 @@ function initScanAndChecker() {
     cancelAnims = [];
   }
 
-  function clearScanDelay() {
-    if (scanningDelayTimer) {
-      clearTimeout(scanningDelayTimer);
-      scanningDelayTimer = 0;
-    }
-    const submitBtn = scanForm?.querySelector('.scan-submit');
-    if (submitBtn) submitBtn.removeAttribute('data-busy');
-  }
-
-  function stopTelemetry() {
-    clearScanDelay();
+  function finishProbe() {
+    activeController = null;
+    stopAnimations();
+    setRefreshing(false);
+    profile.disabled = false;
     if (telemetryTimer) {
       clearInterval(telemetryTimer);
       telemetryTimer = 0;
     }
-    setBackdropScanning(false);
   }
 
   function setRefreshing(active) {
     document.body.dataset.refreshing = active ? 'true' : 'false';
     resultPanel?.setAttribute('aria-busy', active ? 'true' : 'false');
-    if (replayBtn) {
-      if (active) replayBtn.setAttribute('data-refreshing', '');
-      else replayBtn.removeAttribute('data-refreshing');
-    }
-    const cacheBadge = document.getElementById('result-cache-badge');
-    if (active && cacheBadge) {
-      cacheBadge.innerHTML = '<span class="live-dot is-pulsing" aria-hidden="true"></span><span>Refreshing...</span>';
-    }
+    replayBtn.toggleAttribute('data-refreshing', active);
+    replayBtn.setAttribute('aria-disabled', String(active));
+    replayBtn.querySelector('span').textContent = active ? 'Refreshing…' : 'Re-scan';
     setBackdropScanning(active);
   }
 
-  function startTelemetry(mode, includeLegacySSH = false) {
-    stopTelemetry();
+  function startTelemetry() {
     setBackdropScanning(true);
-    const startTs = performance.now();
-    const isSSH = mode === 'ssh';
-    const stepLabels = MODE_META[isSSH ? 'ssh' : 'web'].steps;
-    probeStepEls.forEach((li, idx) => {
-      if (stepLabels[idx]) li.textContent = stepLabels[idx];
-    });
-    const phases = isSSH
-      ? [
-          { at: 0, text: 'Connecting to SSH port and reading server banner' },
-          { at: 450, text: 'Handshaking pre-auth mlkem768x25519-sha256 KEX' },
-          { at: 1050, text: 'Testing classical fallback and inspecting host keys' },
-          { at: 1750, text: 'Scoring SSH post-quantum readiness' },
-        ]
-      : [
-          { at: 0, text: 'Handshaking TLS 1.3 with X25519MLKEM768' },
-          { at: 450, text: 'Checking classical fallback and certificate chain' },
-          { at: 1050, text: includeLegacySSH ? 'Checking HTTP/3, MX, DNSSEC, and SSH :22' : 'Checking HTTP/3, MX, and DNSSEC' },
-          { at: 1850, text: 'Scoring post-quantum readiness' },
-        ];
-
-    const renderTick = () => {
-      const elapsedMs = performance.now() - startTs;
-      if (probeElapsedEl) {
-        probeElapsedEl.textContent = `${(elapsedMs / 1000).toFixed(1)}s`;
-      }
-      let activeIdx = 0;
-      for (let i = 0; i < phases.length; i++) {
-        if (elapsedMs >= phases[i].at) activeIdx = i;
-      }
-      if (probePhaseEl) {
-        probePhaseEl.textContent =
-          elapsedMs > 3800
-            ? 'Waiting on probe container or remote host...'
-            : phases[activeIdx].text;
-      }
-      probeStepEls.forEach((li, idx) => {
-        if (idx < activeIdx) li.dataset.stepState = 'done';
-        else if (idx === activeIdx) li.dataset.stepState = 'active';
-        else li.dataset.stepState = 'pending';
-      });
-      if (probeProgressBar) {
-        const pct = Math.min(92, Math.round(18 + 74 * (1 - Math.exp(-elapsedMs / 1600))));
-        probeProgressBar.value = pct;
-      }
-    };
-
-    renderTick();
-    telemetryTimer = setInterval(renderTick, 100);
+    const start = performance.now();
+    probeElapsedEl.textContent = '0s';
+    telemetryTimer = setInterval(() => {
+      probeElapsedEl.textContent = `${Math.floor((performance.now() - start) / 1000)}s`;
+    }, 1000);
   }
 
-  function applyCheckerState(state) {
+  function setCheckerState(state) {
     document.body.dataset.checkerState = state;
     if (idleSubEl) idleSubEl.hidden = state !== 'idle';
     if (probeTelemetry) probeTelemetry.hidden = state !== 'scanning';
@@ -1016,19 +804,17 @@ function initScanAndChecker() {
     if (resultPanel) resultPanel.hidden = state !== 'result';
   }
 
-  function setCheckerState(state) {
-    if (document.body.dataset.checkerState === state) return;
-    applyCheckerState(state);
-  }
-
-  function showError(title, detail, hostLabel) {
-    stopTelemetry();
-    setRefreshing(false);
-    profile.disabled = false;
-    if (titleEl) titleEl.textContent = hostLabel || MODE_META[activeMode].idleTitle;
+  function showError(title, detail, { keepReport = false } = {}) {
+    const focus = document.activeElement;
+    const moveFocus = focus === titleEl || scoreReadout.contains(focus) || resultPanel.contains(focus);
+    clearResult(keepReport);
+    titleEl.textContent = lastRequest.target;
     if (errorTitleEl) errorTitleEl.textContent = title;
     if (errorDetailEl) errorDetailEl.textContent = detail;
+    retryBtn.hidden = false;
     setCheckerState('error');
+    announceEl.textContent = announcement(`${lastRequest.target}. ${title}. ${detail}`);
+    if (moveFocus) errorTitleEl.focus();
   }
 
   function renderComplianceProfiles(report) {
@@ -1042,8 +828,6 @@ function initScanAndChecker() {
       { key: 'commercial_nist', name: 'Commercial web (NIST IR 8547)' },
       { key: 'eu_uk_au', name: 'EU, UK, and Australia' },
       { key: 'us_cnsa2', name: 'US national security (CNSA 2.0)' },
-      { key: 'nca_moderate', name: 'Saudi NCA Moderate' },
-      { key: 'nca_advanced', name: 'Saudi NCA Advanced' },
     ];
 
     const entries = defs.filter((d) => profiles[d.key]);
@@ -1106,6 +890,10 @@ function initScanAndChecker() {
     details.hidden = false;
   }
 
+  function clauseLabel(clause) {
+    return `NCA ${/[,–]/.test(clause) ? 'clauses' : 'clause'} ${clause}`;
+  }
+
   function renderNCA(view) {
     const levels = selectedLevels(view.nca_target);
     const summary = levels.map((level) => `${labels[level]} — ${view.compliance_profiles['nca_' + level].summary}`).join(' ');
@@ -1119,7 +907,7 @@ function initScanAndChecker() {
     resultFixBtn.className = 'primary-pill-btn js-only';
     resultFixBtn.querySelector('[data-copy-label]').textContent = 'Copy NCA prompt';
     document.getElementById('nca-title').textContent = `${view.nca.edition} · ${levels.map((level) => labels[level]).join(' and ')}`;
-    document.getElementById('nca-scope').textContent = `${view.mode.toUpperCase()} · port ${view.port} · ${view.checked_at} · revision ${view.nca.revision}. ${view.nca.scope}`;
+    document.getElementById('nca-scope').textContent = `${view.mode.toUpperCase()} · port ${view.port} · ${view.checked_at} · Checker rules v${view.nca.revision}. ${view.nca.scope}`;
     const tones = { pass: 'pass', fail: 'fail', review: 'warn' };
     document.getElementById('nca-list').replaceChildren(...groups.map(({ issue, owner, members, states, actions }) => {
       const row = document.createElement('li');
@@ -1134,175 +922,61 @@ function initScanAndChecker() {
         head.append(makeStateBadge(tones[status] || 'info', `${labels[level]} · ${status.replaceAll('_', ' ')}`));
       }
       const action = document.createElement('p');
-      action.textContent = actions.join(' ');
+      action.textContent = actions.join(' ').replaceAll('§', 'clause ');
       row.append(head, action);
+      const commonClause = members.length > 1 && members.every(c => c.clause === members[0].clause);
       let evidence = row;
       if (members.length > 1) {
         evidence = document.createElement('details');
         const summary = document.createElement('summary');
         summary.textContent = `${members.length} checks`;
+        const context = document.createElement('span');
+        context.className = 'visually-hidden';
+        context.textContent = ` for ${issue} — ${owner}`;
+        if (commonClause) summary.append(` · ${clauseLabel(members[0].clause)}`);
+        summary.append(context);
         evidence.append(summary);
         row.append(evidence);
       }
       for (const c of members) {
         const detail = document.createElement('p');
         const states = members.length > 1 ? levels.map(level => `${labels[level]} ${c[level].replaceAll('_', ' ')}`) : [];
-        detail.textContent = [`§${c.clause}`, c.item === issue ? '' : c.item, c.observed, ...states].filter(Boolean).join(' · ');
+        detail.textContent = [commonClause ? '' : clauseLabel(c.clause), c.item === issue ? '' : c.item, c.observed, ...states].filter(Boolean).join(' · ');
         evidence.append(detail);
       }
       return row;
     }));
-    if (announceEl) announceEl.textContent = `${view.host}. ${summary}`;
-    setCheckerState('result');
+    return summary;
   }
 
-  function renderResult(report, cacheHeader, { impact = true, inPlace = false } = {}) {
-    if (!resultPanel || !scoreReadout) return;
+  function showResult(message) {
+    setCheckerState('result');
+    announceEl.textContent = `${lastRequest.target}. ${message}`;
+  }
 
-    stopTelemetry();
-    stopAnimations();
-    setRefreshing(false);
-    profile.disabled = false;
+  function renderTechnical(report, view, isSSH, port) {
+    // The policy assessment above owns the pass/fail decisions in NCA mode.
+    const observation = view.nca_target ? (_, label) => document.createTextNode(label) : makeStateBadge;
+    const evidence = document.getElementById('observed-evidence');
+    const rows = [['Checked at', report.checked_at], ...evidenceRows(report)];
+    evidence.hidden = false;
+    evidence.querySelector('tbody').replaceChildren(...rows.map(([label, value]) => {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th');
+      th.scope = 'row';
+      th.textContent = label;
+      const td = document.createElement('td');
+      td.dataset.label = 'Observation';
+      td.textContent = value;
+      tr.append(th, td);
+      return tr;
+    }));
 
-    const isSSH = report.mode === 'ssh';
-    const port = report.port || (isSSH ? 22 : 443);
-    const displayTarget =
-      isSSH && port !== 22
-        ? report.host.includes(':')
-          ? `[${report.host}]:${port}`
-          : `${report.host}:${port}`
-        : report.host;
-
-    const prevScore = inPlace && lastRenderedReport ? lastRenderedReport.score : 0;
-    lastRenderedReport = report;
-    lastCacheHeader = cacheHeader;
-
-    document.body.dataset.checkedHost = report.host;
-    document.body.dataset.checkedMode = isSSH ? 'ssh' : 'web';
-    document.body.dataset.checkedPort = String(port);
-    document.body.dataset.checkedFixGoal = report.fix_goal || '';
-    syncFixPrompt({
-      page: 'checker',
-      host: report.host,
-      mode: isSSH ? 'ssh' : 'web',
-      port,
-      fixGoal: report.fix_goal,
-      includeSSH: lastRequest?.legacyIncludeSSH,
-    });
-
-    const jsonLink = document.getElementById('result-json-link');
-    const mdLink = document.getElementById('result-md-link');
-    ncaPanel.hidden = !profile.value;
-    scoreReadout.toggleAttribute('data-nca', !!profile.value);
-    if (profile.value) {
-      const view = reportView(report, profile.value);
-      if (!view) return showError('Assessment unavailable', staleAssessment, displayTarget);
-      if (titleEl) titleEl.textContent = displayTarget;
-      jsonLink.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(view, null, 2));
-      mdLink.href = 'data:text/markdown;charset=utf-8,' + encodeURIComponent(ncaMarkdown(view));
-      jsonLink.download = `nca-${profile.value}.json`;
-      mdLink.download = `nca-${profile.value}.md`;
-      return renderNCA(view);
-    }
-    jsonLink.removeAttribute('download');
-    mdLink.removeAttribute('download');
-    if (isSSH) {
-      const sshParams = new URLSearchParams({ target: report.host });
-      if (port !== 22) sshParams.set('port', String(port));
-      if (jsonLink) jsonLink.setAttribute('href', `/api/v1/ssh?${sshParams.toString()}`);
-      const sshMdParams = new URLSearchParams(sshParams);
-      sshMdParams.set('format', 'md');
-      if (mdLink) mdLink.setAttribute('href', `/api/v1/ssh?${sshMdParams.toString()}`);
-    } else {
-      const apiParams = new URLSearchParams({ host: report.host });
-      if (lastRequest?.legacyIncludeSSH) apiParams.set('ssh', 'true');
-      if (jsonLink) jsonLink.setAttribute('href', `/api/v1/check?${apiParams.toString()}`);
-      const mdParams = new URLSearchParams(apiParams);
-      mdParams.set('format', 'md');
-      if (mdLink) mdLink.setAttribute('href', `/api/v1/check?${mdParams.toString()}`);
-    }
-
-    const cacheBadge = document.getElementById('result-cache-badge');
-    if (cacheBadge) {
-      const isLive = cacheHeader !== 'HIT';
-      cacheBadge.innerHTML = '';
-      if (isLive) {
-        const dot = document.createElement('span');
-        dot.className = 'live-dot state-pass';
-        dot.setAttribute('aria-hidden', 'true');
-        cacheBadge.append(dot);
-      }
-      const txt = document.createElement('span');
-      const modeTag = isSSH ? `SSH :${port} · ` : '';
-      txt.textContent = `${modeTag}${isLive ? 'Live' : 'Cached'} · ${report.duration_ms} ms`;
-      cacheBadge.append(txt);
-    }
-
-    const statusTone = report.tone || 'warn';
-    const gradeTone = report.grade === 'F' ? 'fail' : statusTone;
-    scoreReadout.setAttribute('data-tone', gradeTone);
-
-    if (resultFixBtn) {
-      const needsFix = gradeTone !== 'pass';
-      resetCopyVisual(resultFixBtn);
-      resultFixBtn.className = needsFix ? 'primary-pill-btn js-only' : 'quiet-btn js-only';
-      const labelEl = resultFixBtn.querySelector('[data-copy-label]');
-      if (labelEl) {
-        labelEl.textContent = needsFix ? 'Copy fix prompt' : isSSH ? 'Copy SSH prompt' : 'Copy audit prompt';
-      }
-    }
-
-    const statusEl = statusSlot?.querySelector('[data-res-status]');
-    if (statusEl) {
-      const nextStatus = makeStateBadge(gradeTone, report.status_label || report.status);
-      nextStatus.dataset.resStatus = '';
-      statusEl.replaceWith(nextStatus);
-    }
-
-    if (titleEl) titleEl.textContent = displayTarget;
-    scoreReadout.querySelector('[data-res-verdict]').textContent = report.verdict;
-
-    scoreReadout.querySelector('.score-figure').hidden = !report.grade;
-    resultPanel.querySelector('.score-pillars').hidden = !report.grade;
-    const gradeEl = scoreReadout.querySelector('[data-res-grade]');
-    gradeEl.textContent = report.grade;
-    gradeEl.setAttribute('aria-label', `Grade ${report.grade}`);
-
-    const totalEl = scoreReadout.querySelector('[data-res-total]');
-    const digitWidth = `${String(report.score).length}ch`;
-    const numSpan = document.createElement('span');
-    numSpan.className = 'score-num';
-    numSpan.style.minInlineSize = digitWidth;
-    const denomSpan = document.createElement('span');
-    denomSpan.className = 'score-denom';
-    denomSpan.textContent = ' / 100';
-    totalEl.replaceChildren(numSpan, denomSpan);
-    const renderScoreText = (val) => {
-      numSpan.textContent = String(val);
-    };
-
-    const traffic = report.breakdown.traffic_encryption;
-    const cert = report.breakdown.certificate_chain;
-    const trafficTone = traffic.score >= 50 ? 'pass' : traffic.score >= 30 ? 'warn' : 'fail';
-    const certTone = cert.score >= 36 ? 'pass' : cert.score === 0 ? 'fail' : 'warn';
-
-    const trafficLabelEl = resultPanel.querySelector('[data-res-traffic-label]');
-    if (trafficLabelEl) trafficLabelEl.textContent = traffic.label || (isSSH ? 'Key exchange' : 'Traffic encryption');
-    const trafficEl = resultPanel.querySelector('[data-res-traffic]');
-    trafficEl.textContent = `${traffic.score} / ${traffic.max}`;
-    trafficEl.className = `score-pillar-val tabular state-${trafficTone}`;
-    resultPanel.querySelector('[data-res-traffic-detail]').textContent = traffic.detail;
-    const trafficMeter = document.getElementById('traffic-meter');
-    trafficMeter?.setAttribute('aria-label', `${traffic.label || (isSSH ? 'Key exchange' : 'Traffic encryption')} score`);
-
-    const certLabelEl = resultPanel.querySelector('[data-res-cert-label]');
-    if (certLabelEl) certLabelEl.textContent = cert.label || (isSSH ? 'Host keys and hygiene' : 'Certificate chain');
-    const certEl = resultPanel.querySelector('[data-res-cert]');
-    certEl.textContent = `${cert.score} / ${cert.max}`;
-    certEl.className = `score-pillar-val tabular state-${certTone}`;
-    resultPanel.querySelector('[data-res-cert-detail]').textContent = cert.detail;
-    const certMeter = document.getElementById('cert-meter');
-    certMeter?.setAttribute('aria-label', `${cert.label || (isSSH ? 'Host keys and hygiene' : 'Certificate chain')} score`);
+    const tool = isSSH ? 'OpenSSH 10.0+' : 'OpenSSL 3.5+';
+    document.getElementById('verify-summary-hint').textContent = tool;
+    document.getElementById('verify-head-label').textContent = 'Default connection' + (view.openssl_verify_commands?.length > 1 ? ' followed by capability checks' : '');
+    document.getElementById('details-verify').hidden = !view.openssl_verify_commands?.length;
+    document.getElementById('checker-verify-cmd').textContent = (view.openssl_verify_commands || []).join('\n');
 
     const tlsWrap = document.getElementById('tls-details-wrap');
     const sshWrap = document.getElementById('ssh-details-wrap');
@@ -1322,7 +996,7 @@ function initScanAndChecker() {
       }
 
       const targetEl = resultPanel.querySelector('[data-ssh-target]');
-      if (targetEl) targetEl.textContent = `${report.host}:${port}`;
+      if (targetEl) targetEl.textContent = sshTargetLabel(report.host, port, true);
       const bannerEl = resultPanel.querySelector('[data-ssh-banner]');
       if (bannerEl) bannerEl.textContent = s.banner || (s.reachable ? 'n/a' : 'Unreachable');
 
@@ -1331,7 +1005,7 @@ function initScanAndChecker() {
         const kexCode = document.createElement('code');
         kexCode.textContent = s.negotiated_kex || 'none';
         let kexTone = 'fail';
-        let kexWord = 'Classical only';
+        let kexWord = 'Classical negotiated';
         if (unavailable) {
           kexTone = 'muted';
           kexWord = unavailable;
@@ -1342,7 +1016,7 @@ function initScanAndChecker() {
           kexTone = 'warn';
           kexWord = 'Pre-NIST hybrid';
         }
-        kexCell.replaceChildren(kexCode, document.createTextNode(' '), makeStateBadge(kexTone, kexWord));
+        kexCell.replaceChildren(kexCode, document.createTextNode(' '), observation(kexTone, kexWord));
       }
 
       const hostKeyCell = resultPanel.querySelector('[data-ssh-hostkey]');
@@ -1361,13 +1035,13 @@ function initScanAndChecker() {
           hkTone = 'fail';
           hkWord = 'Weak legacy';
         }
-        hostKeyCell.replaceChildren(hkCode, document.createTextNode(' '), makeStateBadge(hkTone, hkWord));
+        hostKeyCell.replaceChildren(hkCode, document.createTextNode(' '), observation(hkTone, hkWord));
       }
 
       const sshFbCell = resultPanel.querySelector('[data-ssh-fallback]');
       if (sshFbCell) {
         const pending = unavailable || s.classical_fallback_inconclusive;
-        sshFbCell.replaceChildren(makeStateBadge(
+        sshFbCell.replaceChildren(observation(
           pending ? 'muted' : s.classical_fallback_ok ? 'pass' : 'warn',
           unavailable || `Classical KEX ${fallbackStatus(s)}`,
         ));
@@ -1376,14 +1050,14 @@ function initScanAndChecker() {
       const sshHygieneCell = resultPanel.querySelector('[data-ssh-hygiene]');
       if (sshHygieneCell) {
         if (unavailable) {
-          sshHygieneCell.replaceChildren(makeStateBadge('muted', unavailable));
+          sshHygieneCell.replaceChildren(observation('muted', unavailable));
         } else {
           const issues = [
             ...(s.weak_algorithms || []).map((a) => `Weak: ${a}`),
             ...(s.legacy_experimental_drafts || []).map((a) => `Deprecated draft: ${a}`),
           ];
           sshHygieneCell.replaceChildren(
-            makeStateBadge(
+            observation(
               issues.length === 0 ? 'pass' : 'warn',
               issues.length === 0 ? 'Clean (no SHA-1 KEX, DSA, or deprecated drafts)' : issues.join(' · '),
             ),
@@ -1433,18 +1107,20 @@ function initScanAndChecker() {
         negTone = 'fail';
         negWord = 'Prefers classical';
       }
-      negCell.replaceChildren(negCode, document.createTextNode(' '), makeStateBadge(negTone, negWord));
+      negCell.replaceChildren(negCode, document.createTextNode(' '), observation(negTone, negWord));
 
       // A timeout cannot establish whether the server supports a feature.
       const timedOut = new Set(report.tls.inconclusive_checks || []);
       const fbCell = resultPanel.querySelector('[data-res-fallback]');
       if (!report.tls.reachable) {
-        fbCell.replaceChildren(makeStateBadge('muted', 'Unreachable'));
+        fbCell.replaceChildren(observation('muted', 'Unreachable'));
+      } else if (report.tls.protocol === 'TLSv1.2' && !report.tls.classical_tls13_fallback_ok && !timedOut.has('classical_tls13_fallback')) {
+        fbCell.replaceChildren(observation('muted', 'N/A (TLS 1.2 negotiated)'));
       } else if (timedOut.has('classical_tls13_fallback')) {
-        fbCell.replaceChildren(makeStateBadge('info', 'Classical TLS 1.3 not confirmed (timed out)'));
+        fbCell.replaceChildren(observation('info', 'Classical TLS 1.3 not confirmed (timed out)'));
       } else {
         fbCell.replaceChildren(
-          makeStateBadge(
+          observation(
             report.tls.classical_tls13_fallback_ok ? 'pass' : 'fail',
             report.tls.classical_tls13_fallback_ok ? 'Classical TLS 1.3 OK' : 'Classical TLS 1.3 failed',
           ),
@@ -1453,25 +1129,22 @@ function initScanAndChecker() {
 
       const hygieneCell = resultPanel.querySelector('[data-res-hygiene]');
       if (!report.tls.reachable) {
-        hygieneCell.replaceChildren(makeStateBadge('muted', 'Unreachable'));
+        hygieneCell.replaceChildren(observation('muted', 'Unreachable'));
       } else {
         const hygieneIssues = [];
         if (report.tls.tls10_accepted) hygieneIssues.push('TLS 1.0 accepted');
         if (report.tls.tls11_accepted) hygieneIssues.push('TLS 1.1 accepted');
         if (report.tls.static_rsa_accepted) hygieneIssues.push('Static RSA accepted');
-        if (report.tls.middlebox_mtu_drop) hygieneIssues.push('Middlebox MTU drop');
+        if (report.tls.draft_kyber_accepted) hygieneIssues.push('Draft Kyber accepted');
+        const failed = hygieneIssues.length > 0;
+        if (report.tls.middlebox_mtu_drop) hygieneIssues.push('Larger ClientHello failed · cause unconfirmed');
         if (report.tls.hello_retry_request) hygieneIssues.push('HRR observed');
-        const unconfirmed = ['tls10', 'tls11', 'static_rsa', 'pq_clienthello_drop'].filter((id) => timedOut.has(id));
-        if (hygieneIssues.length === 0 && unconfirmed.length > 0) {
-          hygieneCell.replaceChildren(makeStateBadge('info', `Not confirmed (timed out): ${unconfirmed.join(', ')}`));
-        } else {
-          hygieneCell.replaceChildren(
-            makeStateBadge(
-              hygieneIssues.length === 0 ? 'pass' : report.tls.hello_retry_request && hygieneIssues.length === 1 ? 'info' : 'fail',
-              hygieneIssues.length === 0 ? 'Clean (no TLS 1.0/1.1 or static RSA)' : hygieneIssues.join(' · '),
-            ),
-          );
-        }
+        const unconfirmed = ['tls10', 'tls11', 'static_rsa', 'draft_kyber', 'pq_clienthello_drop'].filter(id => timedOut.has(id));
+        if (unconfirmed.length) hygieneIssues.push('Timed out: ' + unconfirmed.join(', '));
+        hygieneCell.replaceChildren(observation(
+          failed ? 'fail' : hygieneIssues.length ? 'info' : 'pass',
+          hygieneIssues.join(' · ') || 'Clean (no TLS 1.0/1.1 or static RSA)',
+        ));
       }
 
       // Other protocols table
@@ -1484,7 +1157,7 @@ function initScanAndChecker() {
           th.textContent = row.label;
           const td = document.createElement('td');
           td.setAttribute('data-label', 'Observed posture');
-          td.append(makeStateBadge(row.tone, row.text));
+          td.append(observation(row.tone, row.text));
           tr.append(th, td);
           return tr;
         });
@@ -1494,6 +1167,125 @@ function initScanAndChecker() {
         protoWrap.hidden = true;
       }
     }
+
+  }
+
+  function renderResult(report, cacheHeader, { impact = true, inPlace = false } = {}) {
+    if (!resultPanel || !scoreReadout) return;
+
+    finishProbe();
+
+    const isSSH = report.mode === 'ssh';
+    const port = report.port || (isSSH ? 22 : 443);
+    const displayTarget = lastRequest.target;
+    const prevScore = inPlace && lastRenderedReport ? lastRenderedReport.score : 0;
+    lastRenderedReport = report;
+    lastCacheHeader = cacheHeader;
+
+    syncFixPrompt({ host: report.host, mode: lastRequest.mode, port, fixGoal: report.fix_goal, includeSSH: lastRequest.legacyIncludeSSH });
+
+    const view = reportView(report, profile.value);
+    if (!view) return showError('Assessment unavailable', staleAssessment, { keepReport: true });
+    const kind = profile.value ? 'nca-' + profile.value : lastRequest.mode;
+    const name = [report.host, port, kind, report.checked_at].join('-').replaceAll(':', '_');
+    function download(ext, type, contents) {
+      const link = document.getElementById('result-' + ext + '-link');
+      if (link.protocol === 'blob:') URL.revokeObjectURL(link.href);
+      link.href = URL.createObjectURL(new Blob([contents], { type: type + ';charset=utf-8' }));
+      link.download = name + '.' + ext;
+    }
+    download('json', 'application/json', JSON.stringify(view, null, 2));
+    download('md', 'text/markdown', formatReportMarkdown(view));
+    ncaPanel.hidden = !profile.value;
+    scoreReadout.toggleAttribute('data-nca', !!profile.value);
+    titleEl.textContent = displayTarget;
+    renderTechnical(report, view, isSSH, port);
+
+    const cacheBadge = document.getElementById('result-cache-badge');
+    if (cacheBadge) {
+      const isLive = cacheHeader !== 'HIT';
+      cacheBadge.innerHTML = '';
+      if (isLive) {
+        const dot = document.createElement('span');
+        dot.className = 'live-dot state-pass';
+        dot.setAttribute('aria-hidden', 'true');
+        cacheBadge.append(dot);
+      }
+      const txt = document.createElement('span');
+      const modeTag = isSSH ? `SSH :${port} · ` : '';
+      txt.textContent = `${modeTag}${isLive ? 'Live' : 'Cached'} · ${report.duration_ms} ms`;
+      cacheBadge.append(txt);
+    }
+
+    if (profile.value) return showResult(renderNCA(view));
+
+    const statusTone = report.tone || 'warn';
+    const gradeTone = report.grade === 'F' ? 'fail' : statusTone;
+    scoreReadout.setAttribute('data-tone', gradeTone);
+
+    if (resultFixBtn) {
+      const needsFix = gradeTone !== 'pass';
+      resetCopyVisual(resultFixBtn);
+      resultFixBtn.className = needsFix ? 'primary-pill-btn js-only' : 'quiet-btn js-only';
+      const labelEl = resultFixBtn.querySelector('[data-copy-label]');
+      if (labelEl) {
+        labelEl.textContent = needsFix ? 'Copy fix prompt' : isSSH ? 'Copy SSH prompt' : 'Copy audit prompt';
+      }
+    }
+
+    const statusEl = statusSlot?.querySelector('[data-res-status]');
+    if (statusEl) {
+      const nextStatus = makeStateBadge(gradeTone, report.status_label || report.status);
+      nextStatus.dataset.resStatus = '';
+      statusEl.replaceWith(nextStatus);
+    }
+
+    scoreReadout.querySelector('[data-res-verdict]').textContent = report.verdict;
+
+    scoreReadout.querySelector('.score-figure').hidden = !report.grade;
+    const pillars = resultPanel.querySelector('.score-pillars');
+    pillars.hidden = isSSH ? !report.ssh?.negotiated_kex : !report.tls.reachable;
+    pillars.toggleAttribute('data-ungraded', !report.grade);
+    pillars.setAttribute('aria-label', report.grade ? 'Score breakdown' : 'Observed results');
+    const gradeEl = scoreReadout.querySelector('[data-res-grade]');
+    gradeEl.textContent = report.grade;
+    gradeEl.setAttribute('aria-label', `Grade ${report.grade}`);
+
+    const totalEl = scoreReadout.querySelector('[data-res-total]');
+    const digitWidth = `${String(report.score).length}ch`;
+    const numSpan = document.createElement('span');
+    numSpan.className = 'score-num';
+    numSpan.style.minInlineSize = digitWidth;
+    const denomSpan = document.createElement('span');
+    denomSpan.className = 'score-denom';
+    denomSpan.textContent = ' / 100';
+    totalEl.replaceChildren(numSpan, denomSpan);
+    const renderScoreText = (val) => {
+      numSpan.textContent = String(val);
+    };
+
+    const traffic = report.breakdown.traffic_encryption;
+    const cert = report.breakdown.certificate_chain;
+    const trafficTone = traffic.score >= 50 ? 'pass' : traffic.score >= 30 ? 'warn' : 'fail';
+    const certTone = cert.score >= 36 ? 'pass' : cert.score === 0 ? 'fail' : 'warn';
+
+    const trafficLabelEl = resultPanel.querySelector('[data-res-traffic-label]');
+    if (trafficLabelEl) trafficLabelEl.textContent = traffic.label || (isSSH ? 'Key exchange' : 'Traffic encryption');
+    const trafficEl = resultPanel.querySelector('[data-res-traffic]');
+    trafficEl.textContent = `${traffic.score} / ${traffic.max}`;
+    trafficEl.className = `score-pillar-val tabular state-${trafficTone}`;
+    resultPanel.querySelector('[data-res-traffic-detail]').textContent = traffic.detail;
+    const trafficMeter = document.getElementById('traffic-meter');
+    trafficMeter?.setAttribute('aria-label', `${traffic.label || (isSSH ? 'Key exchange' : 'Traffic encryption')} score`);
+
+    const certLabelEl = resultPanel.querySelector('[data-res-cert-label]');
+    if (certLabelEl) certLabelEl.textContent = cert.label || (isSSH ? 'Host keys and hygiene' : 'Certificate chain');
+    const certEl = resultPanel.querySelector('[data-res-cert]');
+    certEl.textContent = `${cert.score} / ${cert.max}`;
+    certEl.className = `score-pillar-val tabular state-${certTone}`;
+    resultPanel.querySelector('[data-res-cert-detail]').textContent = cert.detail;
+    const certMeter = document.getElementById('cert-meter');
+    certMeter?.setAttribute('aria-label', `${cert.label || (isSSH ? 'Host keys and hygiene' : 'Certificate chain')} score`);
 
     renderComplianceProfiles(report);
 
@@ -1534,13 +1326,13 @@ function initScanAndChecker() {
       actions.className = 'finding-actions';
       if (isSafeRelativeHref(f.fix_href) && f.fix_label) {
         const a1 = document.createElement('a');
-        a1.href = f.fix_href;
+        a1.href = guidePagePath(f.fix_href);
         a1.textContent = f.fix_label;
         actions.append(a1);
       }
       if (isSafeRelativeHref(f.ref_href) && f.ref_label) {
         const a2 = document.createElement('a');
-        a2.href = f.ref_href;
+        a2.href = guidePagePath(f.ref_href);
         a2.textContent = f.ref_label;
         actions.append(a2);
       }
@@ -1560,27 +1352,9 @@ function initScanAndChecker() {
     }
     list.replaceChildren(...items);
 
-    const verifyHint = document.getElementById('verify-summary-hint');
-    const verifyHead = document.getElementById('verify-head-label');
-    if (verifyHint) verifyHint.textContent = isSSH ? 'OpenSSH 10.0+ and CLI' : 'OpenSSL 3.5+ and CLI';
-    if (verifyHead) verifyHead.textContent = isSSH ? 'Independent local check with OpenSSH 10.0+' : 'Independent local check with OpenSSL 3.5+';
-
-    const verifyCmd = document.getElementById('checker-verify-cmd');
-    if (verifyCmd) {
-      if (isSSH) {
-        verifyCmd.textContent =
-          report.openssl_verify_commands && report.openssl_verify_commands.length > 0
-            ? `# 1) Hybrid PQ KEX (RFC 10042)\n${report.openssl_verify_commands[0]}\n# 2) Classical KEX fallback\n${report.openssl_verify_commands[1] || ''}`
-            : `# 1) Hybrid PQ KEX (RFC 10042)\nssh -vvv -o BatchMode=yes -o PreferredAuthentications=none -o KexAlgorithms=mlkem768x25519-sha256 -p ${port} ${report.host} 2>&1 | grep -E 'kex: algorithm|host key algorithm'`;
-      } else {
-        verifyCmd.textContent =
-          report.openssl_verify_commands && report.openssl_verify_commands.length > 0
-            ? `# 1) Hybrid PQ negotiation\n${report.openssl_verify_commands[0]}\n# 2) Classical TLS 1.3 fallback\n${report.openssl_verify_commands[1] || ''}`
-            : `# 1) Hybrid PQ negotiation\nopenssl s_client -connect ${report.host}:${port} -servername ${report.host} -tls1_3 -groups X25519MLKEM768 -brief </dev/null`;
-      }
-    }
-
-    setCheckerState('result');
+    showResult(report.grade
+      ? `${cacheHeader === 'HIT' ? 'Cached. ' : ''}${report.status_label}. Score ${report.score} out of 100, grade ${report.grade}.`
+      : report.verdict);
 
     // Focal impact-frame lock-in + synchronized CSS meter sweep and tabular roll-up
     const doImpact = report.grade && impact && !prefersReducedMotion();
@@ -1599,287 +1373,169 @@ function initScanAndChecker() {
     }
   }
 
-  async function runLiveProbe(
-    rawInput,
-    { mode = activeMode, pushUrl = true, refresh = false, preserveView = false, legacyIncludeSSH = false } = {},
-  ) {
-    const runMode = mode === 'ssh' ? 'ssh' : 'web';
-    setActiveMode(runMode);
+  // A mode change or rejected input temporarily clears a result. Replace that
+  // empty entry on submit so Back returns to the last valid target.
+  function saveLocation(push = false) {
+    const params = new URLSearchParams();
+    if (activeMode === 'ssh') params.set('mode', 'ssh');
+    if (lastRequest) {
+      params.set(activeMode === 'ssh' ? 'target' : 'host', lastRequest.target);
+      if (lastRequest.legacyIncludeSSH) params.set('ssh', 'true');
+    }
+    if (profile.value) params.set('nca', profile.value);
+    const url = '/checker/' + (params.size ? '?' + params : '');
+    const history = window.history;
+    const draft = !lastRequest && (push || !!history.state?.draft);
+    if (push && !history.state?.draft) history.pushState({ draft }, '', url);
+    else history.replaceState({ draft }, '', url);
+    currentSearch = window.location.search;
+  }
 
-    let host = '';
-    let port = runMode === 'ssh' ? 22 : 443;
-    let display = '';
+  function clearTarget(mode) {
+    const hadTarget = !!lastRequest;
+    resetChecker(mode);
+    saveLocation(hadTarget);
+  }
 
-    if (runMode === 'ssh') {
-      const parsed = cleanSSHTarget(rawInput);
-      if (!parsed.ok) {
-        if (activeController) {
-          activeController.abort();
-          activeController = null;
-        }
-        lastRequest = null;
-        if (retryBtn) retryBtn.hidden = true;
-        shakeForm(scanForm);
-        showError(parsed.title, parsed.detail, MODE_META.ssh.idleTitle);
-        scanInput?.focus();
-        return;
-      }
-      host = parsed.host;
-      port = parsed.port;
-      display = parsed.display;
-    } else {
-      const cleanHost = cleanHostname(rawInput);
-      if (!cleanHost) {
-        if (activeController) {
-          activeController.abort();
-          activeController = null;
-        }
-        lastRequest = null;
-        if (retryBtn) retryBtn.hidden = true;
-        shakeForm(scanForm);
-        showError(
-          'Invalid public hostname',
-          'Enter a public DNS domain such as cloudflare.com. For a raw IP or custom SSH port, switch to SSH host mode or use the local cryptodoom CLI with --allow-private.',
-          MODE_META.web.idleTitle,
-        );
-        scanInput?.focus();
-        return;
-      }
-      host = cleanHost;
-      display = cleanHost;
+  async function runLiveProbe(rawInput, {
+    mode: runMode = activeMode, explicitPort, restore = false, legacyIncludeSSH = false,
+  } = {}) {
+    const isSSH = runMode === 'ssh';
+    const parsed = isSSH ? cleanSSHTarget(rawInput, explicitPort) : validatePublicHost(rawInput, explicitPort);
+    const { host, port } = parsed;
+    if (!host) {
+      clearTarget(runMode);
+      scanInput.value = rawInput;
+      return invalidInput(parsed.detail);
     }
 
-    const cacheSubKey = runMode === 'ssh' ? String(port) : legacyIncludeSSH ? '1' : '0';
+    const display = parsed.display || host;
+    const sameTarget = !restore && lastRequest?.mode === runMode && lastRequest.target === display;
+    if (sameTarget && activeController) return;
+    if (sameTarget) legacyIncludeSSH = lastRequest.legacyIncludeSSH;
+    // Retry can read the coordinator cache after a rate limit. Only a visible result can be refreshed.
+    const refresh = sameTarget && !resultPanel.hidden;
+    if (!refresh) resetChecker(runMode);
     lastRequest = { mode: runMode, target: display, legacyIncludeSSH };
-    if (retryBtn) retryBtn.hidden = false;
-    if (scanInput) scanInput.value = display;
-
-    if (pushUrl) {
-      const nextParams =
-        runMode === 'ssh'
-          ? new URLSearchParams({ mode: 'ssh', target: display })
-          : new URLSearchParams({ host });
-      if (runMode === 'web' && legacyIncludeSSH) nextParams.set('ssh', 'true');
-      if (profile.value) nextParams.set('nca', profile.value);
-      window.history.replaceState(null, '', `/checker/?${nextParams.toString()}`);
-    }
-
-    document.body.dataset.checkedHost = host;
-    document.body.dataset.checkedMode = runMode;
-    document.body.dataset.checkedPort = String(port);
-    document.body.dataset.checkedFixGoal = '';
-    syncFixPrompt({ page: 'checker', host, mode: runMode, port, fixGoal: '', includeSSH: legacyIncludeSSH });
+    scanInput.value = display;
+    if (!restore) saveLocation(!sameTarget);
 
     presetBtns.forEach((b) => {
       const sameMode = (b.dataset.presetMode || 'web') === runMode;
       b.setAttribute('aria-current', sameMode && b.dataset.preset === display ? 'true' : 'false');
     });
 
-    // Optimistic 0ms hit from client session cache when not explicitly refreshing
-    if (!refresh) {
+    const cacheSubKey = isSSH ? String(port) : legacyIncludeSSH ? '1' : '0';
+    function matchesTarget(report) {
+      const protocol = isSSH ? report?.ssh : report?.tls;
+      return report?.host === host && report.port === port && (report.mode ?? 'web') === runMode &&
+        protocol && typeof protocol === 'object' && report.breakdown?.traffic_encryption && report.breakdown.certificate_chain;
+    }
+    if (!sameTarget) {
       const cached = readCachedReport(runMode, host, cacheSubKey);
-      if (cached) {
-        if (activeController) {
-          activeController.abort();
-          activeController = null;
-        }
-        renderResult(cached, 'HIT', { impact: true, inPlace: false });
-        if (announceEl && !profile.value) {
-          announceEl.textContent = `Loaded cached check for ${display}. Score ${cached.score} out of 100, grade ${cached.grade}.`;
-        }
-        return;
-      }
+      if (matchesTarget(cached)) return renderResult(cached, 'HIT');
     }
 
-    if (activeController) {
-      activeController.abort();
-    }
     const controller = new AbortController();
     activeController = controller;
     profile.disabled = true;
-
-    const keepInPlace =
-      preserveView &&
-      document.body.dataset.checkerState === 'result' &&
-      lastRenderedReport &&
-      (lastRenderedReport.mode === 'ssh' ? 'ssh' : 'web') === runMode &&
-      lastRenderedReport.host === host &&
-      (runMode !== 'ssh' || (lastRenderedReport.port || 22) === port);
-
-    if (keepInPlace) {
+    announceEl.textContent = `Waiting for results for ${display}.`;
+    if (refresh) {
       setRefreshing(true);
     } else {
-      clearScanDelay();
-      const enterScanning = () => {
-        if (activeController !== controller || controller.signal.aborted) return;
-        if (titleEl) titleEl.textContent = display;
-        applyCheckerState('scanning');
-        startTelemetry(runMode, legacyIncludeSSH);
-      };
-      if (pushUrl) {
-        const submitBtn = scanForm?.querySelector('.scan-submit');
-        if (submitBtn) submitBtn.setAttribute('data-busy', '');
-        scanningDelayTimer = setTimeout(enterScanning, 110);
-      } else {
-        enterScanning();
-      }
+      titleEl.textContent = display;
+      setCheckerState('scanning');
+      startTelemetry();
     }
 
-    let endpoint = '';
-    if (runMode === 'ssh') {
-      const query = new URLSearchParams({ target: host });
-      if (port !== 22) query.set('port', String(port));
-      if (refresh) query.set('refresh', 'true');
-      endpoint = `/api/v1/ssh?${query.toString()}`;
-    } else {
-      const query = new URLSearchParams({ host });
-      if (legacyIncludeSSH) query.set('ssh', 'true');
-      if (refresh) query.set('refresh', 'true');
-      endpoint = `/api/v1/check?${query.toString()}`;
-    }
-
+    const query = new URLSearchParams(isSSH ? { target: host } : { host });
+    if (isSSH && port !== 22) query.set('port', String(port));
+    if (legacyIncludeSSH) query.set('ssh', 'true');
+    query.set('view', 'full');
+    if (refresh) query.set('refresh', 'true');
+    const endpoint = `/api/v1/${isSSH ? 'ssh' : 'check'}?${query}`;
+    // Two bounded container startups plus one check. Never retry a submitted job here.
+    const timeoutSeconds = 50;
     const signal =
       typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)])
+        ? AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutSeconds * 1000)])
         : controller.signal;
 
+    let res, payload;
     try {
-      const res = await fetch(endpoint, {
+      res = await fetch(endpoint, {
         headers: { Accept: 'application/json' },
-        cache: 'no-store', // Shared coordinator and versioned session cache own freshness.
+        cache: 'no-store',
         signal,
       });
-      if (activeController !== controller || controller.signal.aborted) return;
-
-      const cacheHeader = res.headers.get('X-Cryptodoom-Cache') || 'MISS';
-      const contentType = res.headers.get('Content-Type') || '';
-      let payload = null;
-      if (contentType.includes('json')) {
-        try {
-          payload = await res.json();
-        } catch {
-          payload = null;
-        }
-      }
-      if (activeController !== controller || controller.signal.aborted) return;
-
-      if (!res.ok) {
-        showError(
-          payload?.title || `Probe error (HTTP ${res.status})`,
-          payload?.detail || 'The check could not be completed. Retry in a moment.',
-          display,
-        );
-        return;
-      }
-
-      const validPayload =
-        payload &&
-        payload.breakdown &&
-        (runMode === 'ssh' ? Boolean(payload.ssh) : Boolean(payload.tls));
-      if (!validPayload) {
-        showError(
-          'Unexpected response',
-          'The checker API returned an invalid response body. Retry in a moment.',
-          display,
-        );
-        return;
-      }
-
-      writeCachedReport(runMode, host, cacheSubKey, payload);
-      renderResult(payload, cacheHeader, { impact: true, inPlace: keepInPlace });
-      if (announceEl && !profile.value) {
-        announceEl.textContent = payload.grade
-          ? `${payload.status_label} for ${display}. Score ${payload.score} out of 100, grade ${payload.grade}.`
-          : `${display}. ${payload.verdict}`;
-      }
+      if (activeController !== controller) return;
+      if (res.headers.get('Content-Type')?.includes('json')) payload = await res.json();
     } catch (err) {
-      if (activeController !== controller || controller.signal.aborted) {
-        return;
-      }
-      const isTimeout = err instanceof DOMException && err.name === 'TimeoutError';
-      showError(
-        isTimeout ? 'Probe timed out' : 'Network error',
-        isTimeout
-          ? `The live check for ${display} exceeded 25 seconds. The target may be dropping connections or cold-starting.`
-          : 'Could not reach the cryptodoom checker API. Check your connection and retry.',
-        display,
+      if (activeController !== controller) return;
+      const timedOut = signal.reason?.name === 'TimeoutError' || err?.name === 'TimeoutError';
+      if (timedOut) return showError('Probe timed out', `The live check for ${display} exceeded ${timeoutSeconds} seconds. Retry in a moment.`);
+      if (!res) return showError('Network error', 'Could not reach the cryptodoom checker API. Check your connection and retry.');
+      // A malformed body still has a useful HTTP status.
+    }
+    if (activeController !== controller) return;
+    if (!res.ok) {
+      return showError(
+        payload?.title || `Probe error (HTTP ${res.status})`,
+        payload?.detail || 'The check could not be completed. Retry in a moment.',
       );
     }
+    if (!matchesTarget(payload)) {
+      return showError('Unexpected response', 'The checker API returned an invalid response body. Retry in a moment.');
+    }
+    writeCachedReport(runMode, host, cacheSubKey, payload);
+    renderResult(payload, res.headers.get('X-Cryptodoom-Cache') || 'MISS', { inPlace: refresh });
   }
 
-  modeBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextMode = btn.dataset.checkMode === 'ssh' ? 'ssh' : 'web';
-      if (nextMode === activeMode) return;
-      if (scanInput && lastRequest && scanInput.value === lastRequest.target) {
-        scanInput.value = '';
-      }
-      setActiveMode(nextMode, { focusInput: true });
-    });
+  modeBtns.forEach(btn => btn.addEventListener('click', () => {
+    if (btn.dataset.checkMode === activeMode) return;
+    clearTarget(btn.dataset.checkMode);
+    scanInput.focus();
+  }));
+
+  scanForm.addEventListener('submit', e => {
+    e.preventDefault();
+    runLiveProbe(scanInput.value);
+  });
+  // Presets and Retry disappear when the request starts. Preserve keyboard focus.
+  function checkFromButton(target) {
+    runLiveProbe(target);
+    titleEl.focus();
+  }
+  presetBtns.forEach(btn => btn.addEventListener('click', () => checkFromButton(btn.dataset.preset)));
+  retryBtn.addEventListener('click', () => {
+    if (lastRequest) checkFromButton(lastRequest.target);
+  });
+  replayBtn.addEventListener('click', () => {
+    if (!resultPanel.hidden) runLiveProbe(lastRequest.target);
   });
 
-  if (scanForm) {
-    scanForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const target = scanInput?.value || '';
-      const display = activeMode === 'ssh' ? cleanSSHTarget(target).display : cleanHostname(target);
-      const sameTarget = lastRequest?.mode === activeMode && lastRequest.target === display;
-      runLiveProbe(target, {
-        mode: activeMode, refresh: sameTarget, preserveView: sameTarget,
-        legacyIncludeSSH: sameTarget && lastRequest.legacyIncludeSSH,
-      });
-    });
-  }
-
-  presetBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const presetMode = btn.dataset.presetMode === 'ssh' ? 'ssh' : 'web';
-      runLiveProbe(btn.dataset.preset, { mode: presetMode, pushUrl: true, refresh: false });
-    });
-  });
-
-  function repeatLast(preserveView) {
-    if (lastRequest) runLiveProbe(lastRequest.target, { ...lastRequest, refresh: true, preserveView });
-  }
-  replayBtn?.addEventListener('click', () => repeatLast(true));
-  retryBtn?.addEventListener('click', () => repeatLast(false));
-
-  const params = new URLSearchParams(window.location.search);
-  profile.value = params.get('nca') || '';
-  if (profile.selectedIndex === -1) profile.value = 'both';
-  syncFixPrompt();
   profile.addEventListener('change', () => {
-    const url = new URL(window.location.href);
-    if (profile.value) url.searchParams.set('nca', profile.value);
-    else url.searchParams.delete('nca');
-    window.history.replaceState(null, '', url);
-    if (lastRenderedReport && document.body.dataset.checkerState === 'result') {
-      renderResult(lastRenderedReport, lastCacheHeader, { impact: false });
-    } else {
-      syncFixPrompt();
-    }
+    saveLocation();
+    if (lastRenderedReport) renderResult(lastRenderedReport, lastCacheHeader, { impact: false });
+    else syncFixPrompt();
   });
-  const queryMode = (params.get('mode') || '').toLowerCase();
-  const rawSSHTarget = (params.get('target') || '').trim();
-  const rawQueryHost = (params.get('host') || '').trim();
-  const legacySSHParam = (params.get('ssh') || '').toLowerCase();
-  const legacyIncludeSSH = legacySSHParam === '1' || legacySSHParam === 'true';
 
-  if (queryMode === 'ssh' || rawSSHTarget) {
-    setActiveMode('ssh');
-    const portParam = (params.get('port') || '').trim();
-    const initialTarget = rawSSHTarget || rawQueryHost;
-    if (initialTarget) {
-      const withPort =
-        portParam && !initialTarget.includes(':') ? `${initialTarget}:${portParam}` : initialTarget;
-      runLiveProbe(withPort, { mode: 'ssh', pushUrl: false, refresh: false });
-    }
-  } else {
-    setActiveMode('web');
-    if (rawQueryHost) {
-      runLiveProbe(rawQueryHost, { mode: 'web', pushUrl: false, refresh: false, legacyIncludeSSH });
-    }
+  function restoreLocation() {
+    // Following an in-page link must not restart a check or erase a draft.
+    if (currentSearch === window.location.search) return;
+    currentSearch = window.location.search;
+    const params = new URLSearchParams(currentSearch);
+    profile.value = params.get('nca') || '';
+    if (profile.selectedIndex === -1) profile.value = 'both';
+    const target = params.get('target') || '';
+    const mode = target || params.get('mode')?.toLowerCase() === 'ssh' ? 'ssh' : 'web';
+    const raw = target || params.get('host');
+    if (!raw) return resetChecker(mode);
+    const legacyIncludeSSH = mode === 'web' && /^(1|true)$/i.test(params.get('ssh'));
+    runLiveProbe(raw, { mode, explicitPort: params.get('port'), restore: true, legacyIncludeSSH });
   }
+  window.addEventListener('popstate', restoreLocation);
+  restoreLocation();
 }
 
 // --- 8. Guides Index Instant Filtering ---

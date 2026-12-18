@@ -67,9 +67,6 @@ func handleProbe(w http.ResponseWriter, r *http.Request) {
 	// Hard safety invariant: hosted probe server NEVER allows private/loopback/internal targets.
 	req.AllowPrivate = false
 	req.Timeout = 15 * time.Second
-	if req.Mode != "ssh" {
-		req.Port = 443
-	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 16*time.Second)
 	defer cancel()

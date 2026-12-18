@@ -188,12 +188,37 @@ func TestNCAChain(t *testing.T) {
 	requireNCA(t, r, "Certificate 1 · leaf validity", pass, review)
 }
 
+func TestNCAObservedOptions(t *testing.T) {
+	r := hybridTLSReport()
+	r.EmailMX = &MXResult{Hosts: []MXHostResult{
+		{Host: "plain", Reachable: true},
+		{Host: "timeout", Error: "timeout"},
+		{Host: "failed", Reachable: true, Error: "handshake failed"},
+	}}
+	r.SSH = &SSHResult{Reachable: true, WeakAlgorithms: []string{"ssh-dss"}, LegacyExperimentalDrafts: []string{"ssh-mldsa44-ed25519@openssh.com"}}
+	assessNCA(r)
+	requireNCA(t, r, "MX plain", review, review)
+	requireNCA(t, r, "MX timeout", unknown, unknown)
+	requireNCA(t, r, "MX failed", unknown, unknown)
+	requireNCA(t, r, "SSH", unknown, unknown)
+	requireNCA(t, r, "Advertised SSH options outside the lists", fail, fail)
+	for _, c := range r.NCA.Checks {
+		if c.Item == "MX plain" && c.Observed != "STARTTLS not offered" {
+			t.Fatal(c)
+		}
+		if c.Item == "Advertised SSH options outside the lists" && c.Observed != "ssh-dss, ssh-mldsa44-ed25519@openssh.com" {
+			t.Fatal(c)
+		}
+	}
+}
+
 func TestNCASSH(t *testing.T) {
 	r := &Report{Mode: "ssh", SSH: &SSHResult{Reachable: true, Banner: "SSH-2.0-test"}}
 	assessNCA(r)
 	requireNCA(t, r, "SSH", unknown, unknown)
 	r.SSH = &SSHResult{Reachable: true, NegotiatedKEX: "mlkem768x25519-sha256", HostKeyAlgorithm: "ecdsa-sha2-nistp521", ReadCipher: "aes128-gcm@openssh.com", WriteCipher: "aes256-gcm@openssh.com"}
 	assessNCA(r)
+	requireNCA(t, r, "SSH version", review, review)
 	requireNCA(t, r, "SSH key exchange", review, fail)
 	requireNCA(t, r, "SSH host key", pass, pass)
 	requireNCA(t, r, "SSH read", pass, fail)

@@ -113,11 +113,11 @@ func TestProbeLocalMockTLSServers(t *testing.T) {
 	_, p256CAChain := generateTestCertChain(t, elliptic.P256(), elliptic.P256())
 
 	// Direct certificate audit checks: P-256 CA vs P-384 CA vs Go 1.27 ML-DSA-65 cert!
-	p256Audit := auditCertificateChain(p256CAChain, "localhost", time.Now())
+	p256Audit := auditCertificateChain(p256CAChain, "localhost", time.Now(), nil)
 	if !p256Audit.HasP256CA || !p256Audit.ChromeP256CutoffRisk {
 		t.Fatalf("expected P-256 CA detection, got %+v", p256Audit)
 	}
-	p384Audit := auditCertificateChain(p384Chain, "localhost", time.Now())
+	p384Audit := auditCertificateChain(p384Chain, "localhost", time.Now(), nil)
 	if p384Audit.HasP256CA {
 		t.Fatalf("unexpected P-256 CA flag on P-384 chain")
 	}
@@ -347,7 +347,7 @@ func TestP256CACutoffUsesLeafExpiry(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, chain := generateTestCertChainValid(t, elliptic.P256(), elliptic.P256(), issued, tc.leafNotAfter)
-			audit := auditCertificateChain(chain, "localhost", issued.Add(24*time.Hour))
+			audit := auditCertificateChain(chain, "localhost", issued.Add(24*time.Hour), nil)
 			if !audit.HasP256CA || audit.P256Cutoff != tc.want {
 				t.Fatalf("got has_p256_ca=%v p256_cutoff=%q, want true %q", audit.HasP256CA, audit.P256Cutoff, tc.want)
 			}
@@ -378,7 +378,7 @@ func TestP256CACutoffUsesLeafExpiry(t *testing.T) {
 	}
 
 	_, p384Chain := generateTestCertChainValid(t, elliptic.P384(), elliptic.P256(), issued, issued.Add(200*24*time.Hour))
-	if got := auditCertificateChain(p384Chain, "localhost", issued.Add(24*time.Hour)).P256Cutoff; got != P256CutoffNone {
+	if got := auditCertificateChain(p384Chain, "localhost", issued.Add(24*time.Hour), nil).P256Cutoff; got != P256CutoffNone {
 		t.Fatalf("P-384 CA chain: got p256_cutoff=%q, want %q", got, P256CutoffNone)
 	}
 }

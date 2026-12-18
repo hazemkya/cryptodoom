@@ -27,10 +27,14 @@
       "custom_domain": true
     }
   ],
+  "build": {
+    "command": "node scripts/build-site.mjs",
+    "watch_dir": ["worker", "public", "scripts"]
+  },
   "assets": {
-    "directory": "./public",
+    "directory": "./dist/site",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/mcp", "/health", "/llms.txt", "/guides/*", "/guide", "/guide/*", "/checker/*", "/"]
+    "run_worker_first": ["/api/*", "/mcp", "/health", "/llms.txt", "/guides/*", "/guide", "/guide/*", "/checker", "/checker/*", "/"]
   },
   "containers": [
     {

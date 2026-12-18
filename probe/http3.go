@@ -79,18 +79,18 @@ func probeHTTP3(
 
 	if clErr == nil {
 		res.CipherSuite = tls.CipherSuiteName(clState.CipherSuite)
-		// Classical QUIC succeeded while PQ QUIC failed -> strong signal of QUIC Initial UDP fragmentation drop!
+		// A TLS alert or an expired overall budget does not imply packet loss.
 		res.Reachable = true
-		res.UDPFragmentationSuspected = true
+		res.UDPFragmentationSuspected = ctx.Err() == nil && isTimeoutErr(pqErr)
 		res.NegotiatedGroup = curveName(clState.CurveID)
 		res.NegotiatedGroupID = curveHex(clState.CurveID)
 		res.ALPN = clState.NegotiatedProtocol
 		res.LatencyMs = clMs
-		res.Error = pqErr.Error()
+		res.Error = sanitizeProbeErr(pqErr)
 		return res
 	}
 
-	res.Error = pqErr.Error()
+	res.Error = sanitizeProbeErr(pqErr)
 	return res
 }
 

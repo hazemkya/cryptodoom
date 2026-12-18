@@ -375,7 +375,8 @@ main {
    Top-right: Fix it agent pill
    ========================================================================== */
 .corner-chrome {
-  position: fixed;
+  position: relative;
+  flex-wrap: wrap;
   inset-block-start: 0;
   inset-inline: 0;
   z-index: 40;
@@ -386,6 +387,15 @@ main {
   gap: 0.65rem;
   padding: clamp(0.75rem, 2vw, 1.25rem) clamp(0.75rem, 2.4vw, 1.55rem);
   view-transition-name: site-chrome;
+}
+
+body[data-page="landing"] .corner-chrome {
+  position: absolute;
+}
+
+@media (min-width: 1152px) {
+  .corner-chrome { position: sticky; }
+  body[data-page="landing"] .corner-chrome { position: fixed; }
 }
 
 .corner-left,
@@ -403,6 +413,9 @@ main {
 
 .nav-pill {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-inline-size: 100%;
   align-items: center;
   gap: 0.16rem;
   min-block-size: 2.55rem;
@@ -410,7 +423,7 @@ main {
   background: rgba(10, 10, 14, 0.80);
   backdrop-filter: blur(14px);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  border-radius: 1.3rem;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
 }
 
@@ -603,7 +616,7 @@ main {
     font-size: 0.8rem;
   }
   .nav-sep {
-    margin-inline: 0.06rem;
+    display: none;
   }
   .fix-it-btn {
     min-inline-size: 2.35rem;
@@ -676,6 +689,16 @@ main {
   background: rgba(14, 14, 19, 0.94);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
 }
+
+#scan-error:not(:empty) {
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95);
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+  color: var(--fail);
+  overflow-wrap: anywhere;
+}
+
+#scan-error:empty { margin: 0; }
 
 .scan-form[data-invalid] {
   border-color: var(--fail);
@@ -923,11 +946,12 @@ main {
    Typography & Shared Flat Hairline Sections
    ========================================================================== */
 .page-head {
-  padding-block: clamp(5.25rem, 9.5vh, 6.5rem) clamp(1.5rem, 3vh, 2.25rem);
+  padding-block: 1rem clamp(1.5rem, 3vh, 2.25rem);
   max-inline-size: 44rem;
 }
 
 .page-head h1 {
+  overflow-wrap: anywhere;
   margin: 0;
   font-family: var(--font-rounded);
   font-weight: 700;
@@ -1203,7 +1227,7 @@ body.is-motion-paused .timeline-row {
   margin: 0;
   font-family: var(--font-rounded);
   font-weight: 600;
-  font-size: clamp(3.1rem, 8.2vw, 5.5rem);
+  font-size: min(15vw, clamp(3.1rem, 8.2vw, 5.5rem));
   line-height: 0.96;
   letter-spacing: -0.04em;
   color: var(--ink);
@@ -1565,11 +1589,6 @@ td {
   border-radius: var(--radius-pill);
 }
 
-.guide-format-tag.is-web {
-  color: var(--ink-secondary);
-  border-color: var(--border-strong);
-}
-
 .guide-row-scope {
   margin: 0.28rem 0 0;
   font-size: 0.875rem;
@@ -1579,6 +1598,7 @@ td {
 }
 
 .guide-row-actions {
+  max-inline-size: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1600,6 +1620,25 @@ td {
 
 .guide-article {
   min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.guide-article blockquote {
+  margin-inline: 0;
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--border-strong);
+}
+
+.guide-article table {
+  overflow-wrap: normal;
+}
+
+.guide-article th:first-child {
+  min-inline-size: 7rem;
+}
+
+.guide-article th {
+  white-space: normal;
 }
 
 .guide-article section {
@@ -1619,6 +1658,7 @@ td {
 .guide-toc {
   position: sticky;
   inset-block-start: 5.25rem;
+  overflow-wrap: anywhere;
   border-inline-start: 1px solid var(--border);
   padding-inline-start: 1.05rem;
   font-size: 0.86rem;
@@ -1705,6 +1745,7 @@ td {
 
 .code-block-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
@@ -1715,6 +1756,7 @@ td {
 }
 
 .code-head-label {
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   color: var(--ink-secondary);
 }
@@ -1944,26 +1986,31 @@ body[data-page="checker"]:not([data-checker-state="idle"]) .backdrop-scrim::afte
   opacity: 1;
 }
 
+body[data-page="checker"] main {
+  display: flex;
+  flex-direction: column;
+}
+
 .checker-stage {
-  min-block-size: calc(100svh - 4.4rem);
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
   text-align: center;
-  padding-block: clamp(5rem, 9vh, 6.25rem) clamp(3rem, 9vh, 5.5rem);
+  padding-block: 1rem clamp(3rem, 9vh, 5.5rem);
 }
 
 body[data-page="checker"][data-checker-state="error"] .checker-stage {
   justify-content: center;
-  padding-block: clamp(5.5rem, 10vh, 7rem) clamp(3rem, 7vh, 4.5rem);
+  padding-block: 1rem clamp(3rem, 7vh, 4.5rem);
 }
 
 body[data-page="checker"][data-checker-state="scanning"] .checker-stage,
 body[data-page="checker"][data-checker-state="result"] .checker-stage {
-  min-block-size: auto;
+  flex-grow: 0;
   justify-content: flex-start;
-  padding-block: clamp(4.85rem, 8.5vh, 5.85rem) clamp(1.75rem, 3.6vh, 2.4rem);
+  padding-block: 0.6rem clamp(1.75rem, 3.6vh, 2.4rem);
 }
 
 .checker-stage-inner {
@@ -1983,7 +2030,7 @@ body[data-page="checker"][data-checker-state="result"] .checker-stage {
 
 .score-status-slot[hidden],
 .checker-sub[hidden],
-.probe-telemetry[hidden],
+.probe-live-row[hidden],
 .checker-error-inline[hidden],
 .score-readout[hidden],
 .score-figure[hidden],
@@ -2023,19 +2070,11 @@ body[data-page="checker"]:not([data-checker-state="idle"]) .checker-title {
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.95);
 }
 
-/* Live Probe Telemetry (Low Perceived Latency & Honesty) */
-.probe-telemetry {
-  margin-block-start: 1.25rem;
-  inline-size: 100%;
-  max-inline-size: 36rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.7rem;
-}
-
 .probe-live-row {
+  margin-block-start: 1.25rem;
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: 0.55rem;
   font-size: 0.9rem;
@@ -2047,77 +2086,6 @@ body[data-page="checker"]:not([data-checker-state="idle"]) .checker-title {
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--ink-muted);
-}
-
-progress.probe-bar {
-  appearance: none;
-  border: 0;
-  inline-size: 100%;
-  block-size: 3px;
-  border-radius: var(--radius-pill);
-  background: rgba(244, 241, 234, 0.12);
-  overflow: clip;
-}
-
-progress.probe-bar::-webkit-progress-bar {
-  background: transparent;
-}
-
-progress.probe-bar::-webkit-progress-value {
-  background: var(--ink);
-  border-radius: var(--radius-pill);
-  transition: inline-size 340ms var(--ease-out);
-}
-
-progress.probe-bar::-moz-progress-bar {
-  background: var(--ink);
-  border-radius: var(--radius-pill);
-  transition: inline-size 340ms var(--ease-out);
-}
-
-.probe-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.35rem 0.95rem;
-  font-size: 0.78rem;
-  color: var(--ink-muted);
-}
-
-.probe-steps li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  transition: color var(--dur-mid) var(--ease-out);
-}
-
-.probe-steps li::before {
-  content: "";
-  inline-size: 0.36rem;
-  block-size: 0.36rem;
-  border-radius: 50%;
-  background: var(--border-strong);
-  transition: background-color var(--dur-mid) var(--ease-out);
-}
-
-.probe-steps li[data-step-state="active"] {
-  color: var(--ink);
-  font-weight: 700;
-}
-
-.probe-steps li[data-step-state="active"]::before {
-  background: var(--ink);
-}
-
-.probe-steps li[data-step-state="done"] {
-  color: var(--pass);
-}
-
-.probe-steps li[data-step-state="done"]::before {
-  background: var(--pass);
 }
 
 /* Error State */
@@ -2156,6 +2124,7 @@ progress.probe-bar::-moz-progress-bar {
 
 .score-figure {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: clamp(1.1rem, 3vw, 1.75rem);
@@ -2326,6 +2295,7 @@ progress.probe-bar::-moz-progress-bar {
 
 .check-options {
   display: flex;
+  max-inline-size: 100%;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
@@ -2334,12 +2304,17 @@ progress.probe-bar::-moz-progress-bar {
 }
 
 #report-target {
+  max-inline-size: 100%;
+  padding-inline: 0.55rem;
   color-scheme: dark;
   min-block-size: 2.5rem;
 }
 
 .mode-switch {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-inline-size: 100%;
   align-items: center;
   gap: 0.16rem;
   padding: 0.2rem;
@@ -2750,7 +2725,8 @@ body.is-motion-paused .skel-bar {
 }
 
 #nca-report[hidden],
-#nca-report:not([hidden]) + .checker-report,
+#nca-report:not([hidden]) + .checker-report :is(.score-pillars, .checker-findings-section, #details-compliance),
+.score-pillars[data-ungraded] :is(.score-meter, .score-pillar-val),
 .score-readout[data-nca] .score-figure {
   display: none;
 }

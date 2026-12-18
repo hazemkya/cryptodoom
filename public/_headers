@@ -15,9 +15,9 @@
   X-Content-Type-Options: nosniff
 
 /css/*
-  Cache-Control: public, max-age=60, stale-while-revalidate=86400
+  Cache-Control: public, no-cache
   X-Content-Type-Options: nosniff
 
 /js/*
-  Cache-Control: public, max-age=60, stale-while-revalidate=86400
+  Cache-Control: public, no-cache
   X-Content-Type-Options: nosniff

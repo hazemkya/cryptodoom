@@ -31,7 +31,11 @@ func (a *NCAAssessment) certificates(c CertificateResult) {
 				kind, owner = "Leaf certificate", "PKI operator"
 			}
 			m, h := certificateKey(cert)
-			a.add(owner, kind+" keys", NCACheck{item + " key", "5-1-1–6", nonEmpty(cert.KeyBitsOrCurve, cert.PublicKeyAlgorithm), m, h,
+			key := nonEmpty(cert.KeyBitsOrCurve, cert.PublicKeyAlgorithm)
+			if cert.Subject != "" {
+				key += " · " + cert.Subject
+			}
+			a.add(owner, kind+" keys", NCACheck{item + " key", "5-1-1–6", key, m, h,
 				"Check listed curves, §2-4 restrictions and RSA minima (4096 bits for roots, 3072 otherwise). PQ root keys need Advanced parameters."})
 			m, h = signatureLevels(cert.SignatureAlgorithm)
 			if cert.Role == "root" {
@@ -47,7 +51,11 @@ func (a *NCAAssessment) certificates(c CertificateResult) {
 					h = review
 				}
 			}
-			a.add("Certificate authority", "CA signatures", NCACheck{item + " CA signature algorithm", "5-1-7", nonEmpty(cert.SignatureAlgorithm, "Unknown"), m, h,
+			signature := nonEmpty(cert.SignatureAlgorithm, "Unknown")
+			if cert.Issuer != "" {
+				signature += " · issuer " + cert.Issuer
+			}
+			a.add("Certificate authority", "CA signatures", NCACheck{item + " CA signature algorithm", "5-1-7", signature, m, h,
 				"Verify the issuer's PQ signature and parameters on this certificate. Reissue classical signatures. ML-DSA-44 needs footnote 10 evidence."})
 			m, h = certificateTerm(cert)
 			a.add(owner, kind+" validity", NCACheck{item + " validity", "5-2", cert.NotBefore + " to " + cert.NotAfter, m, h,

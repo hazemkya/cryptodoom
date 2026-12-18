@@ -1,11 +1,11 @@
 # Guide: OpenSSL 3.5+ & Reverse Proxy TLS 1.3 Hybrid Key Exchange
 
-> **[Saudi NCA](/guides/nca.md)** — Check each proxy listener and its origin connection separately. Review allowed groups, both TLS suite lists and every certificate path before using these browser examples.
-
 Standards referenced:
 - **NIST FIPS 203** (`ML-KEM-768` commercial default; `ML-KEM-1024` for CNSA 2.0)
 - **IETF RFC 10024** (`X25519MLKEM768` `0x11EC`, `SecP256r1MLKEM768` `0x11EB`, `SecP384r1MLKEM1024` `0x11ED`)
 - **NIST IR 8547** (final, 27 October 2026)
+
+[Saudi NCA requirements](/guides/nca.md) · Check each proxy listener and its origin connection separately. Review allowed groups, both TLS suite lists and every certificate path before using these browser examples.
 
 ## 1. Confirm OpenSSL 3.5+ (or 4.0 / 4.1+)
 
@@ -49,7 +49,7 @@ Also audit upstream (`proxy_ssl_*`) blocks so CDN-to-origin and proxy-to-upstrea
 
 ```haproxy
 global
-  ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+  ssl-default-bind-options ssl-min-ver TLSv1.2
   ssl-default-bind-ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256
   ssl-default-bind-curves X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:secp384r1:X25519:prime256v1
 ```

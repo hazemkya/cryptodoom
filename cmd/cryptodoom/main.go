@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -59,10 +60,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	allowPrivate := fs.Bool("allow-private", false, "allow private, loopback and internal targets, IP literals, and any port")
 	port := fs.Int("port", 0, "port to check (default 443 for check, 22 for ssh; check needs --allow-private for ports other than 443)")
 	timeout := fs.Duration("timeout", 0, "overall probe budget (default 14s)")
-	asJSON := fs.Bool("json", false, "print the full report as JSON")
+	asJSON := fs.Bool("json", false, "print the selected assessment as JSON")
 	nca := fs.String("nca", "", "show Saudi NCS-2:2026 evidence for moderate, advanced or both")
 	var withSSH, noMX, noHTTP3, noOIDC, noDNSSEC *bool
+	var privateCA string
 	if cmd == "check" {
+		fs.StringVar(&privateCA, "private-ca", "", "PEM roots for primary TLS with --allow-private. Replaces system roots and excludes public browser deadlines. Private access skips MX and DNSSEC.")
 		withSSH = fs.Bool("ssh", false, "also check SSH key exchange on port 22 of the same host")
 		noMX = fs.Bool("no-mx", false, "skip email MX STARTTLS checks")
 		noHTTP3 = fs.Bool("no-http3", false, "skip the HTTP/3 (QUIC) check")
@@ -96,6 +99,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "port %d needs --allow-private (public checks use port 443)\n", req.Port)
 			return 2
 		}
+		if privateCA != "" {
+			if !req.AllowPrivate {
+				fmt.Fprintln(stderr, "--private-ca needs --allow-private")
+				return 2
+			}
+			pem, err := os.ReadFile(privateCA)
+			req.PrivateRoots = x509.NewCertPool()
+			if err != nil || !req.PrivateRoots.AppendCertsFromPEM(pem) {
+				fmt.Fprintln(stderr, "could not read a certificate from --private-ca")
+				return 2
+			}
+		}
 		req.IncludeSSH = *withSSH
 		req.IncludeMX = enabled(!*noMX)
 		req.IncludeHTTP3 = enabled(!*noHTTP3)
@@ -115,6 +130,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return writeNCA(stdout, report, *nca, *asJSON)
 	}
 	if *asJSON {
+		report.NCA = nil
+		delete(report.ComplianceProfiles, "nca_moderate")
+		delete(report.ComplianceProfiles, "nca_advanced")
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(report); err != nil {
@@ -141,12 +159,22 @@ func writeNCA(w io.Writer, r *probe.Report, target string, asJSON bool) int {
 				"nca_advanced": r.ComplianceProfiles["nca_advanced"],
 			},
 		}
+		if mode != "ssh" {
+			view["certificates"] = r.Certificates
+			view["tls"] = r.TLS
+		}
+		if r.SSH != nil {
+			view["ssh"] = r.SSH
+		}
+		if len(r.OpenSSLVerifyCommands) > 0 {
+			view["openssl_verify_commands"] = r.OpenSSLVerifyCommands[:1]
+		}
 		if json.NewEncoder(w).Encode(view) != nil {
 			return 1
 		}
 		return 0
 	}
-	fmt.Fprintf(w, "%s  %s r%d  %s\n%s\n", net.JoinHostPort(r.Host, strconv.Itoa(r.Port)), r.NCA.Edition, r.NCA.Revision, r.CheckedAt, r.NCA.Scope)
+	fmt.Fprintf(w, "%s  %s  Checker rules v%d  %s\n%s\n", net.JoinHostPort(r.Host, strconv.Itoa(r.Port)), r.NCA.Edition, r.NCA.Revision, r.CheckedAt, r.NCA.Scope)
 	for _, level := range []string{"moderate", "advanced"} {
 		if target == "both" || target == level {
 			fmt.Fprintf(w, "%s — %s\n", level, r.ComplianceProfiles["nca_"+level].Summary)
@@ -163,7 +191,7 @@ func writeNCA(w io.Writer, r *probe.Report, target string, asJSON bool) int {
 			} else if target == "both" {
 				state = "moderate " + c.Moderate + " / advanced " + c.Advanced
 			}
-			fmt.Fprintf(w, "  [%s] §%s %s — %s\n", state, c.Clause, c.Item, c.Observed)
+			fmt.Fprintf(w, "  [%s] clause %s %s — %s\n", state, c.Clause, c.Item, c.Observed)
 			if !slices.Contains(actions, c.Action) {
 				actions = append(actions, c.Action)
 			}
@@ -227,13 +255,16 @@ func portFromTarget(target string) int {
 func enabled(b bool) *bool { return &b }
 
 func writeText(w io.Writer, r *probe.Report) {
-	fmt.Fprintf(w, "%s:%d  ", r.Host, r.Port)
+	fmt.Fprintf(w, "%s  ", net.JoinHostPort(r.Host, strconv.Itoa(r.Port)))
 	if r.Grade != "" {
 		fmt.Fprintf(w, "grade %s (%d/100)  ", r.Grade, r.Score)
 	}
 	fmt.Fprintln(w, r.StatusLabel)
 	fmt.Fprintf(w, "%s\n\n", r.Verdict)
 
+	if r.Scope != "" {
+		fmt.Fprintln(w, r.Scope)
+	}
 	if r.Mode == "ssh" {
 		writeSSH(w, r.SSH)
 	} else {
@@ -275,12 +306,18 @@ func writeTLS(w io.Writer, r *probe.Report) {
 		}
 	}
 	fmt.Fprintf(w, "Key exchange:     %s %s (%s)\n", t.Protocol, orNone(t.NegotiatedGroup), t.PQCLevel)
-	fmt.Fprintf(w, "Classical TLS1.3: %s\n", state(probe.CheckClassicalTLS13Fallback, t.ClassicalTLS13FallbackOK, "ok", "FAILED"))
-	fmt.Fprintf(w, "Legacy:           TLS1.0 %s, TLS1.1 %s, static RSA %s, middlebox drop %s\n",
+	fallback := state(probe.CheckClassicalTLS13Fallback, t.ClassicalTLS13FallbackOK, "ok", "FAILED")
+	if t.Protocol == "TLSv1.2" && !t.ClassicalTLS13FallbackOK && !timedOut[probe.CheckClassicalTLS13Fallback] {
+		fallback = "N/A (TLS 1.2 negotiated)"
+	}
+	fmt.Fprintf(w, "Classical TLS1.3: %s\n", fallback)
+	fmt.Fprintf(w, "Legacy:           TLS1.0 %s, TLS1.1 %s, static RSA %s\n",
 		state(probe.CheckTLS10, t.TLS10Accepted, "ACCEPTED", "off"),
 		state(probe.CheckTLS11, t.TLS11Accepted, "ACCEPTED", "off"),
-		state(probe.CheckStaticRSA, t.StaticRSAAccepted, "ACCEPTED", "off"),
-		state(probe.CheckPQClientHelloDrop, t.MiddleboxMTUDrop, "DETECTED", "no"))
+		state(probe.CheckStaticRSA, t.StaticRSAAccepted, "ACCEPTED", "off"))
+	if t.MiddleboxMTUDrop {
+		fmt.Fprintln(w, "Large ClientHello did not complete (cause unconfirmed)")
+	}
 	if c := r.Certificates.Leaf; c != nil {
 		fmt.Fprintf(w, "Certificate:      %s leaf, %d-day lifetime, verified=%t\n", c.KeyDescription(), c.LifetimeDays, r.Certificates.Verified)
 	}
