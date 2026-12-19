@@ -8,7 +8,7 @@
     "deploy": "wrangler deploy",
     "usage": "node scripts/usage.mjs",
     "typecheck": "tsc --noEmit",
-    "test:worker": "node --test --experimental-strip-types worker/worker.test.ts",
+    "test:worker": "node --test --experimental-strip-types worker/*.test.ts",
     "test:ui": "node scripts/build-site.mjs && node --test tests/ui.test.mjs tests/flows.test.mjs",
     "test:guides": "node --test tests/guides/node-guides.test.mjs && python3 -m unittest -v tests/guides/test_python_guides.py",
     "test:go": "go test -race ./...",
