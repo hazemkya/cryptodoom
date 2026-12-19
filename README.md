@@ -134,6 +134,27 @@ counts once, including any runner failover. Concurrent callers sharing a scan
 use one slot. Cached reports and guides use none. These controls limit work,
 but requests and storage can still incur charges.
 
+### Cloudflare cost controls
+
+The zone's single Free rate rule blocks an IP for 10 seconds after 60 requests
+in 10 seconds per Cloudflare location. `cryptodoom_rate_scope` skips **only**
+the rate limiting phase on other hosts. Disable `cryptodoom_burst_limit`
+before removing that exception or reusing the slot.
+
+The separate `cryptodoom-guard` Worker has no public route. Every minute it
+estimates calendar-month usage at list prices for this site's Worker, Durable
+Objects and probe containers. At $15 it updates `cryptodoom_monthly_budget`
+to block the entire hostname until the next UTC month. The timestamp expires
+at the firewall. Reporting delays, sampling, outages, shared allowances,
+billing increments and uncounted costs such as logs and stored data can
+make the actual bill differ.
+
+Redeploy the guard with `pnpm exec wrangler deploy -c wrangler.guard.jsonc`.
+Its encrypted `GUARD_CONFIG` JSON holds the account and zone IDs, the three
+Durable Object namespace IDs, the probe application UUID and a token with
+Account Analytics Read and Zone WAF Edit for this zone. Update it when
+rotating the token or replacing these resources. Never bind it to the site.
+
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE). Third-party material is listed in
